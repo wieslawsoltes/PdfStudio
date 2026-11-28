@@ -9,7 +9,12 @@ import {
   StorageManager,
   SystemFilesProvider,
 } from '../web/lib/storage-providers/index.js';
-import { HttpClient, secureUrl, readBlob } from '../web/lib/storage-providers/http.js';
+import {
+  HttpClient,
+  secureUrl,
+  readBlob,
+  responseError,
+} from '../web/lib/storage-providers/http.js';
 const auth = {
   token: () => 'test-access-token',
   connected: () => true,
@@ -364,4 +369,123 @@ test('system Files save destination can be obtained before export without a seco
     provider.write(new Blob(['lost']), { name: 'Document.pdf', existingId: item.id }),
     { kind: 'conflict' },
   );
+});
+
+test('cancelling a stalled download settles without waiting for another network chunk', async () => {
+  const abort = new AbortController();
+  let cancelled = false;
+  const stream = new ReadableStream({
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const pending = readBlob(new Response(stream), { signal: abort.signal });
+  const rejection = assert.rejects(pending, { kind: 'cancelled' });
+  abort.abort();
+  await rejection;
+  assert.equal(cancelled, true);
+});
+
+test('provider failures stay typed and malformed multipart MIME is rejected before requests', async () => {
+  assert.equal(
+    (await responseError(response({ error_summary: 'path/not_found/..' }, 409))).kind,
+    'not_found',
+  );
+  assert.equal(
+    (await responseError(response({ error_summary: 'path/insufficient_space/..' }, 409))).kind,
+    'quota',
+  );
+  const mock = transport([]),
+    provider = new GoogleDriveProvider({ auth, ...mock });
+  await assert.rejects(
+    provider.write(new Blob(['pdf']), {
+      name: 'file.pdf',
+      mimeType: 'application/pdf\r\nX-Test: bad',
+    }),
+    { kind: 'invalid' },
+  );
+  assert.equal(mock.calls.length, 0);
+});
+
+test('confirmed saves retain their revision without a fallible refresh and normalize cloud root identity', async () => {
+  const file = {
+    id: 'file',
+    providerId: 'google-drive',
+    kind: 'file',
+    name: 'Report.pdf',
+    parentId: 'actual-root-id',
+    revision: 'v1',
+  };
+  let listings = 0;
+  const provider = {
+    id: 'google-drive',
+    label: 'Drive',
+    mode: 'cloud',
+    connected: true,
+    capabilities: { rename: true },
+    root: () => ({ id: 'root', name: 'Drive' }),
+    async list() {
+      if (++listings > 1) throw new Error('listing offline after commit');
+      return { items: [file] };
+    },
+    metadata: async () => ({ ...file }),
+    read: async () => new Blob(['pdf']),
+    write: async () => ({ ...file, revision: 'v2' }),
+    rename: async (_, name) => ({ ...file, name, revision: 'v3' }),
+  };
+  const manager = new StorageManager({ providers: [provider], auth });
+  await manager.selectProvider('google-drive');
+  assert.equal(manager.snapshot().items[0].parentId, 'root');
+  const opened = await manager.read('file');
+  assert.equal(opened.item.parentId, 'root');
+  const saved = await manager.write(new Blob(['pdf']), {
+    name: file.name,
+    existingId: file.id,
+    expectedRevision: 'v1',
+  });
+  assert.equal(saved.revision, 'v2');
+  assert.equal(saved.parentId, 'root');
+  const renamed = await manager.rename('file', 'Final.pdf');
+  assert.equal(renamed.parentId, 'root');
+  assert.equal(manager.snapshot().items[0].name, 'Final.pdf');
+  assert.equal(listings, 1);
+});
+
+test('Dropbox navigation, reading and moving use immutable folder IDs rather than display paths', async () => {
+  const folder = {
+      id: 'id:folder',
+      providerId: 'dropbox',
+      name: 'Invoices',
+      kind: 'folder',
+      path: '/Invoices',
+      parentId: 'root',
+    },
+    file = {
+      id: 'id:file',
+      providerId: 'dropbox',
+      name: 'One.pdf',
+      kind: 'file',
+      path: '/Invoices/One.pdf',
+      parentId: '/Invoices',
+      revision: 'r1',
+    };
+  const provider = {
+    id: 'dropbox',
+    label: 'Dropbox',
+    mode: 'cloud',
+    connected: true,
+    capabilities: { move: true },
+    root: () => ({ id: 'root', name: 'Dropbox' }),
+    list: async ({ parentId }) => ({ items: parentId === 'root' ? [folder] : [file] }),
+    metadata: async (id) => (id === folder.id ? folder : file),
+    read: async () => new Blob(['pdf']),
+    move: async () => ({ ...file, parentId: '/Archive', path: '/Archive/One.pdf' }),
+  };
+  const manager = new StorageManager({ providers: [provider], auth });
+  await manager.selectProvider('dropbox');
+  await manager.openFolder(folder.id);
+  assert.equal((await manager.read(file.id)).item.parentId, folder.id);
+  const moved = await manager.move(file.id, 'id:archive');
+  assert.equal(moved.parentId, 'id:archive');
+  assert.equal(manager.snapshot().items.length, 0);
 });

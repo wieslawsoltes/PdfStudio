@@ -147,6 +147,7 @@ test('Google token request requires SDK readiness and runs in the direct user ge
     accounts: {
       oauth2: {
         initTokenClient(options) {
+          assert.equal(options.scope, 'https://www.googleapis.com/auth/drive');
           return {
             requestAccessToken() {
               requested = true;
@@ -169,6 +170,34 @@ test('Google token request requires SDK readiness and runs in the direct user ge
   assert.equal(broker.connected('google-drive'), true);
   broker.disconnect('google-drive');
   assert.equal(broker.connected('google-drive'), false);
+});
+
+test('Google synchronous SDK failure releases pending state so the next gesture can retry', async () => {
+  const env = environment();
+  let attempt = 0;
+  env.windowImpl.google = {
+    accounts: {
+      oauth2: {
+        initTokenClient(options) {
+          if (++attempt === 1) throw new Error('SDK blocked');
+          return {
+            requestAccessToken() {
+              options.callback({
+                access_token: 'retry-token',
+                token_type: 'Bearer',
+                expires_in: 3600,
+              });
+            },
+          };
+        },
+      },
+    },
+  };
+  const broker = new OAuthBroker({ ...env });
+  await broker.prepareGoogle();
+  await assert.rejects(broker.connect('google-drive', { clientId: 'id' }), { kind: 'auth_failed' });
+  await broker.connect('google-drive', { clientId: 'id' });
+  assert.equal(broker.connected('google-drive'), true);
 });
 
 test('only public client configuration is persisted and secrets are refused', () => {

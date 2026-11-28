@@ -4,6 +4,7 @@ import {
   itemMetadata,
   validateName,
   validateBlob,
+  validateMime,
   requireReplacement,
   assertRevision,
   conflict,
@@ -116,6 +117,7 @@ export class GoogleDriveProvider {
   async write(blob, options = {}) {
     validateBlob(blob);
     validateName(options.name);
+    const mimeType = validateMime(options.mimeType || blob.type || 'application/octet-stream');
     requireReplacement(options);
     checkSignal(options.signal);
     let existing = options.existingId
@@ -131,7 +133,7 @@ export class GoogleDriveProvider {
     if (existing?.kind === 'folder') throw conflict('A folder occupies the requested file name.');
     const file = {
       name: existing?.name || options.name,
-      mimeType: options.mimeType || blob.type || 'application/octet-stream',
+      mimeType,
       ...(!existing ? { parents: [options.parentId || ROOT] } : {}),
     };
     const suffix = existing ? `/${encodeURIComponent(existing.id)}` : '',

@@ -52,22 +52,25 @@ export async function responseError(response) {
       data?.error_description ||
       data?.error_summary ||
       (typeof data?.error === 'string' ? data.error : '');
-  const kind =
-    status === 401
-      ? 'auth_required'
-      : status === 403
-        ? 'permission'
-        : status === 404
-          ? 'not_found'
-          : status === 409 || status === 412
-            ? 'conflict'
-            : status === 429
-              ? 'rate_limited'
-              : status === 507
-                ? 'quota'
-                : status >= 500
-                  ? 'unavailable'
-                  : 'request_failed';
+  const kind = data?.error_summary?.includes('not_found')
+    ? 'not_found'
+    : data?.error_summary?.includes('insufficient_space')
+      ? 'quota'
+      : status === 401
+        ? 'auth_required'
+        : status === 403
+          ? 'permission'
+          : status === 404
+            ? 'not_found'
+            : status === 409 || status === 412
+              ? 'conflict'
+              : status === 429
+                ? 'rate_limited'
+                : status === 507
+                  ? 'quota'
+                  : status >= 500
+                    ? 'unavailable'
+                    : 'request_failed';
   const message =
     kind === 'auth_required'
       ? 'Your storage session expired. Connect again.'
@@ -176,11 +179,16 @@ export async function readBlob(
   }
   const reader = response.body.getReader(),
     chunks = [];
+  const abort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener('abort', abort, { once: true });
   let loaded = 0;
   try {
     for (;;) {
       checkSignal(signal);
       const { value, done } = await reader.read();
+      checkSignal(signal);
       if (done) break;
       loaded += value.byteLength;
       if (loaded > maxBytes)
@@ -193,9 +201,10 @@ export async function readBlob(
       type: mimeType || response.headers.get('Content-Type') || 'application/octet-stream',
     });
   } catch (error) {
-    await reader.cancel().catch(() => {});
+    void reader.cancel().catch(() => {});
     throw error;
   } finally {
+    signal?.removeEventListener('abort', abort);
     reader.releaseLock();
   }
 }

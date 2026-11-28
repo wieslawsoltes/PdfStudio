@@ -7,6 +7,7 @@ import {
   validateName,
   validateBlob,
   requireReplacement,
+  sortedItems,
 } from './contracts.js';
 import { OAuthBroker } from './oauth.js';
 import { WorkspaceProvider } from './workspace.js';
@@ -97,6 +98,7 @@ export class StorageManager {
     this.error = null;
     this.operation = null;
     this.known = new Map();
+    this.parentAliases = new Map();
   }
   snapshot() {
     return {
@@ -135,6 +137,33 @@ export class StorageManager {
     const provider = this.providers.get(id);
     if (!provider) throw new StorageError('invalid', 'Unknown storage location.');
     return provider;
+  }
+  rememberItem(value, parentId) {
+    const item = { ...value, ...itemMetadata(value) };
+    const parentKey = `${this.activeProvider}:${item.parentId}`;
+    if (parentId != null && item.parentId !== ROOT && item.parentId !== parentId) {
+      this.parentAliases.set(parentKey, parentId);
+    }
+    if (item.kind === 'folder' && item.path)
+      this.parentAliases.set(`${this.activeProvider}:${item.path}`, item.id);
+    while (this.parentAliases.size > 5000)
+      this.parentAliases.delete(this.parentAliases.keys().next().value);
+    item.parentId = parentId ?? this.parentAliases.get(parentKey) ?? item.parentId;
+    const key = `${this.activeProvider}:${item.id}`;
+    this.known.delete(key);
+    this.known.set(key, item);
+    while (this.known.size > 5000) this.known.delete(this.known.keys().next().value);
+    return item;
+  }
+  updateVisible(item) {
+    this.items = this.items.filter((value) => value.id !== item.id);
+    if (
+      item.parentId === this.folder.id &&
+      (!this.query || item.name.toLocaleLowerCase().includes(this.query.toLocaleLowerCase()))
+    ) {
+      this.items = sortedItems([...this.items, item]);
+      this.selectedId = item.id;
+    } else if (this.selectedId === item.id) this.selectedId = null;
   }
   async initialize() {
     try {
@@ -289,20 +318,19 @@ export class StorageManager {
       ...options,
     });
     checkSignal(options.signal);
+    // A direct folder listing proves parent identity, including Drive/Graph's
+    // root alias and Dropbox's path metadata versus immutable folder IDs.
+    const items = page.items.map((item) =>
+      this.rememberItem(item, this.query ? undefined : this.folder.id),
+    );
     this.items = append
       ? [
           ...this.items,
-          ...page.items.filter((item) => !this.items.some((existing) => existing.id === item.id)),
+          ...items.filter((item) => !this.items.some((existing) => existing.id === item.id)),
         ]
-      : page.items;
+      : items;
     this.cursor = page.cursor || null;
     if (!this.items.some((item) => item.id === this.selectedId)) this.selectedId = null;
-    for (const item of this.items) {
-      const key = `${this.activeProvider}:${item.id}`;
-      this.known.delete(key);
-      this.known.set(key, item);
-      while (this.known.size > 5000) this.known.delete(this.known.keys().next().value);
-    }
     this.status = `${this.items.length} item${this.items.length === 1 ? '' : 's'}`;
     this.publish();
   }
@@ -316,7 +344,7 @@ export class StorageManager {
       'Downloading file…',
       async (transfer) => {
         const provider = this.provider(),
-          item = await provider.metadata(id, transfer);
+          item = this.rememberItem(await provider.metadata(id, transfer));
         if (item.kind === 'folder')
           throw new StorageError('invalid', 'Open this folder to choose a file.');
         const blob = await provider.read(id, {
@@ -347,17 +375,23 @@ export class StorageManager {
       'Saving file…',
       async (transfer) => {
         const provider = this.provider();
-        const item = await provider.write(blob, {
+        const result = await provider.write(blob, {
           parentId: this.folder.id,
           conflictBehavior: 'fail',
           ...options,
           ...transfer,
         });
         checkSignal(transfer.signal);
-        if (provider.connected && item.delivery !== 'download') await this.load(transfer);
-        this.selectedId = this.items.some((value) => value.id === item.id)
-          ? item.id
-          : this.selectedId;
+        // A confirmed commit is the save result. A subsequent listing failure
+        // must not lose its new revision and invite an ambiguous retry.
+        const item =
+          result.delivery === 'download'
+            ? result
+            : this.rememberItem(
+                result,
+                options.existingId ? undefined : options.parentId || this.folder.id,
+              );
+        if (item.delivery !== 'download') this.updateVisible(item);
         this.status =
           item.delivery === 'download'
             ? 'Download started. Choose a Files destination in your browser.'
@@ -372,9 +406,12 @@ export class StorageManager {
       const provider = this.provider();
       if (!provider.capabilities.createFolder)
         throw new StorageError('unsupported', 'This location does not support creating folders.');
-      const item = await provider.createFolder(name, { parentId: this.folder.id, ...options });
-      await this.load(options);
-      this.selectedId = item.id;
+      const item = this.rememberItem(
+        await provider.createFolder(name, { parentId: this.folder.id, ...options }),
+        this.folder.id,
+      );
+      this.updateVisible(item);
+      this.status = `Created ${item.name}`;
       return item;
     });
   }
@@ -397,8 +434,18 @@ export class StorageManager {
         ...options,
         expectedRevision: known?.revision || undefined,
       });
-      await this.load(options);
-      return result;
+      checkSignal(options.signal);
+      if (method === 'delete') {
+        this.items = this.items.filter((item) => item.id !== id);
+        this.known.delete(`${this.activeProvider}:${id}`);
+        if (this.selectedId === id) this.selectedId = null;
+        this.status = `Deleted ${known?.name || 'item'}`;
+        return result;
+      }
+      const item = this.rememberItem(result, method === 'move' ? args[0] : undefined);
+      this.updateVisible(item);
+      this.status = `${method === 'move' ? 'Moved' : 'Renamed'} ${item.name}`;
+      return item;
     });
   }
   cancel() {

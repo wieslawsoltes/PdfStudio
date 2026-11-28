@@ -287,10 +287,12 @@ export class OAuthBroker {
       );
     }
     return new Promise((resolve, reject) => {
-      let complete = false;
+      let complete = false,
+        timeout;
       const finish = (error) => {
         if (complete) return;
         complete = true;
+        clearTimeout(timeout);
         signal?.removeEventListener('abort', abort);
         this.#pending.delete('google-drive');
         if (error) reject(error);
@@ -299,31 +301,44 @@ export class OAuthBroker {
       const abort = () => finish(cancelled());
       this.#pending.set('google-drive', { cancel: abort });
       signal?.addEventListener('abort', abort, { once: true });
-      const client = this.window.google.accounts.oauth2.initTokenClient({
-        client_id: config.clientId.trim(),
-        scope: 'https://www.googleapis.com/auth/drive',
-        include_granted_scopes: true,
-        callback: (data) => {
-          if (complete) return;
-          try {
-            if (data.error)
-              throw new StorageError('auth_denied', 'Google Drive access was not authorized.');
-            this.#store('google-drive', data);
-            finish();
-          } catch (error) {
-            finish(error);
-          }
-        },
-        error_callback: (error) =>
-          finish(
-            new StorageError(
-              error.type === 'popup_failed_to_open' ? 'popup_blocked' : 'auth_denied',
-              'Google sign-in did not finish. Allow its popup and choose Connect again.',
+      timeout = setTimeout(
+        () =>
+          finish(new StorageError('auth_failed', 'The sign-in request timed out. Connect again.')),
+        5 * 60 * 1000,
+      );
+      try {
+        const client = this.window.google.accounts.oauth2.initTokenClient({
+          client_id: config.clientId.trim(),
+          scope: 'https://www.googleapis.com/auth/drive',
+          include_granted_scopes: true,
+          callback: (data) => {
+            if (complete) return;
+            try {
+              if (data.error)
+                throw new StorageError('auth_denied', 'Google Drive access was not authorized.');
+              this.#store('google-drive', data);
+              finish();
+            } catch (error) {
+              finish(error);
+            }
+          },
+          error_callback: (error) =>
+            finish(
+              new StorageError(
+                error.type === 'popup_failed_to_open' ? 'popup_blocked' : 'auth_denied',
+                'Google sign-in did not finish. Allow its popup and choose Connect again.',
+              ),
             ),
-          ),
-      });
-      // SDK readiness is checked before entering this direct user-gesture call.
-      client.requestAccessToken({ prompt: 'consent' });
+        });
+        // SDK readiness is checked before entering this direct user-gesture call.
+        client.requestAccessToken({ prompt: 'consent' });
+      } catch (error) {
+        finish(
+          new StorageError('auth_failed', 'Google sign-in could not start. Choose Connect again.', {
+            cause: error,
+          }),
+        );
+      }
     });
   }
 }

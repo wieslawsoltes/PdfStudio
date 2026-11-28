@@ -51,6 +51,16 @@ export function validateBlob(blob) {
   if (blob.size > MAX_FILE_BYTES)
     throw new StorageError('too_large', 'Files are limited to 512 MB per transfer.');
 }
+export function validateMime(mime) {
+  if (
+    typeof mime !== 'string' ||
+    !mime.includes('/') ||
+    mime.length > 255 ||
+    /[^\x20-\x7e]/.test(mime)
+  )
+    throw new StorageError('invalid', 'Invalid file content type.');
+  return mime;
+}
 export function conflict(
   message = 'This file changed or another file already has this name. Refresh, then save a new copy or explicitly replace the current version.',
 ) {
