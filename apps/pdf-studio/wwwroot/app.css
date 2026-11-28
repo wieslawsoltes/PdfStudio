@@ -1,6 +1,7 @@
 :root { font-family: Inter, "Segoe UI", system-ui, sans-serif; color-scheme: light; background: #f4f5f7; color: #19212e; }
 * { box-sizing: border-box; }
 html, body, #out { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #out { position: relative; touch-action: none; }
 .startup { display: flex; height: 100%; align-items: center; justify-content: center; flex-direction: column; gap: 10px; padding: 32px; text-align: center; }
 .startup h1 { font-size: 30px; font-weight: 650; margin: 8px 0 0; letter-spacing: -.8px; }

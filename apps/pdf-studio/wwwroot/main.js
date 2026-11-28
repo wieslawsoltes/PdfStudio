@@ -11,7 +11,7 @@ try {
     const host = await setupHost(runtime);
     if (host && !globalThis.pdfStudioHost) globalThis.pdfStudioHost = host;
     runtime.runMain(globalThis.location.search);
-    const resize = () => runtime.studioResize(document.documentElement.clientWidth);
+    const resize = () => runtime.studioResize(document.getElementById("out").clientWidth);
     resize();
     window.addEventListener("resize", resize, {passive: true});
     window.visualViewport?.addEventListener("resize", resize, {passive: true});

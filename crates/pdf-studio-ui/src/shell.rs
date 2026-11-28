@@ -118,6 +118,22 @@ fn export_slider(
     }
 }
 
+fn export_text(label: &'static str, key: &'static str, value: &str) -> Element {
+    stack_panel()
+        .spacing(5.0)
+        .children([
+            caption(label),
+            text_box()
+                .name(format!("export-{key}"))
+                .text(value.to_string())
+                .on_changed(TextBox::text_property(), move |value| {
+                    dispatch(json!({"type":"export-option","key":key,"value":value}))
+                })
+                .into_element(),
+        ])
+        .into_element()
+}
+
 fn page_rail(state: &UiSnapshot) -> Element {
     let rows = state.pages.iter().enumerate().map(|(index,page)| {
         let id = page.id.clone();
@@ -288,12 +304,22 @@ fn export_panel(state: &UiSnapshot) -> Element {
             {heading("PDF output")}
             {choice("Page size","export-option","paper",&[("A4","A4 · 210 × 297 mm"),("Letter","US Letter"),("Legal","US Legal"),("A5","A5"),("A3","A3"),("original","Match image")],&state.export.paper)}
             {choice("Orientation","export-option","orientation",&[("auto","Automatic"),("portrait","Portrait"),("landscape","Landscape")],&state.export.orientation)}
+            {choice("Image encoding","export-option","format",&[("jpeg","JPEG · smaller files"),("png","PNG · lossless")],&state.export.format)}
             {export_slider("Resolution (DPI)","dpi",state.export.dpi,72.0,600.0)}
-            {export_slider("JPEG quality (%)","quality",state.export.quality,40.0,100.0)}
+            Border { is_enabled: state.export.format == "jpeg",
+                {export_slider("JPEG quality (%)","quality",state.export.quality,40.0,100.0)}
+            }
             {export_slider("Page margins (mm)","margins",state.export.margins,0.0,30.0)}
             {check_box().name("page-numbers").is_checked(Some(state.export.page_numbers))
                 .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"pageNumbers","value":value.unwrap_or(false)})))
                 .child("Add page numbers").into_element()}
+            Expander { header: "Metadata & watermark", is_expanded: false,
+                StackPanel { spacing: 10.0, margin: (0.0,10.0),
+                    {export_text("Author","author",&state.export.author)}
+                    {export_text("Subject","subject",&state.export.subject)}
+                    {export_text("Watermark text","watermark",&state.export.watermark)}
+                }
+            }
             {rule()}
             Button { name: "export-panel", class: "accent", is_enabled: !state.pages.is_empty() && !state.busy,
                 on_click: |_| command("export"), "Export PDF" }
@@ -325,8 +351,8 @@ pub fn Workspace() -> Element {
     let show_pages = use_signal(|| false);
     let show_inspector = use_signal(|| false);
     let tab = use_signal(|| "adjust".to_string());
-    let inspector_visible = !compact || show_inspector.get();
-    let pages_visible = !phone || show_pages.get();
+    let inspector_visible = (!compact || show_inspector.get()) && !state.camera_open;
+    let pages_visible = (!phone || show_pages.get()) && !state.camera_open;
     let left_width = if pages_visible && !(phone && inspector_visible) {
         if phone {
             148
@@ -410,8 +436,9 @@ pub fn Workspace() -> Element {
                 Border { Grid.row: 1, background: "#ffffff", border_brush: "#dde2e9", border_thickness: (0.0,1.0,0.0,1.0), padding: (10.0,7.0),
                     ScrollViewer { horizontal_scroll_bar_visibility: ScrollBarVisibility::Hidden, vertical_scroll_bar_visibility: ScrollBarVisibility::Disabled,
                         StackPanel { orientation: Orientation::Horizontal, spacing: 5.0,
+                            {action("New", "new-document", !state.busy && !state.camera_open)}
                             {action("+ Import", "import", !state.busy && !state.camera_open)}
-                            {action("Camera", "camera", !state.busy)}
+                            {action("Camera", "camera", !state.busy && !state.camera_open)}
                             Border { width: 1.0, background: "#e3e6eb", margin: (5.0,4.0) }
                             {action("Undo", "undo", state.can_undo && !state.busy)}
                             {action("Redo", "redo", state.can_redo && !state.busy)}

@@ -75,6 +75,10 @@ pub struct ExportOptions {
     pub margins: f64,
     pub orientation: String,
     pub page_numbers: bool,
+    pub author: String,
+    pub subject: String,
+    pub watermark: String,
+    pub format: String,
 }
 
 impl Default for ExportOptions {
@@ -86,6 +90,10 @@ impl Default for ExportOptions {
             margins: 10.0,
             orientation: "auto".into(),
             page_numbers: false,
+            author: String::new(),
+            subject: String::new(),
+            watermark: String::new(),
+            format: "jpeg".into(),
         }
     }
 }

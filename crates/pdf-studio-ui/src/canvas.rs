@@ -2,8 +2,8 @@
 
 use crate::state::UiSnapshot;
 use ferroui_base::input::{
-    InputElementImpl, KeyModifiers, PointerCaptureLostEventArgs, PointerEventArgs,
-    PointerPressedEventArgs, PointerReleasedEventArgs, PointerWheelEventArgs,
+    InputElementImpl, Key, KeyEventArgs, KeyModifiers, PointerCaptureLostEventArgs,
+    PointerEventArgs, PointerPressedEventArgs, PointerReleasedEventArgs, PointerWheelEventArgs,
 };
 use ferroui_base::interactivity::InteractiveImpl;
 use ferroui_base::layout::LayoutableImpl;
@@ -70,6 +70,7 @@ pub struct DocumentCanvas {
     pan: Cell<Point>,
     gesture: RefCell<Gesture>,
     selected: RefCell<Option<String>>,
+    active_corner: Cell<usize>,
 }
 
 ferro_class!(DocumentCanvas: Control);
@@ -100,6 +101,7 @@ impl DocumentCanvas {
             pan: Cell::new(Point::default()),
             gesture: RefCell::new(Gesture::None),
             selected: RefCell::new(None),
+            active_corner: Cell::new(0),
         });
         this.set_clip_to_bounds(true);
         this.set_focusable(true);
@@ -236,14 +238,55 @@ impl VisualImpl for DocumentCanvas {
                     interpolate(points[1], points[2], t),
                 );
             }
-            for point in points {
+            for (index, point) in points.into_iter().enumerate() {
+                let radius = if this.is_focused() && index == this.active_corner.get() {
+                    10.5
+                } else {
+                    8.0
+                };
                 context.draw_ellipse_at(
                     Some(&BLUE.with(Rc::clone)),
                     Some(&HANDLE_PEN.with(Rc::clone)),
                     point,
-                    8.0,
-                    8.0,
+                    radius,
+                    radius,
                 );
+            }
+            if let Gesture::Corner(index) = &*this.gesture.borrow() {
+                if let Some(bitmap) = this.image.borrow().as_ref() {
+                    let size = bitmap.size();
+                    let corner = this.crop.get()[*index];
+                    let side = 70.0_f64.min(size.width).min(size.height);
+                    let source = Rect::new(
+                        (corner[0] * size.width - side / 2.0).clamp(0.0, size.width - side),
+                        (corner[1] * size.height - side / 2.0).clamp(0.0, size.height - side),
+                        side,
+                        side,
+                    );
+                    let detail =
+                        Rect::new((this.bounds().width - 136.0).max(12.0), 12.0, 120.0, 120.0);
+                    context.fill_rectangle(
+                        &(Brushes::white() as Rc<dyn IBrush>),
+                        detail.inflate(3.0),
+                        1.0,
+                    );
+                    context.draw_image_with_rects(bitmap.as_ref(), source, detail);
+                    context.draw_rectangle_outline(&pen, detail, 0.0);
+                    let marker = Point::new(
+                        detail.x + (corner[0] * size.width - source.x) / side * 120.0,
+                        detail.y + (corner[1] * size.height - source.y) / side * 120.0,
+                    );
+                    context.draw_line(
+                        &pen,
+                        Point::new(marker.x - 7.0, marker.y),
+                        Point::new(marker.x + 7.0, marker.y),
+                    );
+                    context.draw_line(
+                        &pen,
+                        Point::new(marker.x, marker.y - 7.0),
+                        Point::new(marker.x, marker.y + 7.0),
+                    );
+                }
             }
         }
         if let Gesture::Annotation { kind, points } = &*this.gesture.borrow() {
@@ -307,6 +350,7 @@ impl InputElementImpl for DocumentCanvas {
                     })
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 if let Some((i, _)) = corner.filter(|(_, d)| *d <= 36.0) {
+                    this.active_corner.set(i);
                     Gesture::Corner(i)
                 } else {
                     return;
@@ -330,6 +374,7 @@ impl InputElementImpl for DocumentCanvas {
             },
         };
         *this.gesture.borrow_mut() = gesture;
+        this.focus();
         event.pointer().capture(Some(&this.to_ref().upcast()));
         event.prevent_gesture_recognition();
         event.set_handled(true);
@@ -401,6 +446,49 @@ impl InputElementImpl for DocumentCanvas {
                 pan.y + event.delta().y * 32.0,
             )));
             this.invalidate_visual();
+        }
+        event.set_handled(true);
+    }
+
+    fn on_key_down(this: &Self, event: &KeyEventArgs) {
+        if this.tool.borrow().as_str() != "crop" {
+            return;
+        }
+        let mut crop = this.crop.get();
+        let index = this.active_corner.get();
+        let step = if event.key_modifiers.contains(KeyModifiers::SHIFT) {
+            0.01
+        } else {
+            0.001
+        };
+        match event.key {
+            Key::Left => crop[index][0] -= step,
+            Key::Right => crop[index][0] += step,
+            Key::Up => crop[index][1] -= step,
+            Key::Down => crop[index][1] += step,
+            Key::Space => {
+                this.active_corner.set((index + 1) % 4);
+                this.invalidate_visual();
+                event.set_handled(true);
+                return;
+            }
+            Key::Enter => {
+                crate::apply_crop();
+                event.set_handled(true);
+                return;
+            }
+            Key::Escape => {
+                crate::command("crop-cancel");
+                event.set_handled(true);
+                return;
+            }
+            _ => return,
+        }
+        crop[index] = crop[index].map(|v| v.clamp(0.0, 1.0));
+        if valid_crop(&crop) {
+            this.crop.set(crop);
+            this.invalidate_visual();
+            crate::dispatch(serde_json::json!({"type":"crop-change","points":crop}));
         }
         event.set_handled(true);
     }
