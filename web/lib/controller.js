@@ -1,4 +1,4 @@
-import {History,newDocument,newPage,DEFAULT_ADJUSTMENTS,MAX_PAGES,pipelineFor,clone,validQuad} from './model.js';
+import {History,newDocument,newPage,DEFAULT_ADJUSTMENTS,MAX_PAGES,pipelineFor,pipelinePlan,clone,validQuad} from './model.js';
 import {AssetStore,download,safeFilename} from './storage.js';
 import {decodeImage,makeCanvas,canvasBlob,thumbnail,imageDataCanvas} from './images.js';
 import {Processor} from './processor.js';
@@ -129,15 +129,15 @@ export class StudioController {
     const document=clone(this.document);if(selectedOnly)document.pages=document.pages.filter(p=>this.selection.has(p.id));
     const blob=await assemblePdf(document,this.assets,async page=>{
       const image=page.pdfSourceId?await rasterizePdfPage(page,this.assets,document.export.dpi):await decodeImage(await this.assets.get(page.sourceId));
-      const output=await this.processor.call('process',image,pipelineFor(page,image.width,image.height));
-      const odd=page.rotation%180!==0;
+      const plan=pipelinePlan(page,image.width,image.height),output=await this.processor.call('process',image,plan.settings);
+      const odd=page.rotation%180!==0,[logicalWidth,logicalHeight]=plan.logicalSize;
       if(image.natural){
-        output.physicalWidth=output.width*(odd?image.natural.height/image.height:image.natural.width/image.width);
-        output.physicalHeight=output.height*(odd?image.natural.width/image.width:image.natural.height/image.height);
+        output.physicalWidth=logicalWidth*(odd?image.natural.height/image.height:image.natural.width/image.width);
+        output.physicalHeight=logicalHeight*(odd?image.natural.width/image.width:image.natural.height/image.height);
       }else{
         const sourceScale=Math.min(image.originalWidth/image.width,image.originalHeight/image.height);
-        output.physicalWidth=output.width*sourceScale*72/document.export.dpi;
-        output.physicalHeight=output.height*sourceScale*72/document.export.dpi;
+        output.physicalWidth=logicalWidth*sourceScale*72/document.export.dpi;
+        output.physicalHeight=logicalHeight*sourceScale*72/document.export.dpi;
       }
       return output;
     },this.progressUpdate);download(blob,`${safeFilename(document.title)}${selectedOnly?'-selected':''}.pdf`);this.status=`Exported ${document.pages.length} page${document.pages.length===1?'':'s'} · ${(blob.size/1024/1024).toFixed(2)} MB`;
