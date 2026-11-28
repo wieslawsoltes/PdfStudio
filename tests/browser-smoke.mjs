@@ -73,9 +73,34 @@ try {
       `(()=>{const node=document.querySelector(${selector});return {id:node.id,label:node.getAttribute('aria-label')};})()`,
     );
   }
+  async function waitForDownload(extension) {
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const names = await readdir(downloads);
+      const downloaded = names.find((name) => name.toLowerCase().endsWith(extension));
+      if (downloaded && !names.some((name) => name.endsWith('.crdownload'))) return downloaded;
+      await sleep(150);
+    }
+    throw new Error(`The editor did not finish downloading ${extension}`);
+  }
+  async function scrollInspectorTo(name) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const position = await page.evaluate(
+        `(()=>{const elements=${layoutExpression};const tab=elements.find(x=>x.name==='panel-export');const target=elements.find(x=>x.name===${JSON.stringify(name)});if(!tab||!target)return null;const top=tab.y+tab.height+16,bottom=innerHeight-42;return {ready:target.y>=top&&target.y+target.height<=bottom,x:tab.x+tab.width/2,y:(top+bottom)/2,delta:target.y<top?-400:400};})()`,
+      );
+      assert(position, `Inspector control ${name} was not found`);
+      if (position.ready) return;
+      await page.wheel(position.x, position.y, 0, position.delta);
+    }
+    throw new Error(`Inspector control ${name} was not reachable by scrolling`);
+  }
 
   await settled('s.pages.length===0');
   const emptyExport = await accessibleState('export', true);
+  assert(
+    (await accessibleState('document-title', false)).label === 'Document title',
+    'Document title textbox has no accessible label',
+  );
   const empty = await page.screenshot();
   assert(colours(empty) > 40, 'The application did not paint a usable interface');
   console.log('ok  FerroUI editor loads and paints');
@@ -89,6 +114,10 @@ try {
   const loadedExport = await accessibleState('export', false);
   assert(loadedExport.id === emptyExport.id, 'Import recreated the Export accessibility element');
   await accessibleState('auto-crop', false);
+  assert(
+    (await accessibleState('adjust-brightness', false)).label === 'Brightness',
+    'Image adjustment slider has no accessible label',
+  );
   const thumbnail = await accessibleState(`page-${imported.selectedId}`, false);
   assert(
     thumbnail.label?.startsWith('Page 1: ') && thumbnail.label.includes(imported.pages[0].name),
@@ -147,15 +176,7 @@ try {
     if (heldFontRequest) await page.send('Fetch.continueRequest', { requestId: heldFontRequest });
     await page.send('Fetch.disable');
   }
-  let exported;
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    const names = await readdir(downloads);
-    exported = names.find((name) => name.toLowerCase().endsWith('.pdf'));
-    if (exported && !names.some((name) => name.endsWith('.crdownload'))) break;
-    await sleep(150);
-  }
-  assert(exported, 'The editor did not download a PDF');
+  const exported = await waitForDownload('.pdf');
   const pdf = await PDFDocument.load(await readFile(join(downloads, exported)));
   assert(pdf.getPageCount() === 2, 'The actual downloaded PDF has the wrong page count');
   for (const page of pdf.getPages())
@@ -166,6 +187,65 @@ try {
   await accessibleState('auto-crop', false);
   console.log('ok  busy-to-idle accessibility state without replacing semantic controls');
   console.log('ok  actual PDF download parses independently and contains both pages');
+
+  const beforeProject = await state();
+  await click('panel-export');
+  await scrollInspectorTo('save-project');
+  await click('save-project');
+  const projectFile = await waitForDownload('.pdfstudio');
+  await settled();
+  await click('new-document');
+  await settled('s.pages.length===0 && !s.selectedId');
+
+  let chooser;
+  page.on('Page.fileChooserOpened', (event) => {
+    chooser = event;
+  });
+  const intercepted = await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
+  assert(
+    !intercepted.error,
+    `Could not intercept project file chooser: ${JSON.stringify(intercepted)}`,
+  );
+  try {
+    await click('open-project');
+    const chooserDeadline = Date.now() + 15_000;
+    while (!chooser && Date.now() < chooserDeadline) await sleep(50);
+    assert(chooser?.backendNodeId, 'Open project did not open an HTML file chooser');
+    const picked = await page.send('DOM.setFileInputFiles', {
+      backendNodeId: chooser.backendNodeId,
+      files: [join(downloads, projectFile)],
+    });
+    assert(!picked.error, `Could not select the downloaded project: ${JSON.stringify(picked)}`);
+  } finally {
+    await page.send('Page.setInterceptFileChooserDialog', { enabled: false });
+  }
+  const reopened = await settled(
+    `s.pages.length===${beforeProject.pages.length} && !!s.selectedId`,
+  );
+  assert(
+    JSON.stringify(
+      reopened.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
+    ) ===
+      JSON.stringify(
+        beforeProject.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
+      ),
+    'Project reopening changed page identities, order, names, or source dimensions',
+  );
+  assert(reopened.adjustments.preset === 'auto', 'Project reopening lost the document preset');
+  assert(reopened.cropAspect === beforeProject.cropAspect, 'Project reopening lost crop aspect');
+  await click('tool-crop');
+  const restoredCrop = await settled("s.tool==='crop' && Array.isArray(s.crop)");
+  assert(
+    restoredCrop.crop.every((point, i) =>
+      point.every((value, axis) => Math.abs(value - detected.crop[i][axis]) < 1e-9),
+    ),
+    'Project reopening did not restore the applied perspective corners',
+  );
+  await click('crop-cancel');
+  await settled("s.tool==='select' && !s.crop");
+  console.log(
+    'ok  actual project download, New document, file-chooser reopen, crop and preset roundtrip',
+  );
 
   await page.resize(390, 844);
   await click('toggle-inspector');

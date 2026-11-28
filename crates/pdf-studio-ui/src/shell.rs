@@ -4,6 +4,7 @@ use crate::canvas::DocumentCanvas;
 use crate::{command, dispatch, state::UiSnapshot};
 use ferroui_base::layout::{HorizontalAlignment, Orientation, VerticalAlignment};
 use ferroui_base::media::{FontWeight, Stretch, TextTrimming, TextWrapping};
+use ferroui_controls::automation::AutomationProperties;
 use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl, ToggleButton};
 use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
@@ -61,6 +62,7 @@ fn adjustment(label: &'static str, key: &'static str, value: f64, min: f64, max:
                 TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: 11.0, foreground: "#626d7c" }
             }
             Slider { name: format!("adjust-{key}"), minimum: min, maximum: max, value: value,
+                AutomationProperties.name: Some(label.to_string()),
                 small_change: 1.0, large_change: 10.0,
                 on_value_changed: move |e| dispatch(json!({"type":"adjust","key":key,"value":e.new_value()})) }
         }
@@ -80,6 +82,7 @@ fn choice(
         .unwrap_or(0) as i32;
     let control = combo_box()
         .name(format!("{kind}-{key}"))
+        .automation_properties_name(Some(label.to_string()))
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .selected_index(index)
         .on_changed(
@@ -113,6 +116,7 @@ fn export_slider(
         StackPanel { spacing: 2.0,
             TextBlock { text: format!("{label}  {value:.0}"), font_size: 12.0 }
             Slider { name: format!("export-{key}"), minimum: min, maximum: max, value: value,
+                AutomationProperties.name: Some(label.to_string()),
                 on_value_changed: move |e| dispatch(json!({"type":"export-option","key":key,"value":e.new_value()})) }
         }
     }
@@ -125,6 +129,7 @@ fn export_text(label: &'static str, key: &'static str, value: &str) -> Element {
             caption(label),
             text_box()
                 .name(format!("export-{key}"))
+                .automation_properties_name(Some(label.to_string()))
                 .text(value.to_string())
                 .on_changed(TextBox::text_property(), move |value| {
                     dispatch(json!({"type":"export-option","key":key,"value":value}))
@@ -254,6 +259,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
     let has_page = state.selected_id.is_some();
     let text = text_box()
         .name("annotation-text")
+        .automation_properties_name(Some("Annotation text".to_string()))
         .text(state.annotation_text.clone())
         .placeholder_text("Text to add")
         .accepts_return(true)
@@ -263,6 +269,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
         });
     let color = text_box()
         .name("annotation-color")
+        .automation_properties_name(Some("Text and ink color".to_string()))
         .text(state.annotation_color.clone())
         .placeholder_text("#1a1a1a")
         .on_changed(TextBox::text_property(), |value| {
@@ -283,6 +290,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
             {text}
             TextBlock { text: format!("Text size  {:.0} pt",state.annotation_size), font_size: 12.0 }
             Slider { name: "annotation-size", minimum: 6.0, maximum: 72.0, value: state.annotation_size,
+                AutomationProperties.name: Some("Text size in points".to_string()),
                 on_value_changed: |e| dispatch(json!({"type":"text-option","key":"size","value":e.new_value()})) }
             {caption("Text and ink color")}
             {color}
@@ -292,6 +300,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
             {choice("Language","ocr-option","language",&[("eng","English"),("pol","Polish"),("eng+pol","English + Polish")],&state.ocr_language)}
             {action("Recognize text (OCR)", "ocr", has_page)}
             TextBox { name: "ocr-text", text: state.ocr_text.clone(), accepts_return: true,
+                AutomationProperties.name: Some("Recognized text".to_string()),
                 is_read_only: true, text_wrapping: TextWrapping::Wrap, min_height: 100.0, max_height: 200.0,
                 placeholder_text: "Recognized text will appear here", is_visible: !state.ocr_text.is_empty() }
             {rule()}
@@ -387,6 +396,7 @@ pub fn Workspace() -> Element {
 
     let title = text_box()
         .name("document-title")
+        .automation_properties_name(Some("Document title".to_string()))
         .text(state.title.clone())
         .max_width(380.0)
         .min_width(if phone { 100.0 } else { 180.0 })
@@ -395,6 +405,7 @@ pub fn Workspace() -> Element {
         });
     let page_name = text_box()
         .name("page-name")
+        .automation_properties_name(Some("Page name".to_string()))
         .text(active_name)
         .is_enabled(can_edit)
         .on_changed(TextBox::text_property(), |value| {
