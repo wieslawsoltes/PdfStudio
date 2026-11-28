@@ -248,6 +248,11 @@ try {
   );
 
   await page.resize(390, 844);
+  // The Export tab opened the inspector during the project roundtrip. Its open
+  // state persists across resizing, so close it visibly before testing Tools.
+  await page.waitFor(`${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
+  await click('close-inspector');
+  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
   await click('toggle-inspector');
   await page.waitFor(`${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
   await click('panel-export');
