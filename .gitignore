@@ -1,0 +1,10 @@
+/target/
+/dist/
+/node_modules/
+/.emsdk/
+*.log
+/test-results/
+/playwright-report/
+/tmp/
+/web/pkg/
+.DS_Store
