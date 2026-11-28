@@ -45,11 +45,20 @@ browser errors fail the check. It does not use the user's browser profile or cam
 | Project persistence | Tests verify immutable original assets, bounded durable cache behavior, quota-failure retention, project/MIME roundtrips, shared assets, fresh identities on import, recovery validation, manifest failures, ZIP expansion limits, and portable filenames. |
 | Asynchronous processing | Tests verify that failed or terminated processing workers reject active, queued, and future jobs instead of leaving unresolved work. |
 
-The final adapter/worker suite passed **63 tests with zero failures and zero skips**
+The final adapter/worker suite passed **64 tests with zero failures and zero skips**
 with `PDF_STUDIO_REQUIRE_WASM=1`. This includes the 10 actual Wasm checks above,
 camera/OCR lifecycle regressions, stale-result suppression, annotation rotation
 against independently rotated pixels, and physical page-size invariance under
 the 24 MP and 12 MP raster budgets. The source formatting check also passed.
+
+The project archive dependency is pinned to `fflate` 0.8.3, which fixes
+[GHSA-px8p-9vwx-vf98](https://github.com/advisories/GHSA-px8p-9vwx-vf98).
+The former ZIP64 parser could loop before the application's archive filters ran.
+A focused regression now passes malformed ZIP64 input through the actual
+`AssetStore.unpack()` boundary, verifies rejection without storing assets, and
+executes in a subprocess with a three-second kill timeout. The storage suite and
+this regression passed 8/8 checks. `npm audit --json` reported zero known
+vulnerabilities after the patch update.
 
 The imaging fixture is authored and reproducible. Its original reference, camera-like
 perspective photograph, known corners, and generator are under `tests/fixtures`.
@@ -120,6 +129,15 @@ the pinned framework. The application bridges effective-enabled notifications
 through its public automation property API so existing semantic nodes update
 without rebuilding the accessibility tree. CI now checks disabled/enabled
 transitions and stable node identities, and page thumbnails have explicit names.
+
+The full accessibility and project-restoration release passed
+[run 46164092268](https://github.com/wieslawsoltes/PdfStudio/actions/runs/46164092268)
+and deployed successfully. Its rendered browser workflow made 16 requests and
+verified both enabled-state transitions, stable semantic nodes, actual PDF
+download, project-file save/reopen with restored crop and preset, and mobile
+panel access. The public site then showed the new form labels and enabled
+actions, with no Chrome errors. The subsequent ZIP64 patch is covered by the
+64-test suite described above.
 
 ### Published editor captures
 
