@@ -22,6 +22,10 @@ Choose the known **Perspective aspect** for A4 or Letter paper. Without a known 
 
 Use **Auto straighten text** for residual skew or adjust fine rotation manually. **Rotate** performs a quarter-turn. Manual lens correction is available in advanced controls; its range is constrained to avoid folding the image.
 
+Lens correction changes the coordinate system used by crop handles and edge detection. Changing lens settings clears an existing crop so you can review its corners on the corrected image.
+
+Finish crop, perspective aspect, fine rotation, and lens correction before adding annotations. Once overlays are present, changes to these geometric settings are blocked to keep their positions and redaction coverage aligned. **Remove annotations** allows geometry changes; undo can restore earlier states. Quarter-turn rotation remains available and moves annotation coordinates with the page.
+
 ## Improve image quality
 
 | Preset | Use |
@@ -34,7 +38,7 @@ Use **Auto straighten text** for residual skew or adjust fine rotation manually.
 
 Adjust brightness, contrast, saturation, illumination correction, denoise, sharpening, and fine rotation. Advanced controls add exposure, gamma, temperature, tint, highlights, shadows, and radial correction. Pale rules, pencil marks, and faint colored text can disappear in black-and-white mode; use grayscale or color when those details matter.
 
-**Compare** shows the original. **Reset** restores the image recipe. **Apply settings** copies adjustments to a multi-selection, or to all pages when only one is selected. Crop corners remain individual to each page.
+**Compare** shows the original. **Reset** restores the image recipe and quarter-turn rotation. On pages with annotations, it retains crop, fine rotation, and lens settings so overlays stay aligned; remove annotations first for a complete geometry reset. **Apply settings** copies adjustments to a multi-selection, or to all pages when only one is selected. Crop corners remain individual to each page.
 
 ## Organize and annotate
 
@@ -47,6 +51,8 @@ Redaction creates an opaque pixel mask in exported content. Redacted pages are r
 ## Recognize text
 
 Choose an OCR language and **Recognize text**. Language data is downloaded on first use. Recognition runs locally in Tesseract's worker. Review the result in the inspector; accuracy depends on focus, resolution, script, and layout.
+
+Small captures are enlarged by up to two times within the recognition pipeline to improve small lettering, without changing the source image or exported pixels. Stylized headings and decorative text can still be missed.
 
 Export includes an invisible searchable text layer. Changing image geometry or processing invalidates earlier recognition. Redacted pages omit OCR. This is recognized text, not a reconstruction of the original document's editable paragraphs, fonts, or layout.
 

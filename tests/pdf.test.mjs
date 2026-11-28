@@ -38,7 +38,7 @@ async function vectorSource({rotation=0,crop=false,form=false,link=false,empty=f
   if(crop)page.setCropBox(20,40,160,240);
   if(rotation)page.setRotation(degrees(rotation));
   if(form){const field=pdf.getForm().createTextField('name');field.setText('FILLED FIELD');field.addToPage(page,{x:40,y:90,width:170,height:30});}
-  if(link){const annotation=pdf.context.register(pdf.context.obj({Type:'Annot',Subtype:'Link',Rect:[50,150,150,170],Border:[0,0,0],A:{Type:'Action',S:'URI',URI:PDFString.of('https://example.com/path')}}));page.node.set(PDFName.of('Annots'),pdf.context.obj([annotation]));}
+  if(link){const annotations=[[50,150,150,170],[210,300,250,320]].map(Rect=>pdf.context.register(pdf.context.obj({Type:'Annot',Subtype:'Link',Rect,Border:[0,0,0],A:{Type:'Action',S:'URI',URI:PDFString.of('https://example.com/path')}})));page.node.set(PDFName.of('Annots'),pdf.context.obj(annotations));}
   if(staleForm){const form=pdf.getForm();form.getTextField('name').acroField.setValue(PDFHexString.fromText('UPDATED FIELD'));form.acroForm.dict.set(PDFName.of('NeedAppearances'),pdf.context.obj(true));}
   const assets=new AssetStore(),pdfSourceId=await assets.put(new Blob([await pdf.save({updateFieldAppearances:!staleForm})],{type:'application/pdf'}));
   const natural=crop?[160,240]:[300,400];if(rotation%180)natural.reverse();

@@ -14,10 +14,10 @@ export async function setupHost(runtime){
   window.addEventListener('paste',event=>{const images=[...(event.clipboardData?.items||[])].filter(item=>item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);if(images.length&&!studio.busy){event.preventDefault();void studio.run('Importing clipboard image…',()=>studio.importFiles(images));}});
   window.addEventListener('keydown',event=>{
     const modifier=event.ctrlKey||event.metaKey;
-    if(modifier){const key=event.key.toLowerCase();const command=key==='o'?'import':key==='s'?'save-project':key==='e'?'export':key==='z'?(event.shiftKey?'redo':'undo'):key==='y'?'redo':null;if(command){event.preventDefault();dispatch({type:command});}}
+    if(modifier){const key=event.key.toLowerCase(),editing=event.target?.closest?.('input,textarea,[contenteditable="true"]');if(editing&&['z','y'].includes(key))return;const command=key==='o'?'import':key==='s'?'save-project':key==='e'?'export':key==='z'?(event.shiftKey?'redo':'undo'):key==='y'?'redo':null;if(command){event.preventDefault();dispatch({type:command});}}
     if(event.key==='Escape'){if(studio.cameraOpen)dispatch({type:'camera-close'});else if(studio.tool==='crop')dispatch({type:'crop-cancel'});}
   });
-  window.addEventListener('pagehide',()=>studio.camera.stop());
+  window.addEventListener('pagehide',()=>{studio.interactionEpoch++;studio.previewEpoch++;studio.camera.stop();studio.cameraOpen=false;void studio.ocrEngine.close();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!studio.assets.error&&studio.assets.db)void studio.assets.save(studio.document).catch(()=>{});if(studio.cameraOpen){studio.camera.stop();studio.cameraOpen=false;studio.status='Camera stopped while the app was in the background';studio.publish();}}});
   const host={dispatch,ready:()=>studio.ready(),snapshot:()=>studio.snapshot()};
   // Exposed for application integrations and deterministic end-to-end testing.

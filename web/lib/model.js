@@ -42,7 +42,7 @@ export function rotatePoint([x,y],quarterTurns) {for(let i=0;i<((quarterTurns%4)
 export function rotatePage(page,degrees) {
   const turns=Math.round(degrees/90);page.rotation=((page.rotation+turns*90)%360+360)%360;
   for(const a of page.annotations){if(a.points)a.points=a.points.map(p=>rotatePoint(p,turns));if(a.point)a.point=rotatePoint(a.point,turns);}
-  page.ocr=[];
+  page.ocr=[];page.ocrText='';
 }
 export function validateDocument(value) {
   if(!value || value.version!==PROJECT_VERSION || !Array.isArray(value.pages) || value.pages.length>MAX_PAGES) throw new Error('Unsupported or invalid Pdf Studio project.');
@@ -59,7 +59,12 @@ export function validateDocument(value) {
     p.cropAspect=p.cropAspect||'auto';if(!['auto','a4','a4-landscape','letter','letter-landscape'].includes(p.cropAspect))throw new Error('Invalid perspective aspect.');
     if(!Array.isArray(p.annotations)||p.annotations.length>10000||!Array.isArray(p.ocr))throw new Error('Invalid annotations.');
   }
-  value.title=String(value.title||'Untitled document').slice(0,250);value.export={...DEFAULT_EXPORT,...value.export};return value;
+  value.title=String(value.title||'Untitled document').slice(0,250);value.export={...DEFAULT_EXPORT,...value.export};
+  for(const [key,choices]of Object.entries({paper:['A3','A4','A5','Letter','Legal','original'],orientation:['portrait','landscape','auto'],format:['jpeg','png']}))if(!choices.includes(value.export[key]))throw new Error('Invalid export setting.');
+  for(const [key,[min,max]]of Object.entries({quality:[25,100],dpi:[72,600],margins:[0,80]}))if(!Number.isFinite(value.export[key])||value.export[key]<min||value.export[key]>max)throw new Error('Invalid export setting.');
+  if(typeof value.export.pageNumbers!=='boolean')throw new Error('Invalid export setting.');
+  for(const key of ['author','subject','watermark']){if(typeof value.export[key]!=='string')throw new Error('Invalid export setting.');value.export[key]=value.export[key].slice(0,500);}
+  return value;
 }
 export class History {
   constructor(document,limit=80){this.document=clone(document);this.undoStack=[];this.redoStack=[];this.limit=limit;}

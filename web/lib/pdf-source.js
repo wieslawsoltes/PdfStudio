@@ -72,8 +72,10 @@ export function copyUriLinks(source,target,box,rotation,g){
     const uri=action.get(PDFName.of('URI'));const rectangle=annotation.get(PDFName.of('Rect'))?.asArray?.();
     if(!uri?.decodeText||rectangle?.length!==4)continue;
     const values=rectangle.map(v=>v.asNumber?.());if(values.some(v=>!Number.isFinite(v)))continue;
-    const p1=transformedPoint([Math.max(values[0],box.left),Math.max(values[1],box.bottom)],box,rotation,g);
-    const p2=transformedPoint([Math.min(values[2],box.right),Math.min(values[3],box.top)],box,rotation,g);
+    const left=Math.max(Math.min(values[0],values[2]),box.left),bottom=Math.max(Math.min(values[1],values[3]),box.bottom),right=Math.min(Math.max(values[0],values[2]),box.right),top=Math.min(Math.max(values[1],values[3]),box.top);
+    if(right<=left||top<=bottom)continue;
+    const p1=transformedPoint([left,bottom],box,rotation,g);
+    const p2=transformedPoint([right,top],box,rotation,g);
     const rect=[Math.min(p1[0],p2[0]),Math.min(p1[1],p2[1]),Math.max(p1[0],p2[0]),Math.max(p1[1],p2[1])];
     if(rect[2]<=rect[0]||rect[3]<=rect[1])continue;
     copied.push(target.doc.context.register(target.doc.context.obj({Type:'Annot',Subtype:'Link',Rect:rect,Border:[0,0,0],A:{Type:'Action',S:'URI',URI:uri.clone()}})));
