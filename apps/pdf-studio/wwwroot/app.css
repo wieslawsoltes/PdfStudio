@@ -1,15 +1,92 @@
-:root { font-family: Inter, "Segoe UI", system-ui, sans-serif; color-scheme: light; background: #f4f5f7; color: #19212e; }
-* { box-sizing: border-box; }
-html, body, #out { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-#out { position: relative; touch-action: none; }
-.startup { display: flex; height: 100%; align-items: center; justify-content: center; flex-direction: column; gap: 10px; padding: 32px; text-align: center; }
-.ferroui-splash { position: absolute; inset: 0; z-index: 10; background: #f4f5f7; pointer-events: none; }
-.ferroui-splash.splash-close { display: none; visibility: hidden; }
-.startup h1 { font-size: 30px; font-weight: 650; margin: 8px 0 0; letter-spacing: -.8px; }
-.startup p { color: #626d7c; margin: 0; }
-.startup .startup-detail { font-size: 12px; max-width: 38em; margin-top: 8px; line-height: 1.6; }
-.brand-mark { width: 56px; height: 64px; border-radius: 8px 18px 8px 8px; color: white; background: #145ecb; display: grid; place-items: center; font-weight: 700; font-size: 30px; box-shadow: 0 8px 25px #145ecb24; }
-progress { width: 160px; height: 3px; margin-top: 20px; accent-color: #145ecb; }
-.startup.error { color: #a4262c; }
-.startup.error button { margin-top: 12px; padding: 9px 18px; border: 1px solid #c9d0d9; border-radius: 5px; background: white; color: #19212e; cursor: pointer; }
+:root {
+  font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+  color-scheme: light;
+  background: #f4f5f7;
+  color: #19212e;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#out {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+body {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+#out {
+  position: relative;
+  touch-action: none;
+}
+.startup {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  padding: 32px;
+  text-align: center;
+}
+.ferroui-splash {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  background: #f4f5f7;
+  pointer-events: none;
+}
+.ferroui-splash.splash-close {
+  display: none;
+  visibility: hidden;
+}
+.startup h1 {
+  font-size: 30px;
+  font-weight: 650;
+  margin: 8px 0 0;
+  letter-spacing: -0.8px;
+}
+.startup p {
+  color: #626d7c;
+  margin: 0;
+}
+.startup .startup-detail {
+  font-size: 12px;
+  max-width: 38em;
+  margin-top: 8px;
+  line-height: 1.6;
+}
+.brand-mark {
+  width: 56px;
+  height: 64px;
+  border-radius: 8px 18px 8px 8px;
+  color: white;
+  background: #145ecb;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 30px;
+  box-shadow: 0 8px 25px #145ecb24;
+}
+progress {
+  width: 160px;
+  height: 3px;
+  margin-top: 20px;
+  accent-color: #145ecb;
+}
+.startup.error {
+  color: #a4262c;
+}
+.startup.error button {
+  margin-top: 12px;
+  padding: 9px 18px;
+  border: 1px solid #c9d0d9;
+  border-radius: 5px;
+  background: white;
+  color: #19212e;
+  cursor: pointer;
+}

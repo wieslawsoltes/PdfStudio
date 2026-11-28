@@ -1,4 +1,4 @@
-import init, {detect, process_image, skew, PdfComposer} from './engine/pdf_studio_wasm.js';
+import init, { detect, process_image, skew, PdfComposer } from './engine/pdf_studio_wasm.js';
 
 const ready = init();
 const composers = new Map();
@@ -23,37 +23,47 @@ function pageIdentifier(value) {
   return id;
 }
 
-function asJson(value) { return typeof value === 'string' ? value : JSON.stringify(value); }
+function asJson(value) {
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
 
-self.onmessage = async ({data}) => {
-  const {id, operation, pixels, width, height, settings = {}} = data;
+self.onmessage = async ({ data }) => {
+  const { id, operation, pixels, width, height, settings = {} } = data;
   try {
     await ready;
-    if (operation === 'ready') { self.postMessage({id, result: true}); return; }
+    if (operation === 'ready') {
+      self.postMessage({ id, result: true });
+      return;
+    }
 
     // PDF sessions keep binary pixels outside JSON. Call pdf-abort when a host
     // cancels export; terminating the worker also releases the whole instance.
     if (operation === 'pdf-begin') {
-      if (composers.size >= MAX_CONCURRENT_EXPORTS) throw new Error('Finish or cancel an existing PDF export first.');
+      if (composers.size >= MAX_CONCURRENT_EXPORTS)
+        throw new Error('Finish or cancel an existing PDF export first.');
       const composer = PdfComposer.begin(asJson(data.document), asJson(data.options || {}));
       const composerId = nextComposerId++;
       composers.set(composerId, composer);
-      self.postMessage({id, result: {composerId, totalPages: composer.totalPages}});
+      self.postMessage({ id, result: { composerId, totalPages: composer.totalPages } });
       return;
     }
     if (operation === 'pdf-abort') {
       const composer = composerFor(data.composerId);
       composers.delete(data.composerId);
       composer.free();
-      self.postMessage({id, result: true});
+      self.postMessage({ id, result: true });
       return;
     }
     if (operation === 'pdf-push-rgba' || operation === 'pdf-push-jpeg') {
       const composer = composerFor(data.composerId);
       const pageId = pageIdentifier(data.pageId);
-      if (operation === 'pdf-push-rgba') composer.pushRgba(pageId, new Uint8Array(pixels), width, height);
+      if (operation === 'pdf-push-rgba')
+        composer.pushRgba(pageId, new Uint8Array(pixels), width, height);
       else composer.pushJpeg(pageId, new Uint8Array(data.bytes), width, height);
-      self.postMessage({id, result: {suppliedPages: composer.suppliedPages, retainedBytes: composer.retainedBytes}});
+      self.postMessage({
+        id,
+        result: { suppliedPages: composer.suppliedPages, retainedBytes: composer.retainedBytes },
+      });
       return;
     }
     if (operation === 'pdf-finish') {
@@ -61,26 +71,31 @@ self.onmessage = async ({data}) => {
       const bytes = composer.finish();
       composers.delete(data.composerId);
       composer.free();
-      self.postMessage({id, result: {bytes}}, [bytes.buffer]);
+      self.postMessage({ id, result: { bytes } }, [bytes.buffer]);
       return;
     }
 
     const input = new Uint8Array(pixels);
     if (operation === 'detect') {
-      self.postMessage({id, result: JSON.parse(detect(input, width, height, JSON.stringify(settings)))});
+      self.postMessage({
+        id,
+        result: JSON.parse(detect(input, width, height, JSON.stringify(settings))),
+      });
       return;
     }
     if (operation === 'skew') {
-      self.postMessage({id, result: JSON.parse(skew(input, width, height, 15))});
+      self.postMessage({ id, result: JSON.parse(skew(input, width, height, 15)) });
       return;
     }
     if (operation !== 'process') throw new Error(`Unknown image operation: ${operation}`);
     const output = process_image(input, width, height, JSON.stringify(settings));
     try {
-      const result = {width: output.width, height: output.height, pixels: output.take_pixels()};
-      self.postMessage({id, result}, [result.pixels.buffer]);
-    } finally { output.free(); }
+      const result = { width: output.width, height: output.height, pixels: output.take_pixels() };
+      self.postMessage({ id, result }, [result.pixels.buffer]);
+    } finally {
+      output.free();
+    }
   } catch (error) {
-    self.postMessage({id, error: String(error?.message || error)});
+    self.postMessage({ id, error: String(error?.message || error) });
   }
 };

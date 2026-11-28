@@ -1,44 +1,145 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {createCanvas,ImageData,GlobalFonts} from '@napi-rs/canvas';
-import {newPage,newDocument,rotatePage,validateDocument} from '../web/lib/model.js';
-import {paintAnnotations,annotationScale} from '../web/lib/annotations.js';
+import { readFile } from 'node:fs/promises';
+import { createCanvas, ImageData, GlobalFonts } from '@napi-rs/canvas';
+import { newPage, newDocument, rotatePage, validateDocument } from '../web/lib/model.js';
+import { paintAnnotations, annotationScale } from '../web/lib/annotations.js';
 
-GlobalFonts.register(await readFile(new URL('../crates/pdf-studio-document/assets/DejaVuSans.ttf',import.meta.url)),'DejaVu Sans');
-Object.assign(globalThis,{ImageData,document:{createElement:()=>createCanvas(1,1)}});
-const blank=(width,height)=>({width,height,pixels:new Uint8ClampedArray(width*height*4).fill(255)});
-function annotatedPage(){const page=newPage('source','Portrait',600,780);page.annotations=[
-  {kind:'text',point:[.2,.3],text:'Rotate\nBaseline',size:.03,color:'#000000'},
-  {kind:'ink',points:[[.1,.1],[.3,.15],[.4,.1]],width:.004,color:'#ff0000'},
-  {kind:'rectangle',points:[[.55,.65],[.85,.8]],width:.004,color:'#0000ff'},
-  {kind:'redact',points:[[.6,.1],[.8,.2]]}
-];return page;}
-function rotatePixels(image){const out=blank(image.height,image.width);for(let y=0;y<image.height;y++)for(let x=0;x<image.width;x++){const source=(y*image.width+x)*4,target=(x*out.width+image.height-1-y)*4;out.pixels.set(image.pixels.subarray(source,source+4),target);}return out;}
-function assertSameAppearance(expected,actual){assert.equal(actual.width,expected.width);assert.equal(actual.height,expected.height);let ink=0,error=0;for(let i=0;i<expected.pixels.length;i+=4){const a=expected.pixels.subarray(i,i+3),b=actual.pixels.subarray(i,i+3);if(a.some(v=>v<245)||b.some(v=>v<245)){ink++;error+=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])+Math.abs(a[2]-b[2]);}}assert.ok(ink>1000);assert.ok(error/(ink*3*255)<.035,`Rotated ink disagreement: ${error/(ink*3*255)}`);}
-
-test('quarter turns preserve text local axes and absolute font/stroke dimensions on a portrait page',()=>{
-  const page=annotatedPage(),before=paintAnnotations(blank(600,780),page.annotations);rotatePage(page,90);
-  const [text,ink]=page.annotations;assert.deepEqual(text.point,[.7,.2]);assert.equal(text.rotation,90);assert.equal(text.sizeAxis,'height');
-  assert.equal(text.size*annotationScale(text,780,600),18);assert.equal(ink.width*annotationScale(ink,780,600),2.4);
-  const after=paintAnnotations(blank(780,600),page.annotations);assertSameAppearance(rotatePixels(before),after);
+GlobalFonts.register(
+  await readFile(new URL('../crates/pdf-studio-document/assets/DejaVuSans.ttf', import.meta.url)),
+  'DejaVu Sans',
+);
+Object.assign(globalThis, { ImageData, document: { createElement: () => createCanvas(1, 1) } });
+const blank = (width, height) => ({
+  width,
+  height,
+  pixels: new Uint8ClampedArray(width * height * 4).fill(255),
 });
-
-test('four quarter turns recover the original model and rendering; negative turns use the same frame',()=>{
-  const page=annotatedPage(),original=structuredClone(page),before=paintAnnotations(blank(600,780),page.annotations);
-  for(let i=0;i<4;i++)rotatePage(page,90);
-  assert.equal(page.rotation,0);
-  for(let i=0;i<page.annotations.length;i++){
-    const actual=page.annotations[i],expected=original.annotations[i];assert.equal(actual.size,expected.size);assert.equal(actual.width,expected.width);assert.equal(actual.sizeAxis,undefined);assert.equal(actual.rotation,undefined);
-    for(const [point,reference]of (actual.points||[actual.point]).map((p,j)=>[p,(expected.points||[expected.point])[j]]))for(let k=0;k<2;k++)assert.ok(Math.abs(point[k]-reference[k])<1e-12);
+function annotatedPage() {
+  const page = newPage('source', 'Portrait', 600, 780);
+  page.annotations = [
+    { kind: 'text', point: [0.2, 0.3], text: 'Rotate\nBaseline', size: 0.03, color: '#000000' },
+    {
+      kind: 'ink',
+      points: [
+        [0.1, 0.1],
+        [0.3, 0.15],
+        [0.4, 0.1],
+      ],
+      width: 0.004,
+      color: '#ff0000',
+    },
+    {
+      kind: 'rectangle',
+      points: [
+        [0.55, 0.65],
+        [0.85, 0.8],
+      ],
+      width: 0.004,
+      color: '#0000ff',
+    },
+    {
+      kind: 'redact',
+      points: [
+        [0.6, 0.1],
+        [0.8, 0.2],
+      ],
+    },
+  ];
+  return page;
+}
+function rotatePixels(image) {
+  const out = blank(image.height, image.width);
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++) {
+      const source = (y * image.width + x) * 4,
+        target = (x * out.width + image.height - 1 - y) * 4;
+      out.pixels.set(image.pixels.subarray(source, source + 4), target);
+    }
+  return out;
+}
+function assertSameAppearance(expected, actual) {
+  assert.equal(actual.width, expected.width);
+  assert.equal(actual.height, expected.height);
+  let ink = 0,
+    error = 0;
+  for (let i = 0; i < expected.pixels.length; i += 4) {
+    const a = expected.pixels.subarray(i, i + 3),
+      b = actual.pixels.subarray(i, i + 3);
+    if (a.some((v) => v < 245) || b.some((v) => v < 245)) {
+      ink++;
+      error += Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+    }
   }
-  assertSameAppearance(before,paintAnnotations(blank(600,780),page.annotations));
-  const negative=structuredClone(original),positive=structuredClone(original);rotatePage(negative,-90);rotatePage(positive,270);assert.deepEqual(negative,positive);
+  assert.ok(ink > 1000);
+  assert.ok(
+    error / (ink * 3 * 255) < 0.035,
+    `Rotated ink disagreement: ${error / (ink * 3 * 255)}`,
+  );
+}
+
+test('quarter turns preserve text local axes and absolute font/stroke dimensions on a portrait page', () => {
+  const page = annotatedPage(),
+    before = paintAnnotations(blank(600, 780), page.annotations);
+  rotatePage(page, 90);
+  const [text, ink] = page.annotations;
+  assert.deepEqual(text.point, [0.7, 0.2]);
+  assert.equal(text.rotation, 90);
+  assert.equal(text.sizeAxis, 'height');
+  assert.equal(text.size * annotationScale(text, 780, 600), 18);
+  assert.equal(ink.width * annotationScale(ink, 780, 600), 2.4);
+  const after = paintAnnotations(blank(780, 600), page.annotations);
+  assertSameAppearance(rotatePixels(before), after);
 });
 
-test('portable projects accept legacy overlays and reject invalid text transforms before rendering',()=>{
-  const document=newDocument();document.pages=[annotatedPage()];assert.doesNotThrow(()=>validateDocument(structuredClone(document)));
-  rotatePage(document.pages[0],90);const restored=validateDocument(JSON.parse(JSON.stringify(document)));assert.equal(restored.pages[0].annotations[0].rotation,90);assert.equal(restored.pages[0].annotations[0].sizeAxis,'height');
-  for(const extra of [{rotation:45},{rotation:NaN},{rotation:'90'},{sizeAxis:'diagonal'}]){const invalid=structuredClone(document);Object.assign(invalid.pages[0].annotations[0],extra);assert.throws(()=>validateDocument(invalid),/annotation/);}
-  const legacy=newPage('source','Legacy',600,780);legacy.annotations=[{kind:'text',text:'Default anchor'}];rotatePage(legacy,90);assert.deepEqual(legacy.annotations[0].point,[.9,.1]);assert.equal(legacy.annotations[0].rotation,90);
+test('four quarter turns recover the original model and rendering; negative turns use the same frame', () => {
+  const page = annotatedPage(),
+    original = structuredClone(page),
+    before = paintAnnotations(blank(600, 780), page.annotations);
+  for (let i = 0; i < 4; i++) rotatePage(page, 90);
+  assert.equal(page.rotation, 0);
+  for (let i = 0; i < page.annotations.length; i++) {
+    const actual = page.annotations[i],
+      expected = original.annotations[i];
+    assert.equal(actual.size, expected.size);
+    assert.equal(actual.width, expected.width);
+    assert.equal(actual.sizeAxis, undefined);
+    assert.equal(actual.rotation, undefined);
+    for (const [point, reference] of (actual.points || [actual.point]).map((p, j) => [
+      p,
+      (expected.points || [expected.point])[j],
+    ]))
+      for (let k = 0; k < 2; k++) assert.ok(Math.abs(point[k] - reference[k]) < 1e-12);
+  }
+  assertSameAppearance(before, paintAnnotations(blank(600, 780), page.annotations));
+  const negative = structuredClone(original),
+    positive = structuredClone(original);
+  rotatePage(negative, -90);
+  rotatePage(positive, 270);
+  assert.deepEqual(negative, positive);
+});
+
+test('portable projects accept legacy overlays and reject invalid text transforms before rendering', () => {
+  const document = newDocument();
+  document.pages = [annotatedPage()];
+  assert.doesNotThrow(() => validateDocument(structuredClone(document)));
+  rotatePage(document.pages[0], 90);
+  const restored = validateDocument(JSON.parse(JSON.stringify(document)));
+  assert.equal(restored.pages[0].annotations[0].rotation, 90);
+  assert.equal(restored.pages[0].annotations[0].sizeAxis, 'height');
+  for (const extra of [
+    { rotation: 45 },
+    { rotation: NaN },
+    { rotation: '90' },
+    { sizeAxis: 'diagonal' },
+  ]) {
+    const invalid = structuredClone(document);
+    Object.assign(invalid.pages[0].annotations[0], extra);
+    assert.throws(() => validateDocument(invalid), /annotation/);
+  }
+  const legacy = newPage('source', 'Legacy', 600, 780);
+  legacy.annotations = [{ kind: 'text', text: 'Default anchor' }];
+  rotatePage(legacy, 90);
+  assert.deepEqual(legacy.annotations[0].point, [0.9, 0.1]);
+  assert.equal(legacy.annotations[0].rotation, 90);
 });

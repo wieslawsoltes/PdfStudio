@@ -1,147 +1,580 @@
-import {History,newDocument,newPage,DEFAULT_ADJUSTMENTS,MAX_PAGES,pipelineFor,pipelinePlan,clone,validQuad} from './model.js';
-import {AssetStore,download,safeFilename} from './storage.js';
-import {decodeImage,makeCanvas,canvasBlob,thumbnail,imageDataCanvas} from './images.js';
-import {Processor} from './processor.js';
-import {Camera} from './camera.js';
-import {OcrEngine} from './ocr.js';
-import {importPdf,assemblePdf,rasterizePdfPage} from './pdf.js';
-import {paintAnnotations,hasRedactions} from './annotations.js';
+import {
+  History,
+  newDocument,
+  newPage,
+  DEFAULT_ADJUSTMENTS,
+  MAX_PAGES,
+  pipelineFor,
+  pipelinePlan,
+  clone,
+  validQuad,
+} from './model.js';
+import { AssetStore, download, safeFilename } from './storage.js';
+import { decodeImage, makeCanvas, canvasBlob, thumbnail, imageDataCanvas } from './images.js';
+import { Processor } from './processor.js';
+import { Camera } from './camera.js';
+import { OcrEngine } from './ocr.js';
+import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
+import { paintAnnotations, hasRedactions } from './annotations.js';
 
 export class StudioController {
-  constructor(runtime){
-    this.runtime=runtime;this.history=new History(newDocument());this.assets=new AssetStore();this.processor=new Processor();
-    this.selectedId=null;this.selection=new Set();this.tool='select';this.zoom=1;this.draftCrop=null;this.compare=false;
-    this.busy=false;this.progress=0;this.status='Your documents stay on this device';this.error=null;this.cameraOpen=false;this.cameraStatus='';
-    this.annotationText='Text';this.annotationSize=16;this.annotationColor='#1a1a1a';this.ocrLanguage='eng';
-    this.previewEpoch=0;this.interactionEpoch=0;this.publishPending=false;this.renderTimer=0;this.saveTimer=0;this.readyState=false;this.lastEdit=null;
-    this.camera=new Camera(image=>{if(this.cameraOpen)this.setPreview(image);},status=>{this.cameraStatus=status;this.publish();});
-    this.ocrEngine=new OcrEngine((status,progress)=>{this.status=`OCR: ${status}`;this.progress=progress;this.publish();});
+  constructor(runtime) {
+    this.runtime = runtime;
+    this.history = new History(newDocument());
+    this.assets = new AssetStore();
+    this.processor = new Processor();
+    this.selectedId = null;
+    this.selection = new Set();
+    this.tool = 'select';
+    this.zoom = 1;
+    this.draftCrop = null;
+    this.compare = false;
+    this.busy = false;
+    this.progress = 0;
+    this.status = 'Your documents stay on this device';
+    this.error = null;
+    this.cameraOpen = false;
+    this.cameraStatus = '';
+    this.annotationText = 'Text';
+    this.annotationSize = 16;
+    this.annotationColor = '#1a1a1a';
+    this.ocrLanguage = 'eng';
+    this.previewEpoch = 0;
+    this.interactionEpoch = 0;
+    this.publishPending = false;
+    this.renderTimer = 0;
+    this.saveTimer = 0;
+    this.readyState = false;
+    this.lastEdit = null;
+    this.camera = new Camera(
+      (image) => {
+        if (this.cameraOpen) this.setPreview(image);
+      },
+      (status) => {
+        this.cameraStatus = status;
+        this.publish();
+      },
+    );
+    this.ocrEngine = new OcrEngine((status, progress) => {
+      this.status = `OCR: ${status}`;
+      this.progress = progress;
+      this.publish();
+    });
   }
-  get document(){return this.history.document;}
-  get page(){return this.document.pages.find(p=>p.id===this.selectedId)||null;}
-  snapshot(){return {
-    title:this.document.title,status:this.status,busy:this.busy,progress:this.progress*100,error:this.error,
-    pages:this.document.pages.map(p=>({id:p.id,name:p.name,width:p.width,height:p.height,selected:this.selection.has(p.id)})),selectedId:this.selectedId,
-    tool:this.tool,zoom:this.zoom,crop:this.tool==='crop'?this.draftCrop:null,cropAspect:this.page?.cropAspect||'auto',adjustments:this.page?.adjustments||{...DEFAULT_ADJUSTMENTS},export:this.document.export,
-    canUndo:this.history.undoStack.length>0,canRedo:this.history.redoStack.length>0,cameraOpen:this.cameraOpen,cameraStatus:this.cameraStatus,
-    compareOriginal:this.compare,annotationText:this.annotationText,annotationSize:this.annotationSize,annotationColor:this.annotationColor,selectionCount:this.selection.size,
-    ocrLanguage:this.ocrLanguage,ocrText:this.page?.ocrText||''
-  };}
-  publish(){
-    if(!this.readyState||this.publishPending)return;this.publishPending=true;
-    queueMicrotask(()=>{this.publishPending=false;try{this.runtime.studioSetState(JSON.stringify(this.snapshot()));}catch(error){console.error('View state update failed',error);}});
+  get document() {
+    return this.history.document;
   }
-  setPreview(image){this.runtime.studioSetPreview(new Uint8Array(image.pixels),image.width,image.height);}
-  async ready(){
-    if(this.readyState)return;const initial=this.document;this.readyState=true;this.publish();
+  get page() {
+    return this.document.pages.find((p) => p.id === this.selectedId) || null;
+  }
+  snapshot() {
+    return {
+      title: this.document.title,
+      status: this.status,
+      busy: this.busy,
+      progress: this.progress * 100,
+      error: this.error,
+      pages: this.document.pages.map((p) => ({
+        id: p.id,
+        name: p.name,
+        width: p.width,
+        height: p.height,
+        selected: this.selection.has(p.id),
+      })),
+      selectedId: this.selectedId,
+      tool: this.tool,
+      zoom: this.zoom,
+      crop: this.tool === 'crop' ? this.draftCrop : null,
+      cropAspect: this.page?.cropAspect || 'auto',
+      adjustments: this.page?.adjustments || { ...DEFAULT_ADJUSTMENTS },
+      export: this.document.export,
+      canUndo: this.history.undoStack.length > 0,
+      canRedo: this.history.redoStack.length > 0,
+      cameraOpen: this.cameraOpen,
+      cameraStatus: this.cameraStatus,
+      compareOriginal: this.compare,
+      annotationText: this.annotationText,
+      annotationSize: this.annotationSize,
+      annotationColor: this.annotationColor,
+      selectionCount: this.selection.size,
+      ocrLanguage: this.ocrLanguage,
+      ocrText: this.page?.ocrText || '',
+    };
+  }
+  publish() {
+    if (!this.readyState || this.publishPending) return;
+    this.publishPending = true;
+    queueMicrotask(() => {
+      this.publishPending = false;
+      try {
+        this.runtime.studioSetState(JSON.stringify(this.snapshot()));
+      } catch (error) {
+        console.error('View state update failed', error);
+      }
+    });
+  }
+  setPreview(image) {
+    this.runtime.studioSetPreview(new Uint8Array(image.pixels), image.width, image.height);
+  }
+  async ready() {
+    if (this.readyState) return;
+    const initial = this.document;
+    this.readyState = true;
+    this.publish();
     await this.assets.open();
-    try{await this.processor.ready();}catch(error){this.fail(error);return;}
-    try{
-      const saved=await this.assets.restore();
-      if(saved&&this.document===initial){this.history.replace(saved);this.ensureSelection();this.status=`Restored ${saved.pages.length} page${saved.pages.length===1?'':'s'} from this device`;this.publish();await this.renderPreview();void this.refreshThumbnails();}
-    }catch(error){this.status='The last project could not be restored. You can open a saved .pdfstudio project.';this.publish();console.warn(error);}
-    try{const face=new FontFace('DejaVu Sans',`url(${new URL('vendor/DejaVuSans.ttf',document.baseURI).href})`);document.fonts.add(await face.load());}catch{/* PDF embeds its own font; the preview falls back to system sans-serif. */}
+    try {
+      await this.processor.ready();
+    } catch (error) {
+      this.fail(error);
+      return;
+    }
+    try {
+      const saved = await this.assets.restore();
+      if (saved && this.document === initial) {
+        this.history.replace(saved);
+        this.ensureSelection();
+        this.status = `Restored ${saved.pages.length} page${saved.pages.length === 1 ? '' : 's'} from this device`;
+        this.publish();
+        await this.renderPreview();
+        void this.refreshThumbnails();
+      }
+    } catch (error) {
+      this.status =
+        'The last project could not be restored. You can open a saved .pdfstudio project.';
+      this.publish();
+      console.warn(error);
+    }
+    try {
+      const face = new FontFace(
+        'DejaVu Sans',
+        `url(${new URL('vendor/DejaVuSans.ttf', document.baseURI).href})`,
+      );
+      document.fonts.add(await face.load());
+    } catch {
+      /* PDF embeds its own font; the preview falls back to system sans-serif. */
+    }
   }
-  ensureSelection(){if(!this.document.pages.some(p=>p.id===this.selectedId))this.selectedId=this.document.pages[0]?.id||null;this.selection=new Set([...this.selection].filter(id=>this.document.pages.some(p=>p.id===id)));if(!this.selection.size&&this.selectedId)this.selection.add(this.selectedId);}
-  change(label,mutator,{render=true,publish=true,coalesce=false}={}){
-    const previous=this.history.undoStack.length,context=`${this.document.id}:${[...this.selection].sort().join(',')}`;
-    if(!this.history.change(label,mutator))return false;
-    if(coalesce&&this.lastEdit?.label===label&&this.lastEdit.context===context&&Date.now()-this.lastEdit.time<700&&this.history.undoStack.length>previous&&previous>0)this.history.undoStack.splice(-1,1);
-    this.lastEdit={label,context,time:Date.now()};this.ensureSelection();this.error=null;
-    this.scheduleSave();if(publish)this.publish();if(render)this.scheduleRender();
+  ensureSelection() {
+    if (!this.document.pages.some((p) => p.id === this.selectedId))
+      this.selectedId = this.document.pages[0]?.id || null;
+    this.selection = new Set(
+      [...this.selection].filter((id) => this.document.pages.some((p) => p.id === id)),
+    );
+    if (!this.selection.size && this.selectedId) this.selection.add(this.selectedId);
+  }
+  change(label, mutator, { render = true, publish = true, coalesce = false } = {}) {
+    const previous = this.history.undoStack.length,
+      context = `${this.document.id}:${[...this.selection].sort().join(',')}`;
+    if (!this.history.change(label, mutator)) return false;
+    if (
+      coalesce &&
+      this.lastEdit?.label === label &&
+      this.lastEdit.context === context &&
+      Date.now() - this.lastEdit.time < 700 &&
+      this.history.undoStack.length > previous &&
+      previous > 0
+    )
+      this.history.undoStack.splice(-1, 1);
+    this.lastEdit = { label, context, time: Date.now() };
+    this.ensureSelection();
+    this.error = null;
+    this.scheduleSave();
+    if (publish) this.publish();
+    if (render) this.scheduleRender();
     return true;
   }
-  scheduleSave(){clearTimeout(this.saveTimer);this.saveTimer=setTimeout(async()=>{
-    if(this.assets.error){this.status='Local storage is full or unavailable. Save a project file to keep your originals and edits.';this.publish();return;}
-    try{await this.assets.save(this.document);}catch(error){this.status='Automatic recovery could not be saved. Use Save project to keep your work.';this.publish();console.warn(error);}
-  },600);}
-  scheduleRender(){this.previewEpoch++;clearTimeout(this.renderTimer);this.renderTimer=setTimeout(()=>void this.renderPreview().catch(error=>this.fail(error)),120);}
-  async processed(page,maxSide=0){const image=await decodeImage(await this.assets.get(page.sourceId),maxSide);return this.processor.call('process',image,pipelineFor(page,image.width,image.height));}
-  async cropSource(page,maxSide=1200){const image=await decodeImage(await this.assets.get(page.sourceId),maxSide);if(!page.adjustments.lens)return image;return this.processor.call('process',image,pipelineFor({...page,crop:null,rotation:0,adjustments:{...DEFAULT_ADJUSTMENTS,lens:page.adjustments.lens}},image.width,image.height));}
-  async renderPreview(){
-    if(this.cameraOpen)return;const epoch=++this.previewEpoch;const page=this.page;
-    if(!page){this.runtime.studioClearPreview();return;}
-    const raw=this.compare||this.tool==='crop';let image=this.tool==='crop'?await this.cropSource(page,1500):this.compare?await decodeImage(await this.assets.get(page.sourceId),1500):await this.processed(page,1500);
-    if(epoch!==this.previewEpoch||this.cameraOpen)return;
-    if(!raw)image=paintAnnotations(image,page.annotations);
-    this.setPreview(image);
-    if(!raw){const small=thumbnail(image);this.runtime.studioSetThumbnail(page.id,new Uint8Array(small.pixels),small.width,small.height);}
-  }
-  async refreshThumbnails(pages=this.document.pages){
-    const documentId=this.document.id;
-    for(const page of pages){
-      if(this.document.id!==documentId)return;
-      if(!this.document.pages.some(p=>p.id===page.id))continue;const revision=JSON.stringify(page);
-      try{const processed=paintAnnotations(await this.processed(page,300),page.annotations);if(this.document.id!==documentId)return;if(JSON.stringify(this.document.pages.find(p=>p.id===page.id))!==revision)continue;const image=thumbnail(processed);this.runtime.studioSetThumbnail(page.id,new Uint8Array(image.pixels),image.width,image.height);}catch(error){console.warn('Thumbnail could not be made',page.name,error);}
-      await new Promise(resolve=>setTimeout(resolve,0));
-    }
-  }
-  fail(error){this.error=error?.message||String(error);this.status=this.error;this.publish();console.error(error);}
-  async run(label,action){
-    if(this.busy)return;this.busy=true;this.error=null;this.status=label;this.progress=0;this.publish();
-    try{await action();}catch(error){if(error?.name!=='AbortError')this.fail(error);}finally{this.busy=false;this.progress=0;this.publish();}
-  }
-  progressUpdate=(message,value)=>{this.status=message;this.progress=Math.max(0,Math.min(1,Number(value)||0));this.publish();};
-  async importFiles(files){
-    files=[...files];const projects=files.filter(file=>/\.pdfstudio$/i.test(file.name||''));
-    if(projects.length){if(files.length!==1)throw new Error('Open a project on its own; import images and PDFs in a separate batch.');await this.openProject(projects[0]);return;}
-    if(files.reduce((size,file)=>size+file.size,0)>512*1024*1024)throw new Error('Import batches are limited to 512 MB. Import smaller batches.');
-    const imported=[];const failures=[];
-    for(const [index,file]of files.entries()){
-      if(this.document.pages.length+imported.length>=MAX_PAGES){failures.push('The document reached the 500-page limit; remaining files were not imported.');break;}
-      this.progressUpdate(`Importing ${file.name||'photo'} (${index+1}/${files.length})`,index/files.length);
-      try{
-        if(file.type==='application/pdf'||/\.pdf$/i.test(file.name||'')){imported.push(...await importPdf(file,this.assets,this.progressUpdate,MAX_PAGES-this.document.pages.length-imported.length));continue;}
-        const image=await decodeImage(file,300);if(image.originalWidth>20000||image.originalHeight>20000)throw new Error('Image dimensions exceed 20,000 pixels. Resize the original before importing.');const id=await this.assets.put(file);
-        imported.push(newPage(id,file.name||`Scan ${this.document.pages.length+imported.length+1}`,image.originalWidth,image.originalHeight));
-      }catch(error){failures.push(`${file.name||'Photo'}: ${error.message||error}`);}
-    }
-    if(imported.length){this.change('Import pages',doc=>{doc.pages.push(...imported);},{render:false});this.selectedId=imported[0].id;this.selection=new Set([this.selectedId]);this.tool='select';this.compare=false;this.status=`Added ${imported.length} page${imported.length===1?'':'s'}`;this.publish();await this.renderPreview();void this.refreshThumbnails(imported);}
-    if(failures.length)throw new Error(`${imported.length?`${imported.length} pages were added. `:''}${failures.join('\n')}`);
-  }
-  async openProject(file){const document=await this.assets.unpack(file),first=document.pages[0];if(first)await this.processed(first,300);this.interactionEpoch++;this.previewEpoch++;this.lastEdit=null;this.history.replace(document);this.selectedId=null;this.selection.clear();this.ensureSelection();this.tool='select';this.draftCrop=null;this.compare=false;this.status=`Opened ${document.title}`;this.scheduleSave();this.publish();await this.renderPreview();void this.refreshThumbnails();}
-  async addBlank(){const canvas=makeCanvas(1240,1754);try{const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);const id=await this.assets.put(await canvasBlob(canvas));const page=newPage(id,`Page ${this.document.pages.length+1}`,canvas.width,canvas.height);this.change('Add blank page',doc=>doc.pages.push(page));this.selectedId=page.id;this.selection=new Set([page.id]);this.publish();this.scheduleRender();}finally{canvas.width=canvas.height=1;}}
-  async findEdges(){
-    if(!this.page)return;const page=this.page,epoch=this.interactionEpoch,source=await this.cropSource(page,1200);
-    const result=await this.processor.call('detect',source,{});if(epoch!==this.interactionEpoch||this.page?.id!==page.id)return;this.tool='crop';this.compare=false;
-    const points=result.quad?.points.map(p=>[Math.max(0,Math.min(1,p.x/Math.max(1,source.width-1))),Math.max(0,Math.min(1,p.y/Math.max(1,source.height-1)))]);
-    if(points&&validQuad(points)&&result.confidence>=.35){this.draftCrop=points;this.status=`Edges found · ${Math.round(result.confidence*100)}% confidence. Review the four corners before applying.`;}
-    else{this.draftCrop=page.crop||[[.03,.03],[.97,.03],[.97,.97],[.03,.97]];this.status='The document boundary is uncertain. Drag the four corners to outline the page.';}
-    this.publish();await this.renderPreview();
-  }
-  async capture(){
-    const epoch=this.camera.epoch,documentId=this.document.id;
-    const check=()=>{if(!this.cameraOpen||this.camera.epoch!==epoch||this.document.id!==documentId)throw new DOMException('Camera capture cancelled.','AbortError');};check();
-    const blob=await this.camera.capture();const image=await decodeImage(blob,1200);const result=await this.processor.call('detect',image,{});
-    check();const id=await this.assets.put(blob);check();const page=newPage(id,`Scan ${this.document.pages.length+1}`,image.originalWidth,image.originalHeight);
-    const points=result.quad?.points.map(p=>[Math.max(0,Math.min(1,p.x/Math.max(1,image.width-1))),Math.max(0,Math.min(1,p.y/Math.max(1,image.height-1)))]);if(points&&validQuad(points)&&result.confidence>=.65)page.crop=points;
-    page.adjustments={...DEFAULT_ADJUSTMENTS,preset:'auto',shadow:30,sharpen:12};
-    this.change('Capture page',doc=>doc.pages.push(page),{render:false});this.selectedId=page.id;this.selection=new Set([page.id]);this.cameraStatus=`Captured ${this.document.pages.length} page${this.document.pages.length===1?'':'s'}. Position the next page, or choose Done to review.`;this.status='Page captured';this.publish();void this.refreshThumbnails([page]);
-  }
-  async recognize(){
-    if(!this.page)return;const id=this.page.id,documentId=this.document.id,revision=JSON.stringify(this.page);const page=clone(this.page);
-    if(hasRedactions(page))throw new Error('Remove redactions before recognizing text. Redacted PDFs omit the text layer for privacy.');
-    const result=await this.ocrEngine.recognize(await this.processed(page,2600),this.ocrLanguage);
-    if(this.document.id!==documentId||JSON.stringify(this.document.pages.find(p=>p.id===id))!==revision)return;
-    this.change('Recognize text',doc=>{const target=doc.pages.find(p=>p.id===id);target.ocr=result.words;target.ocrText=result.text;},{render:false});this.status=`Recognized ${result.words.length} words. Export PDF to include searchable text.`;
-  }
-  async exportPdf(selectedOnly=false){
-    const document=clone(this.document);if(selectedOnly)document.pages=document.pages.filter(p=>this.selection.has(p.id));
-    const blob=await assemblePdf(document,this.assets,async page=>{
-      const image=page.pdfSourceId?await rasterizePdfPage(page,this.assets,document.export.dpi):await decodeImage(await this.assets.get(page.sourceId));
-      const plan=pipelinePlan(page,image.width,image.height),output=await this.processor.call('process',image,plan.settings);
-      const odd=page.rotation%180!==0,[logicalWidth,logicalHeight]=plan.logicalSize;
-      if(image.natural){
-        output.physicalWidth=logicalWidth*(odd?image.natural.height/image.height:image.natural.width/image.width);
-        output.physicalHeight=logicalHeight*(odd?image.natural.width/image.width:image.natural.height/image.height);
-      }else{
-        const sourceScale=Math.min(image.originalWidth/image.width,image.originalHeight/image.height);
-        output.physicalWidth=logicalWidth*sourceScale*72/document.export.dpi;
-        output.physicalHeight=logicalHeight*sourceScale*72/document.export.dpi;
+  scheduleSave() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(async () => {
+      if (this.assets.error) {
+        this.status =
+          'Local storage is full or unavailable. Save a project file to keep your originals and edits.';
+        this.publish();
+        return;
       }
-      return output;
-    },this.progressUpdate);download(blob,`${safeFilename(document.title)}${selectedOnly?'-selected':''}.pdf`);this.status=`Exported ${document.pages.length} page${document.pages.length===1?'':'s'} · ${(blob.size/1024/1024).toFixed(2)} MB`;
+      try {
+        await this.assets.save(this.document);
+      } catch (error) {
+        this.status = 'Automatic recovery could not be saved. Use Save project to keep your work.';
+        this.publish();
+        console.warn(error);
+      }
+    }, 600);
   }
-  async exportImage(){if(!this.page)return;const page=clone(this.page),image=paintAnnotations(await this.processed(page),page.annotations),canvas=imageDataCanvas(image);try{download(await canvasBlob(canvas),`${safeFilename(page.name)}.png`);}finally{canvas.width=canvas.height=1;}this.status='Exported processed page as PNG';}
-  async saveProject(){const document=clone(this.document);download(await this.assets.pack(document),`${safeFilename(document.title)}.pdfstudio`);this.status=document.pages.some(hasRedactions)?'Saved editable project; original content and redactions remain reversible':'Saved project with original images and reversible edits';}
+  scheduleRender() {
+    this.previewEpoch++;
+    clearTimeout(this.renderTimer);
+    this.renderTimer = setTimeout(
+      () => void this.renderPreview().catch((error) => this.fail(error)),
+      120,
+    );
+  }
+  async processed(page, maxSide = 0) {
+    const image = await decodeImage(await this.assets.get(page.sourceId), maxSide);
+    return this.processor.call('process', image, pipelineFor(page, image.width, image.height));
+  }
+  async cropSource(page, maxSide = 1200) {
+    const image = await decodeImage(await this.assets.get(page.sourceId), maxSide);
+    if (!page.adjustments.lens) return image;
+    return this.processor.call(
+      'process',
+      image,
+      pipelineFor(
+        {
+          ...page,
+          crop: null,
+          rotation: 0,
+          adjustments: { ...DEFAULT_ADJUSTMENTS, lens: page.adjustments.lens },
+        },
+        image.width,
+        image.height,
+      ),
+    );
+  }
+  async renderPreview() {
+    if (this.cameraOpen) return;
+    const epoch = ++this.previewEpoch;
+    const page = this.page;
+    if (!page) {
+      this.runtime.studioClearPreview();
+      return;
+    }
+    const raw = this.compare || this.tool === 'crop';
+    let image =
+      this.tool === 'crop'
+        ? await this.cropSource(page, 1500)
+        : this.compare
+          ? await decodeImage(await this.assets.get(page.sourceId), 1500)
+          : await this.processed(page, 1500);
+    if (epoch !== this.previewEpoch || this.cameraOpen) return;
+    if (!raw) image = paintAnnotations(image, page.annotations);
+    this.setPreview(image);
+    if (!raw) {
+      const small = thumbnail(image);
+      this.runtime.studioSetThumbnail(
+        page.id,
+        new Uint8Array(small.pixels),
+        small.width,
+        small.height,
+      );
+    }
+  }
+  async refreshThumbnails(pages = this.document.pages) {
+    const documentId = this.document.id;
+    for (const page of pages) {
+      if (this.document.id !== documentId) return;
+      if (!this.document.pages.some((p) => p.id === page.id)) continue;
+      const revision = JSON.stringify(page);
+      try {
+        const processed = paintAnnotations(await this.processed(page, 300), page.annotations);
+        if (this.document.id !== documentId) return;
+        if (JSON.stringify(this.document.pages.find((p) => p.id === page.id)) !== revision)
+          continue;
+        const image = thumbnail(processed);
+        this.runtime.studioSetThumbnail(
+          page.id,
+          new Uint8Array(image.pixels),
+          image.width,
+          image.height,
+        );
+      } catch (error) {
+        console.warn('Thumbnail could not be made', page.name, error);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+  fail(error) {
+    this.error = error?.message || String(error);
+    this.status = this.error;
+    this.publish();
+    console.error(error);
+  }
+  async run(label, action) {
+    if (this.busy) return;
+    this.busy = true;
+    this.error = null;
+    this.status = label;
+    this.progress = 0;
+    this.publish();
+    try {
+      await action();
+    } catch (error) {
+      if (error?.name !== 'AbortError') this.fail(error);
+    } finally {
+      this.busy = false;
+      this.progress = 0;
+      this.publish();
+    }
+  }
+  progressUpdate = (message, value) => {
+    this.status = message;
+    this.progress = Math.max(0, Math.min(1, Number(value) || 0));
+    this.publish();
+  };
+  async importFiles(files) {
+    files = [...files];
+    const projects = files.filter((file) => /\.pdfstudio$/i.test(file.name || ''));
+    if (projects.length) {
+      if (files.length !== 1)
+        throw new Error('Open a project on its own; import images and PDFs in a separate batch.');
+      await this.openProject(projects[0]);
+      return;
+    }
+    if (files.reduce((size, file) => size + file.size, 0) > 512 * 1024 * 1024)
+      throw new Error('Import batches are limited to 512 MB. Import smaller batches.');
+    const imported = [];
+    const failures = [];
+    for (const [index, file] of files.entries()) {
+      if (this.document.pages.length + imported.length >= MAX_PAGES) {
+        failures.push(
+          'The document reached the 500-page limit; remaining files were not imported.',
+        );
+        break;
+      }
+      this.progressUpdate(
+        `Importing ${file.name || 'photo'} (${index + 1}/${files.length})`,
+        index / files.length,
+      );
+      try {
+        if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')) {
+          imported.push(
+            ...(await importPdf(
+              file,
+              this.assets,
+              this.progressUpdate,
+              MAX_PAGES - this.document.pages.length - imported.length,
+            )),
+          );
+          continue;
+        }
+        const image = await decodeImage(file, 300);
+        if (image.originalWidth > 20000 || image.originalHeight > 20000)
+          throw new Error(
+            'Image dimensions exceed 20,000 pixels. Resize the original before importing.',
+          );
+        const id = await this.assets.put(file);
+        imported.push(
+          newPage(
+            id,
+            file.name || `Scan ${this.document.pages.length + imported.length + 1}`,
+            image.originalWidth,
+            image.originalHeight,
+          ),
+        );
+      } catch (error) {
+        failures.push(`${file.name || 'Photo'}: ${error.message || error}`);
+      }
+    }
+    if (imported.length) {
+      this.change(
+        'Import pages',
+        (doc) => {
+          doc.pages.push(...imported);
+        },
+        { render: false },
+      );
+      this.selectedId = imported[0].id;
+      this.selection = new Set([this.selectedId]);
+      this.tool = 'select';
+      this.compare = false;
+      this.status = `Added ${imported.length} page${imported.length === 1 ? '' : 's'}`;
+      this.publish();
+      await this.renderPreview();
+      void this.refreshThumbnails(imported);
+    }
+    if (failures.length)
+      throw new Error(
+        `${imported.length ? `${imported.length} pages were added. ` : ''}${failures.join('\n')}`,
+      );
+  }
+  async openProject(file) {
+    const document = await this.assets.unpack(file),
+      first = document.pages[0];
+    if (first) await this.processed(first, 300);
+    this.interactionEpoch++;
+    this.previewEpoch++;
+    this.lastEdit = null;
+    this.history.replace(document);
+    this.selectedId = null;
+    this.selection.clear();
+    this.ensureSelection();
+    this.tool = 'select';
+    this.draftCrop = null;
+    this.compare = false;
+    this.status = `Opened ${document.title}`;
+    this.scheduleSave();
+    this.publish();
+    await this.renderPreview();
+    void this.refreshThumbnails();
+  }
+  async addBlank() {
+    const canvas = makeCanvas(1240, 1754);
+    try {
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const id = await this.assets.put(await canvasBlob(canvas));
+      const page = newPage(
+        id,
+        `Page ${this.document.pages.length + 1}`,
+        canvas.width,
+        canvas.height,
+      );
+      this.change('Add blank page', (doc) => doc.pages.push(page));
+      this.selectedId = page.id;
+      this.selection = new Set([page.id]);
+      this.publish();
+      this.scheduleRender();
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+  async findEdges() {
+    if (!this.page) return;
+    const page = this.page,
+      epoch = this.interactionEpoch,
+      source = await this.cropSource(page, 1200);
+    const result = await this.processor.call('detect', source, {});
+    if (epoch !== this.interactionEpoch || this.page?.id !== page.id) return;
+    this.tool = 'crop';
+    this.compare = false;
+    const points = result.quad?.points.map((p) => [
+      Math.max(0, Math.min(1, p.x / Math.max(1, source.width - 1))),
+      Math.max(0, Math.min(1, p.y / Math.max(1, source.height - 1))),
+    ]);
+    if (points && validQuad(points) && result.confidence >= 0.35) {
+      this.draftCrop = points;
+      this.status = `Edges found · ${Math.round(result.confidence * 100)}% confidence. Review the four corners before applying.`;
+    } else {
+      this.draftCrop = page.crop || [
+        [0.03, 0.03],
+        [0.97, 0.03],
+        [0.97, 0.97],
+        [0.03, 0.97],
+      ];
+      this.status =
+        'The document boundary is uncertain. Drag the four corners to outline the page.';
+    }
+    this.publish();
+    await this.renderPreview();
+  }
+  async capture() {
+    const epoch = this.camera.epoch,
+      documentId = this.document.id;
+    const check = () => {
+      if (!this.cameraOpen || this.camera.epoch !== epoch || this.document.id !== documentId)
+        throw new DOMException('Camera capture cancelled.', 'AbortError');
+    };
+    check();
+    const blob = await this.camera.capture();
+    const image = await decodeImage(blob, 1200);
+    const result = await this.processor.call('detect', image, {});
+    check();
+    const id = await this.assets.put(blob);
+    check();
+    const page = newPage(
+      id,
+      `Scan ${this.document.pages.length + 1}`,
+      image.originalWidth,
+      image.originalHeight,
+    );
+    const points = result.quad?.points.map((p) => [
+      Math.max(0, Math.min(1, p.x / Math.max(1, image.width - 1))),
+      Math.max(0, Math.min(1, p.y / Math.max(1, image.height - 1))),
+    ]);
+    if (points && validQuad(points) && result.confidence >= 0.65) page.crop = points;
+    page.adjustments = { ...DEFAULT_ADJUSTMENTS, preset: 'auto', shadow: 30, sharpen: 12 };
+    this.change('Capture page', (doc) => doc.pages.push(page), { render: false });
+    this.selectedId = page.id;
+    this.selection = new Set([page.id]);
+    this.cameraStatus = `Captured ${this.document.pages.length} page${this.document.pages.length === 1 ? '' : 's'}. Position the next page, or choose Done to review.`;
+    this.status = 'Page captured';
+    this.publish();
+    void this.refreshThumbnails([page]);
+  }
+  async recognize() {
+    if (!this.page) return;
+    const id = this.page.id,
+      documentId = this.document.id,
+      revision = JSON.stringify(this.page);
+    const page = clone(this.page);
+    if (hasRedactions(page))
+      throw new Error(
+        'Remove redactions before recognizing text. Redacted PDFs omit the text layer for privacy.',
+      );
+    const result = await this.ocrEngine.recognize(
+      await this.processed(page, 2600),
+      this.ocrLanguage,
+    );
+    if (
+      this.document.id !== documentId ||
+      JSON.stringify(this.document.pages.find((p) => p.id === id)) !== revision
+    )
+      return;
+    this.change(
+      'Recognize text',
+      (doc) => {
+        const target = doc.pages.find((p) => p.id === id);
+        target.ocr = result.words;
+        target.ocrText = result.text;
+      },
+      { render: false },
+    );
+    this.status = `Recognized ${result.words.length} words. Export PDF to include searchable text.`;
+  }
+  async exportPdf(selectedOnly = false) {
+    const document = clone(this.document);
+    if (selectedOnly) document.pages = document.pages.filter((p) => this.selection.has(p.id));
+    const blob = await assemblePdf(
+      document,
+      this.assets,
+      async (page) => {
+        const image = page.pdfSourceId
+          ? await rasterizePdfPage(page, this.assets, document.export.dpi)
+          : await decodeImage(await this.assets.get(page.sourceId));
+        const plan = pipelinePlan(page, image.width, image.height),
+          output = await this.processor.call('process', image, plan.settings);
+        const odd = page.rotation % 180 !== 0,
+          [logicalWidth, logicalHeight] = plan.logicalSize;
+        if (image.natural) {
+          output.physicalWidth =
+            logicalWidth *
+            (odd ? image.natural.height / image.height : image.natural.width / image.width);
+          output.physicalHeight =
+            logicalHeight *
+            (odd ? image.natural.width / image.width : image.natural.height / image.height);
+        } else {
+          const sourceScale = Math.min(
+            image.originalWidth / image.width,
+            image.originalHeight / image.height,
+          );
+          output.physicalWidth = (logicalWidth * sourceScale * 72) / document.export.dpi;
+          output.physicalHeight = (logicalHeight * sourceScale * 72) / document.export.dpi;
+        }
+        return output;
+      },
+      this.progressUpdate,
+    );
+    download(blob, `${safeFilename(document.title)}${selectedOnly ? '-selected' : ''}.pdf`);
+    this.status = `Exported ${document.pages.length} page${document.pages.length === 1 ? '' : 's'} · ${(blob.size / 1024 / 1024).toFixed(2)} MB`;
+  }
+  async exportImage() {
+    if (!this.page) return;
+    const page = clone(this.page),
+      image = paintAnnotations(await this.processed(page), page.annotations),
+      canvas = imageDataCanvas(image);
+    try {
+      download(await canvasBlob(canvas), `${safeFilename(page.name)}.png`);
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+    this.status = 'Exported processed page as PNG';
+  }
+  async saveProject() {
+    const document = clone(this.document);
+    download(await this.assets.pack(document), `${safeFilename(document.title)}.pdfstudio`);
+    this.status = document.pages.some(hasRedactions)
+      ? 'Saved editable project; original content and redactions remain reversible'
+      : 'Saved project with original images and reversible edits';
+  }
 }

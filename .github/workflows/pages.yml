@@ -22,7 +22,7 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   # Bound LLVM memory while keeping the framework's per-package optimization levels.
   CARGO_PROFILE_BROWSER_CODEGEN_UNITS: 16
-  CARGO_PROFILE_BROWSER_LTO: "off"
+  CARGO_PROFILE_BROWSER_LTO: 'off'
 
 jobs:
   core:
@@ -44,6 +44,7 @@ jobs:
       - run: python3 FerroUI/scripts/apps/sync-workspace.py --check .
       - run: cargo test --locked -p pdf-studio-imaging -p pdf-studio-document
       - run: npm ci
+      - run: npm run format:check
       - run: npm test
 
   browser:
