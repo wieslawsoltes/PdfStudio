@@ -33,5 +33,7 @@ for(const name of ['LICENSE','NOTICE.md']){try{await copyFile(join(root,'FerroUI
 await mkdir(join(out,'samples'),{recursive:true});await copyFile(join(root,'tests/fixtures/scan-photo.png'),join(out,'samples/scan-photo.png'));
 await writeFile(join(out,'.nojekyll'),'');
 await copyFile(join(root,'LICENSE'),join(out,'LICENSE.txt'));
-await writeFile(join(out,'build-info.json'),JSON.stringify({application:'Pdf Studio',version:'0.1.0',source:'https://github.com/wieslawsoltes/PdfStudio',builtAt:new Date().toISOString()},null,2));
+function revision(directory){const result=spawnSync('git',['-C',directory,'rev-parse','HEAD'],{encoding:'utf8'});return result.status===0?result.stdout.trim():null;}
+const packageInfo=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+await writeFile(join(out,'build-info.json'),JSON.stringify({application:'Pdf Studio',version:packageInfo.version,source:'https://github.com/wieslawsoltes/PdfStudio',commit:process.env.GITHUB_SHA||revision(root),ferroUI:revision(join(root,'FerroUI')),builtAt:new Date().toISOString()},null,2));
 console.log(`Pdf Studio browser adapters and imaging engine assembled in ${out}`);

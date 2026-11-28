@@ -30,6 +30,7 @@ try {
   assert(!downloadResult.error,`Could not configure isolated downloads: ${JSON.stringify(downloadResult)}`);
   await page.navigate();
   await page.waitFor(`globalThis.pdfStudioHost && globalThis.pdfStudio?.studioLayout && ${layoutExpression}.some(x=>x.name==='sample')`,180_000);
+  await page.waitFor(`(()=>{const splash=document.querySelector('.ferroui-splash');return splash?.classList.contains('splash-close') && getComputedStyle(splash).display==='none';})()`,60_000);
 
   const state=()=>page.evaluate(stateExpression);
   async function settled(predicate='true',timeout=60_000){
