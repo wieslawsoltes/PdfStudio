@@ -23,6 +23,13 @@ await copyFile(join(root,'node_modules/tesseract.js/dist/worker.min.js'),join(ve
 const core=join(vendor,'tesseract-core');await mkdir(core,{recursive:true});
 for(const name of await readdir(join(root,'node_modules/tesseract.js-core')))if(/\.wasm(\.js)?$/.test(name))await copyFile(join(root,'node_modules/tesseract.js-core',name),join(core,name));
 await copyFile(join(root,'crates/pdf-studio-document/assets/DejaVuSans.ttf'),join(vendor,'DejaVuSans.ttf'));
+const licenses=join(vendor,'licenses');await mkdir(licenses,{recursive:true});
+await copyFile(join(root,'crates/pdf-studio-document/assets/FONT-LICENSE.txt'),join(licenses,'DejaVuSans.txt'));
+for(const packageName of ['pdf-lib','@pdf-lib/fontkit','pdfjs-dist','fflate','tesseract.js','tesseract.js-core']){
+  const folder=join(root,'node_modules',packageName);
+  for(const name of await readdir(folder))if(/^(LICENSE|NOTICE)(\.|$)/i.test(name))await copyFile(join(folder,name),join(licenses,`${packageName.replace('/','-')}-${name}`));
+}
+for(const name of ['LICENSE','NOTICE.md']){try{await copyFile(join(root,'FerroUI',name),join(licenses,`FerroUI-${name}`));}catch{}}
 await mkdir(join(out,'samples'),{recursive:true});await copyFile(join(root,'tests/fixtures/scan-photo.png'),join(out,'samples/scan-photo.png'));
 await writeFile(join(out,'.nojekyll'),'');
 await copyFile(join(root,'LICENSE'),join(out,'LICENSE.txt'));

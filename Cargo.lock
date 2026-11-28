@@ -820,8 +820,10 @@ version = "0.1.0"
 dependencies = [
  "ferroui-base",
  "ferroui-browser",
+ "ferroui-build",
  "ferroui-controls",
  "ferroui-fonts-inter",
+ "ferroui-markup-xaml",
  "ferroui-themes-winui",
  "pdf-studio-ui",
  "serde_json",
