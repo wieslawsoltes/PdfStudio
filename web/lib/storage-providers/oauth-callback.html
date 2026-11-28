@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Pdf Studio storage connection</title>
+  </head>
+  <body>
+    <p id="status">Completing your storage connection…</p>
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        const message = {
+          type: 'pdf-studio-storage-oauth',
+          state: params.get('state'),
+          code: params.get('code'),
+          error: params.get('error'),
+          error_description: params.get('error_description'),
+        };
+        history.replaceState(null, '', location.pathname);
+        if (!window.opener) {
+          document.getElementById('status').textContent =
+            'Return to Pdf Studio and choose Connect again. This sign-in window no longer has an active request.';
+          return;
+        }
+        window.opener.postMessage(message, location.origin);
+        document.getElementById('status').textContent =
+          'You can close this window and return to Pdf Studio.';
+        window.close();
+      })();
+    </script>
+  </body>
+</html>
