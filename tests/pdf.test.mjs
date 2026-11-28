@@ -715,3 +715,68 @@ test('duplicate native PDF names are normalized before review validation while r
   assert.equal(first.replies[0].inReplyTo, first.id);
   assert.equal(result.importedIds.length, 3);
 });
+
+test('native standard style edits override private metadata and custom stamp artwork stays in source', async () => {
+  const { createAnnotation } = await import('../web/lib/annotations.js');
+  const { readNativeAnnotations } = await import('../web/lib/pdf-annotations.js');
+  const { source, assets } = await vectorSource();
+  const text = createAnnotation('text-box', {
+    points: [
+      [0.2, 0.2],
+      [0.6, 0.4],
+    ],
+    text: 'Editable style',
+    borderStyle: 'none',
+  });
+  const polyline = createAnnotation('polyline', {
+    points: [
+      [0.2, 0.6],
+      [0.4, 0.7],
+      [0.7, 0.6],
+    ],
+    startEnding: 'circle',
+    endEnding: 'closed-arrow',
+  });
+  const stamp = createAnnotation('stamp', { point: [0.2, 0.8], text: 'Custom artwork' });
+  source.annotations = [text, polyline, stamp];
+  const output = await assemblePdf(documentFor(source, { dpi: 72 }), assets, noRaster);
+  const parsed = await PDFDocument.load(await output.arrayBuffer()),
+    page = parsed.getPage(0);
+  const dictionaries = page.node
+    .Annots()
+    .asArray()
+    .map((ref) => [ref, parsed.context.lookup(ref)]);
+  const byId = (id) =>
+    dictionaries.find(([, dict]) => dict.get(PDFName.of('NM'))?.decodeText?.() === id);
+  const textDict = byId(text.id)[1],
+    border = textDict.lookup(PDFName.of('BS'), PDFDict);
+  assert.equal(border.get(PDFName.of('W')).asNumber(), 0);
+  border.set(PDFName.of('W'), PDFNumber.of(5));
+  border.set(PDFName.of('S'), PDFName.of('D'));
+  textDict.set(PDFName.of('DA'), PDFString.of('/DejaVu 20 Tf 1 0 0 rg'));
+  textDict.set(PDFName.of('Rotate'), PDFNumber.of(270));
+  const [stampRef, stampDict] = byId(stamp.id);
+  stampDict.delete(PDFName.of('PdfStudioGeometry'));
+  const pdf = await inspect(output);
+  try {
+    const viewport = (await pdf.getPage(1)).getViewport({ scale: 1 });
+    const imported = readNativeAnnotations(page, viewport),
+      edited = imported.annotations.find((a) => a.id === text.id);
+    assert.equal(edited.width, 5 / viewport.width);
+    assert.equal(edited.size, 20 / viewport.width);
+    assert.equal(edited.rotation, 90);
+    assert.equal(edited.color, '#ff0000');
+    assert.equal(edited.borderStyle, 'dashed');
+    const restoredLine = imported.annotations.find((a) => a.id === polyline.id);
+    assert.equal(restoredLine.startEnding, 'circle');
+    assert.equal(restoredLine.endEnding, 'closed-arrow');
+    assert.equal(
+      imported.annotations.some((a) => a.id === stamp.id),
+      false,
+    );
+    assert.equal(imported.importedIds.includes(stampRef.toString()), false);
+    assert.ok(imported.warnings.some((message) => /custom stamp artwork/.test(message)));
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
+});

@@ -123,6 +123,14 @@ function colorHex(components) {
       .join('')
   );
 }
+function defaultAppearanceColor(value) {
+  let result;
+  for (const match of value.matchAll(/((?:[-+]?(?:\d+\.?\d*|\.\d+)\s+){1,4})(rg|g|k)\b/g)) {
+    const components = match[1].trim().split(/\s+/).map(Number);
+    if (components.length === { rg: 3, g: 1, k: 4 }[match[2]]) result = colorHex(components);
+  }
+  return result;
+}
 export function pdfDate(value) {
   return `D:${new Date(value || Date.now()).toISOString().replace(/[-:]/g, '').slice(0, 15).replace('T', '')}Z`;
 }
@@ -535,7 +543,7 @@ export async function writeNativeAnnotations(page, annotations, g, font) {
       CA: a.opacity ?? (a.kind === 'highlight' ? 0.32 : 1),
       BS: {
         Type: 'Border',
-        W: (a.width ?? 0.003) * basis,
+        W: a.borderStyle === 'none' || a.kind === 'text' ? 0 : (a.width ?? 0.003) * basis,
         S: a.borderStyle === 'dashed' ? 'D' : 'S',
         ...(a.borderStyle === 'dashed' ? { D: [3, 2] } : {}),
       },
@@ -747,6 +755,10 @@ export function readNativeAnnotations(page, viewport) {
         ];
       const geometry = ownGeometry(dict, rect),
         border = lookup(dict, 'BS'),
+        oldBorder = nums(dict, 'Border'),
+        borderWidth = border
+          ? numeric(border, 'W', 1)
+          : number(oldBorder[2], geometry?.lineWidth ?? 1),
         flags = numeric(dict, 'F'),
         rawId = identity(string(dict, 'NM'), refId);
       if (subtype === 'Stamp' && !geometry && lookup(dict, 'AP'))
@@ -764,10 +776,9 @@ export function readNativeAnnotations(page, viewport) {
         color: colorHex(nums(dict, 'C')),
         fill: nums(dict, 'IC').length ? colorHex(nums(dict, 'IC')) : null,
         opacity: numeric(dict, 'CA', 1),
-        width:
-          ((geometry?.lineWidth ?? (border ? numeric(border, 'W', 1) : 1)) * scale) /
-          viewport.width,
-        borderStyle: border && name(border, 'S') === 'D' ? 'dashed' : 'solid',
+        width: (borderWidth * scale) / viewport.width,
+        borderStyle:
+          borderWidth === 0 ? 'none' : border && name(border, 'S') === 'D' ? 'dashed' : 'solid',
         locked: !!(flags & 128),
         hidden: !!(flags & 2),
         resolved: dict.get(PDFName.of('PdfStudioResolved'))?.asBoolean?.() || false,
@@ -781,16 +792,19 @@ export function readNativeAnnotations(page, viewport) {
       else a.points = geometry?.box ? geometry.box.map(toPoint) : bounds;
       if (TEXT_KINDS.has(a.kind) || a.kind === 'note') {
         const fontSize =
-          geometry?.fontSize ||
           Number(/(?:^|\s)([\d.]+)\s+Tf\b/.exec(string(dict, 'DA'))?.[1]) ||
+          geometry?.fontSize ||
           12;
         a.size = Math.min(1, (fontSize * scale) / viewport.width);
         a.rotation =
-          ((geometry?.rotation ?? (360 - numeric(dict, 'Rotate')) % 360) +
+          ((dict.has(PDFName.of('Rotate'))
+            ? (((360 - numeric(dict, 'Rotate')) % 360) + 360) % 360
+            : geometry?.rotation || 0) +
             (viewport.rotation || 0)) %
           360;
         a.text = string(dict, 'Contents');
         a.align = ['left', 'center', 'right'][numeric(dict, 'Q')] || 'left';
+        if (subtype === 'FreeText') a.color = defaultAppearanceColor(string(dict, 'DA')) || a.color;
       }
       if (a.kind === 'stamp') a.text = string(dict, 'Contents') || name(dict, 'Name') || 'STAMP';
       if (['Line', 'PolyLine'].includes(subtype)) {
