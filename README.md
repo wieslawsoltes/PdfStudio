@@ -4,7 +4,11 @@
 
 [Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Architecture](docs/architecture.md)
 
-Pdf Studio is a document creation workspace built with **FerroUI**, its **WinUI theme**, and reusable **Rust imaging and PDF engines**. The actual editor is rendered by FerroUI; browser adapters provide files, camera capture, local persistence, PDF import, and OCR. Images and documents are processed locally.
+Pdf Studio is a document creation and review workspace built with **FerroUI**, its **WinUI theme**, and reusable **Rust imaging, document, review, and storage APIs**. The actual editor is rendered by FerroUI; browser adapters provide files, camera capture, persistence, cloud connections, PDF import, and OCR. Image processing and PDF assembly run on the device. Files transfer to cloud storage when you choose a connected provider.
+
+## A guided start and an advanced workspace
+
+The Home screen offers photo/PDF import, camera scanning, project restoration, cloud files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode exposes them. A native FerroUI NavigationView connects Home, scanning, annotations, comments, export, and Files. The editor uses a page pane, contextual toolbar, document canvas, and grouped properties, with compact phone navigation and touch-sized actions.
 
 ## Create and capture
 
@@ -17,17 +21,21 @@ Pdf Studio is a document creation workspace built with **FerroUI**, its **WinUI 
 ## Scan and refine
 
 - Automatic document boundary detection with confidence reporting and editable four-corner handles.
+- Drag corners, edges, or the whole crop; use pixel nudging, a magnifier, margin expansion/inset, and pinch/pan on touch screens.
 - Perspective rectification, explicit A4/Letter aspect constraints, fine rotation, and automatic text deskew.
 - Original, document, photo, grayscale, and adaptive black-and-white presets.
 - Brightness, contrast, saturation, exposure, gamma, white balance, highlights, shadows, illumination correction, denoise, and sharpening.
 - Manual radial lens correction with invalid-transform protection.
 - Original/processed comparison and reversible edits. The original source is retained.
 - Batch processing settings for selected pages or the entire document.
+- Measured scan diagnostics and batch preparation choose paper white balance, illumination correction, bounded luminance CLAHE, and sharpening. Low-confidence alignment is retained for manual review.
 
 ## Organize and publish
 
 - Page selection, multi-selection, reordering, duplication, rotation, deletion, and undo/redo.
-- Text, ink, rectangles, highlights, and pixel redaction for exported documents.
+- Notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and pixel redaction.
+- Select, move, resize, duplicate, delete, and lock annotations. Edit stroke/fill/opacity/text, add threaded replies, assign review states, resolve comments, and search/filter review records.
+- Editable native PDF annotations with appearance streams and stable reply relationships; explicit flattened export and XFDF comment interchange. Supported imported annotations can be edited or deleted without leaving their previous appearances behind.
 - Optional OCR, including English, Polish, and combined English/Polish recognition, with a searchable text layer.
 - A3, A4, A5, Letter, Legal, or image-size output; orientation, margins, DPI, JPEG quality, lossless PNG encoding, metadata, watermarks, and page numbering.
 - Export the document, selected pages, or the current processed page as PNG.
@@ -37,17 +45,28 @@ Pdf Studio is a document creation workspace built with **FerroUI**, its **WinUI 
 
 The page workspace adapts to smaller screens with collapsible page and inspector panes. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts.
 
+## Files and cloud storage
+
+- Browser workspace: named projects/files and folders in IndexedDB, separate from automatic recovery.
+- Device folders: browser File System Access where supported.
+- Google Drive, Dropbox, and OneDrive: connect, browse/search, open, save, create folders, rename, move, delete, page through results, and cancel transfers. Large uploads use provider upload sessions.
+- iCloud / Files: the operating system file picker exposes iCloud Drive and installed file providers; save uses a writable handle or browser download fallback. This does not present CloudKit as a generic iCloud Drive REST service.
+- Known-location saves carry the last observed revision. Save a copy and explicit replacement are separate actions. Provider capabilities distinguish atomic revision conditions from best-effort checks.
+
+Cloud connections require your own public OAuth application client IDs and provider consent. Tokens and PKCE state stay in memory; app configuration contains no client secrets. See [storage setup and reusable API](docs/storage.md), including exact GitHub Pages origin and callback configuration. The browser API is also exposed as `pdfStudioHost.storage` for embedding.
+
 ## Reusable crates
 
 | Package | Responsibility |
 | --- | --- |
 | `pdf-studio-imaging` | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency. |
-| `pdf-studio-document` | Document model, atomic editing commands, undo/redo, page geometry, annotations, Unicode text, and PDF 1.7 generation. No UI dependency. |
+| `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency. |
+| `pdf-studio-storage` | Provider-neutral metadata, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency. |
 | `pdf-studio-wasm` | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution. |
 | `pdf-studio-ui` | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state. |
 | `pdf-studio` | Browser application entry point and native capability bridge. |
 
-See [scanning algorithms and research](docs/scanning.md), [PDF engine design](docs/pdf-engine.md), and the [browser host contract](apps/pdf-studio/HOST-CONTRACT.md).
+See [scanning algorithms and research](docs/scanning.md), [PDF engine design](docs/pdf-engine.md), [review and XFDF](docs/annotations.md), [storage APIs](docs/storage.md), and the [browser host contract](apps/pdf-studio/HOST-CONTRACT.md).
 
 ## Build and run
 
@@ -69,7 +88,8 @@ Open `http://localhost:8080`. Camera access requires HTTPS or localhost. The app
 ### Verify
 
 ```sh
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document
+cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage
+cargo check --locked -p pdf-studio-storage --all-features
 npm ci
 npm test
 ```
@@ -82,7 +102,7 @@ GitHub Actions builds the real browser application, tests the engines and adapte
 
 This is a scanning and document creation application. It does not claim PDF/A or PDF/UA certification, cryptographic signing, arbitrary existing-text editing, or automatic neural reconstruction of curved books. The imaging crate provides a reusable manual curved-page mesh primitive; the editor exposes planar perspective and radial distortion controls. Image codec availability depends on the browser. See the [feature boundaries](docs/user-guide.md#feature-boundaries) for precise behavior.
 
-No document-processing server is required. OCR downloads its selected language data on first use and processes pages in a worker on the device. Browser data can be cleared by browser settings, so save project files for portable copies. A project retains originals and undoable edits; distribute the exported PDF when redactions should be applied.
+No document-processing server is required. OCR downloads its selected language data on first use and processes pages in a worker on the device. Cloud storage communicates directly with the provider you connect. Browser data can be cleared by browser settings, so save project files for portable copies. A project retains originals and undoable edits; distribute the exported PDF when redactions should be applied.
 
 ## License
 

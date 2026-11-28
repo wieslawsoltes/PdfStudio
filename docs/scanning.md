@@ -22,6 +22,8 @@ scanner SDK or every feature of OpenCV.
 | Black-and-white documents | Sauvola local threshold with sliding first and second moments | [Scikit-image's primary implementation documentation](https://scikit-image.org/docs/stable/api/skimage.filters.html#skimage.filters.threshold_sauvola) gives the formula and parameter meaning, citing Sauvola and Pietikainen, *Adaptive document image binarization*, 2000. |
 | Uneven lighting | Upper-percentile paper background estimation on local blocks; smoothed, bounded multiplicative gains | [Jung et al., *Removing Shadows from Images of Documents*, ACCV 2016](https://web.ece.ucsb.edu/~psen/Papers/ACCV16_RemovingShadows.pdf) motivates estimating paper/background appearance locally and matching a global reference. Our lightweight percentile-grid implementation is inspired by the physical assumption, not a reproduction of their complete algorithm. |
 | Sharpening and noise | Edge-preserving 3x3 median passes; Gaussian unsharp mask with a small noise deadband | [Scikit-image's filter reference](https://scikit-image.org/docs/stable/api/skimage.filters.html#skimage.filters.unsharp_mask) describes the original-plus-high-frequency-residual construction. |
+| Faint local detail | Bounded luminance CLAHE with clipped tile histograms and bilinear lookup interpolation | OpenCV's [CLAHE reference](https://docs.opencv.org/4.13.0/d6/db6/classcv_1_1CLAHE.html) documents clip limits and tile-grid equalization. This implementation preserves constant tiles and alpha and blends bounded luminance gains; it does not claim bitwise OpenCV equivalence. |
+| Paper color cast | Bright, low-chroma paper samples; median channel estimates and bounded channel gains | An original robust neutral-paper estimator. Its assumption is explicit: colored artwork is not a known white reference. The automatic recipe separates paper-like from strongly colored content. |
 | Lens and non-planar pages | Manual radial Brown coefficients and a validated piecewise-bilinear inverse mesh | The mesh is an explicit source-grid correction primitive. It does not infer a 3D book surface automatically. |
 
 Heavy learning approaches can improve particular cases but need suitable
@@ -44,7 +46,7 @@ the original image remains unchanged. Geometry is applied in this order:
 4. Optional rectangular crop.
 5. Lossless quarter-turn rotation and flips.
 6. Fine rotation, optionally combined with the text deskew estimate.
-7. Denoise, lighting correction, levels, photographic adjustments, sharpening.
+7. Denoise, optional paper white balance, lighting correction, local contrast, levels, photographic adjustments, sharpening.
 8. Optional Sauvola binarization.
 
 ```rust
@@ -111,6 +113,32 @@ steps, then refines around the best angle at 0.05 degrees. Its returned angle
 is the **clockwise correction**, ready to pass to `rotate`. Blank or overly
 dark scenes return zero confidence. The automated recipe applies a deskew only
 above its confidence threshold.
+
+### Measured preparation
+
+`analyze_scan(&image, &ScanOptions)` returns `ScanAnalysis`: document detection,
+paper-brightness and contrast percentiles, coarse lighting variation, neutral
+and foreground fractions, clipped highlights, Laplacian detail energy, skew,
+a recommended `Adjustments`, and explicit warnings. Quality is measured on an
+analysis image bounded to 900 pixels per dimension. Confident detected paper
+can be rectified before measurement; callers can disable detection when the
+page's existing geometry is authoritative.
+
+`balance_paper` uses bounded median-derived channel gains. `local_contrast`
+keeps at most 8 × 8 × 256 byte lookup entries, clips each local histogram,
+redistributes excess, and interpolates between tiles. Constant/near-constant
+tiles retain an identity lookup to avoid inventing texture. Both functions
+preserve alpha and retain neutral behavior at zero strength. The complete
+recipe is validated before processing.
+
+Automatic adjustment preserves existing crop, lens, and alignment settings.
+Explicit preparation first selects reliable boundaries, then analyzes the
+actual oriented page before accepting a text angle. The editor requires a
+skew confidence of at least 0.12 and a correction within ±12 degrees; a low
+score leaves existing alignment unchanged. Boundary and quality scores are
+heuristics, not calibrated probabilities or a benchmarked recognition rate.
+Blank images receive a neutral recipe; colored content receives a gentler
+one. The user can inspect every resulting setting and undo the complete batch.
 
 Lens coefficients are `k1 ∈ [-0.5, 0.5]` and `k2 ∈ [-0.25, 0.25]`, but this
 range alone does not make every pair valid. The radial map must remain monotone

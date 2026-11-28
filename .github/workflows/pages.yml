@@ -42,7 +42,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: python3 FerroUI/scripts/apps/sync-workspace.py --check .
-      - run: cargo test --locked -p pdf-studio-imaging -p pdf-studio-document
+      - run: cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage
+      - name: Verify native storage transport
+        run: cargo check --locked -p pdf-studio-storage --all-features
+      - name: Verify touch and editing geometry
+        run: |
+          rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
+          /tmp/pdf-studio-interaction-tests
       - run: npm ci
       - run: npm run format:check
       - run: npm test
@@ -65,6 +71,20 @@ jobs:
         run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
         run: npm run test:browser
+      - name: Save browser verification screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-verification
+          path: tmp/*editor.png
+          if-no-files-found: ignore
+      - name: Save browser failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: browser-failure
+          path: tmp/browser-failure.png
+          if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: dist

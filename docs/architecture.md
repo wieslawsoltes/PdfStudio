@@ -30,6 +30,26 @@ The browser assembly adapter uses PDF-lib for combining original PDFs and images
 
 Tesseract.js supplies OCR in a separate worker. Engine assets are bundled; language data is downloaded on demand. There is no remote OCR or document-processing endpoint.
 
+## Review and interchange
+
+Review records retain stable annotation and reply identities, normalized geometry in processed-page space, authors, timestamps, states, locking, and styles. Pure geometry helpers handle multi-stroke paths, markup quads, callouts, moves, resizes, and quarter turns. The native `pdf-studio-document::review` API provides portable records and transactional operations; browser modules implement Canvas previews, native PDF annotation dictionaries/appearance streams, and XFDF interchange.
+
+The host paints annotations into the preview and thumbnails. FerroUI owns selection handles and a temporary manipulation outline, then commits one operation at the end of a gesture. `previewIncludesAnnotations` declares this ownership explicitly. PDF export retains editable annotation objects by default. Flattening is an explicit export setting; redaction always regenerates covered content and omits original source streams and OCR.
+
+Import preserves original PDF bytes. Supported source annotations are decoded into editable records and stripped only from detached render/embed copies. Deleting an imported annotation therefore does not leave an old source appearance under the new overlay. Unsupported annotations remain visible through the source-rendering fallback. XFDF uses actual export page placement, including margins and fit, and records source PDF viewport transforms for rotated CropBox coordinates. See [annotations.md](annotations.md).
+
+## File storage
+
+`StorageManager` coordinates provider capabilities, folder navigation, paging, selection, transfers, and progress. The browser workspace, device directories, system Files, Google Drive, Dropbox, and OneDrive implement a shared contract. `pdf-studio-storage` mirrors provider-neutral HTTP planning and transfer concerns for native/Wasm consumers, with an optional native HTTP transport.
+
+OAuth is an explicit Connect action. Google uses its browser token client; Dropbox and OneDrive use authorization code plus PKCE. The callback validates origin, popup identity, random state, lifetime, and single use. Tokens remain in memory and do not enter snapshots, projects, URLs, or recovery storage. Only public application configuration persists. File content goes directly to the selected provider.
+
+The editor keeps location/revision bindings outside the project model. A normal known-location save supplies the observed revision; conflicts remain visible instead of being retried as unconditional replacement. Save a copy and confirmed Replace are explicit commands. Capabilities distinguish atomic provider conditions from local/Drive best-effort checks. File picker preparation starts before PDF construction so the original browser user activation is retained. Cancellation during construction prevents starting a later upload. See [storage.md](storage.md).
+
+## Scan preparation
+
+The worker exposes `analyze`, returning boundary evidence, quality measurements, skew/confidence, a bounded correction recipe, and review warnings. Analysis is separate from mutation. Batch auto-adjust preserves page geometry; batch preparation explicitly finds boundaries, applies reliable crops, then measures the actual oriented page before accepting a deskew estimate. All pages are measured before one undoable document change. Blank and strongly colored content avoid aggressive paper whitening.
+
 ## Build
 
 FerroUI is a pinned submodule. Its synchronization script supplies dependency versions and build profiles. The app uses the official browser toolchain action and build script, with compiler-memory limits applied through environment settings rather than changing the submodule.
