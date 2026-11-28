@@ -170,7 +170,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {field("Author","annotation-author",picked.map_or(state.annotation_author.clone(),|a|a.author.clone()),move |value|update(author_id.clone(),"author",json!(value)))}
                 {caption("Comment")}
                 {text_box().name("annotation-contents").automation_properties_name(Some("Annotation comment".into()))
-                    .text(picked.map_or(String::new(),|a|a.contents.clone())).accepts_return(true).min_height(76.0)
+                    .text(picked.map_or(state.annotation_contents.clone(),|a|a.contents.clone())).accepts_return(true).min_height(76.0)
                     .text_wrapping(TextWrapping::Wrap)
                     .on_changed(TextBox::text_property(),move |value|update(contents_id.clone(),"contents",json!(value))).into_element()}
             }
@@ -275,6 +275,10 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
     rsx! {StackPanel{spacing:12.0,
         {heading("Document comments")}
         {caption(format!("{} comments across your document",source.len()))}
+        WrapPanel {
+            {action("Import comments","comments-import",!state.busy&&!state.pages.is_empty())}
+            {action("Export comments","comments-export",!state.busy&&!source.is_empty())}
+        }
         {field("Search comments","comments-search",inputs.search.get(),move |value|inputs.search.set_if_changed(value.to_string()))}
         {select_field("Show","comments-filter",&[("all","All comments"),("open","Open comments"),("resolved","Resolved comments")],&filter,move |value|inputs.filter.set_if_changed(value.to_string()))}
         {tool("Add a note","note",&state.tool,state.selected_id.is_some()&&!state.busy)}

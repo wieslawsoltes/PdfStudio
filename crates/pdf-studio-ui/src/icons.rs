@@ -30,6 +30,23 @@ use ferroui_base::media::Geometry;
 use ferroui_base::Ref;
 use ferroui_controls::PathIcon;
 use ferroui_view::prelude::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+ferroui_base::ferro_thread_local! {
+    static GEOMETRIES: RefCell<HashMap<&'static str, Ref<Geometry>>> = RefCell::new(HashMap::new());
+}
+
+fn geometry(kind: &str) -> Ref<Geometry> {
+    let path = data(kind);
+    GEOMETRIES.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(path)
+            .or_insert_with(|| Geometry::parse(path).expect("valid built-in icon geometry"))
+            .clone()
+    })
+}
 
 pub fn data(kind: &str) -> &'static str {
     match kind {
@@ -80,15 +97,13 @@ pub fn data(kind: &str) -> &'static str {
 
 pub fn native(kind: &str) -> Ref<PathIcon> {
     let icon = PathIcon::new();
-    icon.set_data(Geometry::parse(data(kind)).expect("valid built-in icon geometry"));
+    icon.set_data(geometry(kind));
     icon
 }
 
 pub fn icon(kind: &str, size: f64) -> Element {
     path_icon()
-        .data(Some(
-            Geometry::parse(data(kind)).expect("valid built-in icon geometry"),
-        ))
+        .data(Some(geometry(kind)))
         .width(size)
         .height(size)
         .is_hit_test_visible(false)

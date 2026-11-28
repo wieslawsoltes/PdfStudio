@@ -155,6 +155,8 @@ pub fn Workspace() -> Element {
         tenant: use_signal(|| "common".into()),
         delete_id: use_signal(|| None),
         move_id: use_signal(|| None),
+        copy: use_signal(|| false),
+        replace_id: use_signal(|| None),
     };
     let nav_items: Vec<Ref<NavigationViewItem>> = use_hook(|| {
         SECTIONS
@@ -272,6 +274,15 @@ pub fn Workspace() -> Element {
                 {El::<DocumentCanvas>::new().name("document-canvas").grid_row(1).is_enabled(!state.busy).into_element()}
                 Border{Grid.row:2,is_visible:state.tool=="crop"&&!state.camera_open,
                     dynamic_resource(Border::background_property(),"LayerFillColorDefaultBrush"),{crop_bar(&state,phone)}
+                }
+                Border{Grid.row:2,is_visible:matches!(state.tool.as_str(),"polygon"|"polyline")&&!state.camera_open,padding:12.0,
+                    StackPanel{spacing:8.0,
+                        {caption("Tap or click to add vertices. Finish the shape when all vertices are placed.")}
+                        WrapPanel{
+                            {named_button("shape-finish","Finish shape","accept",!state.busy,true,crate::finish_annotation)}
+                            {named_button("shape-cancel","Cancel shape","close",!state.busy,false,crate::cancel_annotation)}
+                        }
+                    }
                 }
                 Border{Grid.row:2,is_visible:state.camera_open,padding:16.0,
                     StackPanel{spacing:10.0,

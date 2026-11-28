@@ -4,6 +4,7 @@ mod canvas;
 mod files;
 mod icons;
 mod inspector;
+mod interaction_geometry;
 mod pages;
 mod review;
 mod shell;
@@ -154,4 +155,20 @@ pub(crate) fn apply_crop() {
     if let Some(points) = points {
         dispatch(serde_json::json!({"type":"apply-crop","points":points}));
     }
+}
+
+pub(crate) fn finish_annotation() {
+    CANVAS.with(|slot| {
+        if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
+            canvas.finish_drawing();
+        }
+    });
+}
+
+pub(crate) fn cancel_annotation() {
+    CANVAS.with(|slot| {
+        if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
+            canvas.cancel_drawing();
+        }
+    });
 }

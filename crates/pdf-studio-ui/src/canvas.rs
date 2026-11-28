@@ -1,85 +1,129 @@
-//! Retained FerroUI canvas with image-space crop handles, annotations, pan and zoom.
+//! Retained document canvas. The host renders PDF appearances; this layer owns
+//! crop handles, selection adorners and transient geometry during input gestures.
 
-use crate::state::UiSnapshot;
+use crate::interaction_geometry::{self as geometry, Bounds, Quad};
+use crate::state::{Annotation, UiSnapshot};
 use ferroui_base::input::{
     InputElementImpl, Key, KeyEventArgs, KeyModifiers, PointerCaptureLostEventArgs,
-    PointerEventArgs, PointerPressedEventArgs, PointerReleasedEventArgs, PointerWheelEventArgs,
+    PointerEventArgs, PointerPressedEventArgs, PointerReleasedEventArgs, PointerType,
+    PointerWheelEventArgs,
 };
 use ferroui_base::interactivity::InteractiveImpl;
 use ferroui_base::layout::LayoutableImpl;
 use ferroui_base::media::imaging::Bitmap;
 use ferroui_base::media::{
-    Brushes, Color, DrawingContext, FlowDirection, FormattedText, IBrush, IPen, Pen,
-    SolidColorBrush, Typeface,
+    Brushes, Color, DrawingContext, FillRule, FlowDirection, FormattedText, IBrush, IPen, Pen,
+    SolidColorBrush, StreamGeometry, Typeface,
 };
+use ferroui_base::platform::IGeometryContext;
 use ferroui_base::utilities::Locale;
 use ferroui_base::{
     ferro_class, ferro_class_info, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Rect,
     Ref, StyledElementImpl, Visual, VisualImpl,
 };
 use ferroui_controls::{Control, ControlImpl};
+use serde_json::json;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-const FULL_CROP: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-
-fn valid_crop(points: &[[f64; 2]; 4]) -> bool {
-    (0..4).all(|i| {
-        let a = points[i];
-        let b = points[(i + 1) % 4];
-        let c = points[(i + 2) % 4];
-        let cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
-        cross > 0.0001 && (b[0] - a[0]).hypot(b[1] - a[1]) > 0.008
-    })
-}
+const FULL_CROP: Quad = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
 #[derive(Default)]
 enum Gesture {
     #[default]
     None,
     Corner(usize),
+    Edge {
+        index: usize,
+        start: Point,
+        original: Quad,
+    },
+    CropMove {
+        start: [f64; 2],
+        original: Quad,
+    },
     Pan {
         start: Point,
         original: Point,
     },
-    Annotation {
+    Pinch {
+        distance: f64,
+        zoom: f64,
+        anchor: [f64; 2],
+    },
+    Tap {
+        kind: String,
+        point: [f64; 2],
+        start: Point,
+        moved: bool,
+        clicks: i32,
+    },
+    Drawing {
         kind: String,
         points: Vec<[f64; 2]>,
     },
+    MoveAnnotation {
+        original: Annotation,
+        start: [f64; 2],
+        current: Annotation,
+    },
+    ResizeAnnotation {
+        original: Annotation,
+        handle: usize,
+        current: Annotation,
+    },
+}
+
+struct PolygonDraft {
+    kind: String,
+    points: Vec<[f64; 2]>,
+    hover: [f64; 2],
 }
 
 ferroui_base::ferro_thread_local! {
-    static WORKSPACE: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_rgb(231, 234, 239)).into();
-    static SHADOW: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_argb(32, 24, 36, 52)).into();
-    static TEXT: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_rgb(101, 113, 129)).into();
-    static BLUE: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_rgb(20, 94, 203)).into();
-    static CROP_PEN: Rc<dyn IPen> = Pen::with_brush(Some(BLUE.with(Rc::clone)), 2.0).into();
-    static GRID_PEN: Rc<dyn IPen> = Pen::with_brush(Some(SolidColorBrush::with_color(Color::from_argb(125, 255, 255, 255)).into()), 1.0).into();
-    static HANDLE_PEN: Rc<dyn IPen> = Pen::with_brush(Some(Brushes::white()), 2.0).into();
-    static HIGHLIGHT: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_argb(100, 255, 215, 0)).into();
+    static WORKSPACE:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(231,234,239)).into();
+    static SHADOW:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_argb(34,24,36,52)).into();
+    static TEXT:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(101,113,129)).into();
+    static BLUE:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(0,95,184)).into();
+    static CROP_PEN:Rc<dyn IPen>=Pen::with_brush(Some(BLUE.with(Rc::clone)),2.0).into();
+    static GRID_PEN:Rc<dyn IPen>=Pen::with_brush(Some(SolidColorBrush::with_color(Color::from_argb(150,255,255,255)).into()),1.0).into();
+    static HANDLE_PEN:Rc<dyn IPen>=Pen::with_brush(Some(Brushes::white()),2.0).into();
+    static SHADE:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_argb(110,10,18,30)).into();
 }
 
 #[repr(C)]
 pub struct DocumentCanvas {
     base: Control,
     image: RefCell<Option<Rc<Bitmap>>>,
-    crop: Cell<[[f64; 2]; 4]>,
+    crop: Cell<Quad>,
+    crop_before: Cell<Quad>,
     tool: RefCell<String>,
     zoom: Cell<f64>,
     pan: Cell<Point>,
     gesture: RefCell<Gesture>,
+    polygon: RefCell<Option<PolygonDraft>>,
     selected: RefCell<Option<String>>,
-    active_corner: Cell<usize>,
+    active_handle: Cell<usize>,
+    annotations: RefCell<Vec<Annotation>>,
+    selected_annotation: RefCell<Option<String>>,
+    contacts: RefCell<BTreeMap<i32, Point>>,
+    releasing: Cell<bool>,
+    space_pan: Cell<bool>,
+    touch_input: Cell<bool>,
+    compare: Cell<bool>,
+    can_edit: Cell<bool>,
     ink_color: Cell<Color>,
+    ink_width: Cell<f64>,
+    ink_opacity: Cell<f64>,
+    ink_fill: RefCell<Option<Color>>,
 }
 
-ferro_class!(DocumentCanvas: Control);
+ferro_class!(DocumentCanvas:Control);
 ferro_class_info!(DocumentCanvas {
     new: DocumentCanvas::new
 });
-ferro_impl_classes!(DocumentCanvas: FerroObjectImpl, StyledElementImpl, LayoutableImpl,
-    InteractiveImpl, ControlImpl);
-
+ferro_impl_classes!(DocumentCanvas:FerroObjectImpl,StyledElementImpl,LayoutableImpl,InteractiveImpl,ControlImpl);
 impl ferroui_view::ViewClass for DocumentCanvas {
     fn create() -> Ref<Self> {
         Self::new()
@@ -90,19 +134,31 @@ impl DocumentCanvas {
     fn static_constructor() {
         Visual::affects_render::<Self>(&[Visual::bounds_property().as_property()]);
     }
-
     pub fn new() -> Ref<Self> {
         let this = instantiate(Self {
             base: Control::construct(),
             image: RefCell::new(None),
             crop: Cell::new(FULL_CROP),
+            crop_before: Cell::new(FULL_CROP),
             tool: RefCell::new("select".into()),
             zoom: Cell::new(1.0),
             pan: Cell::new(Point::default()),
             gesture: RefCell::new(Gesture::None),
+            polygon: RefCell::new(None),
             selected: RefCell::new(None),
-            active_corner: Cell::new(0),
+            active_handle: Cell::new(0),
+            annotations: RefCell::new(Vec::new()),
+            selected_annotation: RefCell::new(None),
+            contacts: RefCell::new(BTreeMap::new()),
+            releasing: Cell::new(false),
+            space_pan: Cell::new(false),
+            touch_input: Cell::new(false),
+            compare: Cell::new(false),
+            can_edit: Cell::new(false),
             ink_color: Cell::new(Color::from_rgb(26, 26, 26)),
+            ink_width: Cell::new(2.0 / 595.0),
+            ink_opacity: Cell::new(1.0),
+            ink_fill: RefCell::new(None),
         });
         this.set_clip_to_bounds(true);
         this.set_focusable(true);
@@ -123,47 +179,91 @@ impl DocumentCanvas {
             self.pan.set(Point::default());
             *self.selected.borrow_mut() = state.selected_id.clone();
             *self.gesture.borrow_mut() = Gesture::None;
+            self.polygon.borrow_mut().take();
+            self.contacts.borrow_mut().clear();
         }
-        self.crop.set(
-            state
-                .crop
-                .unwrap_or(FULL_CROP)
-                .map(|p| [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]),
-        );
-        *self.tool.borrow_mut() = if state.camera_open {
+        let tool = if state.camera_open {
             "camera".into()
         } else {
             state.tool.clone()
         };
-        let zoom = if state.zoom.is_finite() {
-            state.zoom.clamp(0.25, 8.0)
-        } else {
-            1.0
-        };
-        self.zoom.set(zoom);
-        if zoom == 1.0 {
-            self.pan.set(Point::default());
-        } else {
+        if *self.tool.borrow() != tool {
+            *self.gesture.borrow_mut() = Gesture::None;
+            self.polygon.borrow_mut().take();
+        }
+        *self.tool.borrow_mut() = tool;
+        if !matches!(
+            *self.gesture.borrow(),
+            Gesture::Corner(_)
+                | Gesture::Edge { .. }
+                | Gesture::CropMove { .. }
+                | Gesture::Pinch { .. }
+        ) {
+            self.crop.set(
+                state
+                    .crop
+                    .unwrap_or(FULL_CROP)
+                    .map(|point| point.map(|v| v.clamp(0.0, 1.0))),
+            );
+        }
+        if !matches!(*self.gesture.borrow(), Gesture::Pinch { .. }) {
+            let zoom = if state.zoom.is_finite() {
+                state.zoom.clamp(0.25, 8.0)
+            } else {
+                1.0
+            };
+            if (zoom - self.zoom.get()).abs() > 1e-9 {
+                self.zoom.set(zoom);
+                if zoom == 1.0 {
+                    self.pan.set(Point::default());
+                }
+            }
             self.pan.set(self.bounded_pan(self.pan.get()));
         }
+        *self.annotations.borrow_mut() = state.annotations.clone();
+        *self.selected_annotation.borrow_mut() = state.selected_annotation_id.clone();
+        self.compare.set(state.compare_original);
+        self.can_edit.set(
+            state.selected_id.is_some()
+                && !state.busy
+                && !state.camera_open
+                && !state.compare_original,
+        );
         if let Ok(color) = Color::parse(&state.annotation_color) {
             self.ink_color.set(color);
         }
+        self.ink_width
+            .set((state.annotation_width / 595.0).clamp(0.0001, 0.1));
+        self.ink_opacity
+            .set(state.annotation_opacity.clamp(0.05, 1.0));
+        *self.ink_fill.borrow_mut() = Color::parse(&state.annotation_fill).ok();
         self.invalidate_visual();
     }
-
     pub fn set_image(&self, bitmap: Rc<Bitmap>) {
         *self.image.borrow_mut() = Some(bitmap);
         self.invalidate_visual();
     }
-
     pub fn clear_image(&self) {
         self.image.borrow_mut().take();
         self.invalidate_visual();
     }
-
-    pub fn crop(&self) -> [[f64; 2]; 4] {
+    pub fn crop(&self) -> Quad {
         self.crop.get()
+    }
+    pub fn finish_drawing(&self) {
+        let draft = self.polygon.borrow_mut().take();
+        if let Some(draft) = draft {
+            let minimum = if draft.kind == "polygon" { 3 } else { 2 };
+            if draft.points.len() >= minimum {
+                crate::dispatch(json!({"type":"annotate","kind":draft.kind,"points":draft.points}));
+            }
+        }
+        self.invalidate_visual();
+    }
+    pub fn cancel_drawing(&self) {
+        self.polygon.borrow_mut().take();
+        *self.gesture.borrow_mut() = Gesture::None;
+        self.invalidate_visual();
     }
 
     fn image_rect(&self) -> Option<Rect> {
@@ -171,36 +271,489 @@ impl DocumentCanvas {
         let bounds = self.bounds();
         let fit = ((bounds.width - 48.0).max(1.0) / size.width)
             .min((bounds.height - 48.0).max(1.0) / size.height);
-        let w = size.width * fit * self.zoom.get();
-        let h = size.height * fit * self.zoom.get();
+        let width = size.width * fit * self.zoom.get();
+        let height = size.height * fit * self.zoom.get();
         let pan = self.pan.get();
         Some(Rect::new(
-            (bounds.width - w) / 2.0 + pan.x,
-            (bounds.height - h) / 2.0 + pan.y,
-            w,
-            h,
+            (bounds.width - width) / 2.0 + pan.x,
+            (bounds.height - height) / 2.0 + pan.y,
+            width,
+            height,
         ))
     }
-
-    fn normalized(&self, p: Point) -> Option<[f64; 2]> {
-        let rect = self.image_rect()?;
+    fn normalized(&self, point: Point) -> Option<[f64; 2]> {
+        let r = self.image_rect()?;
         Some([
-            ((p.x - rect.x) / rect.width).clamp(0.0, 1.0),
-            ((p.y - rect.y) / rect.height).clamp(0.0, 1.0),
+            ((point.x - r.x) / r.width).clamp(0.0, 1.0),
+            ((point.y - r.y) / r.height).clamp(0.0, 1.0),
         ])
     }
-
     fn screen(rect: Rect, p: [f64; 2]) -> Point {
         Point::new(rect.x + rect.width * p[0], rect.y + rect.height * p[1])
     }
-
+    fn bounds_rect(rect: Rect, b: Bounds) -> Rect {
+        Rect::new(
+            rect.x + rect.width * b[0],
+            rect.y + rect.height * b[1],
+            rect.width * b[2],
+            rect.height * b[3],
+        )
+    }
     fn bounded_pan(&self, pan: Point) -> Point {
         let Some(rect) = self.image_rect() else {
             return Point::default();
         };
-        let bx = ((rect.width - self.bounds().width) / 2.0 + 48.0).max(0.0);
-        let by = ((rect.height - self.bounds().height) / 2.0 + 48.0).max(0.0);
-        Point::new(pan.x.clamp(-bx, bx), pan.y.clamp(-by, by))
+        let x = ((rect.width - self.bounds().width) / 2.0 + 48.0).max(0.0);
+        let y = ((rect.height - self.bounds().height) / 2.0 + 48.0).max(0.0);
+        Point::new(pan.x.clamp(-x, x), pan.y.clamp(-y, y))
+    }
+    fn zoom_at(&self, value: f64, anchor: [f64; 2], center: Point) {
+        self.zoom.set(value.clamp(0.25, 8.0));
+        if let Some(rect) = self.image_rect() {
+            self.pan.set(self.bounded_pan(Point::new(
+                center.x - anchor[0] * rect.width - (self.bounds().width - rect.width) / 2.0,
+                center.y - anchor[1] * rect.height - (self.bounds().height - rect.height) / 2.0,
+            )));
+        }
+        self.invalidate_visual();
+    }
+    fn contact_pair(&self) -> Option<(Point, Point)> {
+        let contacts = self.contacts.borrow();
+        let mut values = contacts.values();
+        Some((*values.next()?, *values.next()?))
+    }
+    fn begin_pinch(&self) {
+        let Some((a, b)) = self.contact_pair() else {
+            return;
+        };
+        let Some(rect) = self.image_rect() else {
+            return;
+        };
+        let center = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        if matches!(
+            *self.gesture.borrow(),
+            Gesture::Corner(_) | Gesture::Edge { .. } | Gesture::CropMove { .. }
+        ) {
+            self.crop.set(self.crop_before.get());
+        }
+        *self.gesture.borrow_mut() = Gesture::Pinch {
+            distance: (a.x - b.x).hypot(a.y - b.y).max(1.0),
+            zoom: self.zoom.get(),
+            anchor: [
+                (center.x - rect.x) / rect.width,
+                (center.y - rect.y) / rect.height,
+            ],
+        };
+    }
+    fn selected_object(&self) -> Option<Annotation> {
+        let id = self.selected_annotation.borrow().clone()?;
+        self.annotations
+            .borrow()
+            .iter()
+            .find(|a| a.id == id)
+            .cloned()
+    }
+    fn handles(bounds: Bounds) -> [[f64; 2]; 8] {
+        let [x, y, w, h] = bounds;
+        [
+            [x, y],
+            [x + w / 2.0, y],
+            [x + w, y],
+            [x + w, y + h / 2.0],
+            [x + w, y + h],
+            [x + w / 2.0, y + h],
+            [x, y + h],
+            [x, y + h / 2.0],
+        ]
+    }
+    fn hit_annotation(&self, point: Point, normal: [f64; 2], rect: Rect) -> Option<Annotation> {
+        self.annotations
+            .borrow()
+            .iter()
+            .rev()
+            .find(|a| {
+                if matches!(a.kind.as_str(), "ink" | "line" | "arrow" | "polyline") {
+                    let paths = if a.paths.is_empty() {
+                        vec![a.points.clone()]
+                    } else {
+                        a.paths.clone()
+                    };
+                    paths.iter().any(|path| {
+                        path.windows(2).any(|pair| {
+                            let p = Self::screen(rect, pair[0]);
+                            let q = Self::screen(rect, pair[1]);
+                            geometry::segment_distance([point.x, point.y], [p.x, p.y], [q.x, q.y])
+                                <= (a.width * rect.width / 2.0 + 8.0)
+                        })
+                    })
+                } else {
+                    geometry::contains(a.bounds, normal)
+                }
+            })
+            .cloned()
+    }
+    fn transformed(annotation: &Annotation, bounds: Bounds) -> Annotation {
+        let mut ghost = annotation.clone();
+        let from = annotation.bounds;
+        ghost.point = ghost.point.map(|p| geometry::map_point(p, from, bounds));
+        for p in &mut ghost.points {
+            *p = geometry::map_point(*p, from, bounds);
+        }
+        for path in &mut ghost.paths {
+            for p in path {
+                *p = geometry::map_point(*p, from, bounds);
+            }
+        }
+        for p in &mut ghost.callout {
+            *p = geometry::map_point(*p, from, bounds);
+        }
+        for quad in &mut ghost.quads {
+            for p in quad {
+                *p = geometry::map_point(*p, from, bounds);
+            }
+        }
+        ghost.bounds = bounds;
+        ghost
+    }
+    fn polygon_click(&self, kind: String, point: [f64; 2], clicks: i32) {
+        let mut finish = false;
+        {
+            let mut draft = self.polygon.borrow_mut();
+            if draft.as_ref().is_none_or(|d| d.kind != kind) {
+                *draft = Some(PolygonDraft {
+                    kind: kind.clone(),
+                    points: Vec::new(),
+                    hover: point,
+                });
+            }
+            let current = draft.as_mut().unwrap();
+            let first_hit =
+                if let (Some(first), Some(rect)) = (current.points.first(), self.image_rect()) {
+                    let a = Self::screen(rect, *first);
+                    let b = Self::screen(rect, point);
+                    (a.x - b.x).hypot(a.y - b.y) < 18.0
+                } else {
+                    false
+                };
+            if kind == "polygon" && current.points.len() >= 3 && first_hit {
+                finish = true;
+            } else {
+                if current
+                    .points
+                    .last()
+                    .is_none_or(|p| (p[0] - point[0]).hypot(p[1] - point[1]) > 1e-5)
+                    && current.points.len() < 4096
+                {
+                    current.points.push(point);
+                }
+                current.hover = point;
+                if clicks >= 2 && current.points.len() >= if kind == "polygon" { 3 } else { 2 } {
+                    finish = true;
+                }
+            }
+        }
+        if finish {
+            self.finish_drawing();
+        } else {
+            self.invalidate_visual();
+        }
+    }
+    fn outline(
+        context: &mut DrawingContext,
+        points: &[Point],
+        closed: bool,
+        brush: Option<&Rc<dyn IBrush>>,
+        pen: &Rc<dyn IPen>,
+    ) {
+        if points.is_empty() {
+            return;
+        }
+        let path = StreamGeometry::new();
+        {
+            let mut build = path.open();
+            build.begin_figure(points[0], brush.is_some());
+            for point in &points[1..] {
+                build.line_to(*point, true);
+            }
+            build.end_figure(closed);
+        }
+        context.draw_geometry(brush, Some(pen), &path.upcast());
+    }
+    fn draw_shape(
+        &self,
+        context: &mut DrawingContext,
+        rect: Rect,
+        kind: &str,
+        points: &[[f64; 2]],
+        ghost: bool,
+    ) {
+        if points.len() < 2 {
+            return;
+        }
+        let color = if ghost {
+            Color::from_rgb(0, 95, 184)
+        } else {
+            self.ink_color.get()
+        };
+        let brush: Rc<dyn IBrush> = SolidColorBrush::with_color(color).into();
+        let pen: Rc<dyn IPen> = Pen::with_brush(
+            Some(brush.clone()),
+            if ghost {
+                2.0
+            } else {
+                (self.ink_width.get() * rect.width).max(1.0)
+            },
+        )
+        .into();
+        let screen = points
+            .iter()
+            .map(|p| Self::screen(rect, *p))
+            .collect::<Vec<_>>();
+        let a = screen[0];
+        let b = *screen.last().unwrap();
+        let box_ = Rect::new(
+            a.x.min(b.x),
+            a.y.min(b.y),
+            (b.x - a.x).abs().max(1.0),
+            (b.y - a.y).abs().max(1.0),
+        );
+        let fill = self
+            .ink_fill
+            .borrow()
+            .map(|color| -> Rc<dyn IBrush> { SolidColorBrush::with_color(color).into() });
+        let state = context.push_opacity(if ghost { 0.75 } else { self.ink_opacity.get() });
+        match kind {
+            "highlight" => {
+                let highlight: Rc<dyn IBrush> =
+                    SolidColorBrush::with_color(Color::from_argb(95, 255, 212, 59)).into();
+                context.draw_rectangle(
+                    Some(&highlight),
+                    Some(&pen),
+                    box_,
+                    0.0,
+                    0.0,
+                    &ferroui_base::media::BoxShadows::default(),
+                );
+            }
+            "rectangle" | "text-box" | "callout" | "redact" => {
+                let black = Brushes::black() as Rc<dyn IBrush>;
+                context.draw_rectangle(
+                    if kind == "redact" && !ghost {
+                        Some(&black)
+                    } else {
+                        fill.as_ref()
+                    },
+                    Some(&pen),
+                    box_,
+                    0.0,
+                    0.0,
+                    &ferroui_base::media::BoxShadows::default(),
+                );
+            }
+            "ellipse" => context.draw_ellipse(fill.as_ref(), Some(&pen), box_),
+            "underline" | "strikeout" | "squiggly" => {
+                let y = if kind == "strikeout" {
+                    box_.y + box_.height / 2.0
+                } else {
+                    box_.bottom()
+                };
+                if kind == "squiggly" {
+                    let count = (box_.width / 4.0).ceil().max(2.0) as usize;
+                    let zigzag = (0..=count)
+                        .map(|i| {
+                            Point::new(
+                                box_.x + box_.width * i as f64 / count as f64,
+                                y + if i % 2 == 0 { -2.0 } else { 2.0 },
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    Self::outline(context, &zigzag, false, None, &pen);
+                } else {
+                    context.draw_line(&pen, Point::new(box_.x, y), Point::new(box_.right(), y));
+                }
+            }
+            "polygon" => Self::outline(context, &screen, true, fill.as_ref(), &pen),
+            _ => {
+                Self::outline(context, &screen, false, None, &pen);
+                if kind == "arrow" {
+                    let angle = (b.y - a.y).atan2(b.x - a.x);
+                    let length = 14.0;
+                    context.draw_line(
+                        &pen,
+                        b,
+                        Point::new(
+                            b.x - length * (angle - 0.45).cos(),
+                            b.y - length * (angle - 0.45).sin(),
+                        ),
+                    );
+                    context.draw_line(
+                        &pen,
+                        b,
+                        Point::new(
+                            b.x - length * (angle + 0.45).cos(),
+                            b.y - length * (angle + 0.45).sin(),
+                        ),
+                    );
+                }
+            }
+        }
+        context.pop(state);
+    }
+    fn draw_selection(
+        &self,
+        context: &mut DrawingContext,
+        rect: Rect,
+        annotation: &Annotation,
+        ghost: bool,
+    ) {
+        let pen = CROP_PEN.with(Rc::clone);
+        let frame = Self::bounds_rect(rect, annotation.bounds);
+        context.draw_rectangle_outline(&pen, frame, 0.0);
+        if ghost {
+            self.draw_shape(context, rect, &annotation.kind, &annotation.points, true);
+            for path in &annotation.paths {
+                self.draw_shape(context, rect, "ink", path, true);
+            }
+            for quad in &annotation.quads {
+                self.draw_shape(context, rect, "polygon", quad, true);
+            }
+            self.draw_shape(context, rect, "polyline", &annotation.callout, true);
+        }
+        if !annotation.locked {
+            for p in Self::handles(annotation.bounds) {
+                let center = Self::screen(rect, p);
+                let size = if self.touch_input.get() { 12.0 } else { 8.0 };
+                context.draw_rectangle(
+                    Some(&(Brushes::white() as Rc<dyn IBrush>)),
+                    Some(&pen),
+                    Rect::new(center.x - size / 2.0, center.y - size / 2.0, size, size),
+                    2.0,
+                    2.0,
+                    &ferroui_base::media::BoxShadows::default(),
+                );
+            }
+        }
+    }
+    fn draw_crop(&self, context: &mut DrawingContext, rect: Rect) {
+        let points = self.crop.get().map(|p| Self::screen(rect, p));
+        let pen = CROP_PEN.with(Rc::clone);
+        let grid = GRID_PEN.with(Rc::clone);
+        let shade = StreamGeometry::new();
+        {
+            let mut path = shade.open();
+            path.set_fill_rule(FillRule::EvenOdd);
+            path.begin_figure(Point::new(rect.x, rect.y), true);
+            path.line_to(Point::new(rect.right(), rect.y), true);
+            path.line_to(Point::new(rect.right(), rect.bottom()), true);
+            path.line_to(Point::new(rect.x, rect.bottom()), true);
+            path.end_figure(true);
+            path.begin_figure(points[0], true);
+            for p in &points[1..] {
+                path.line_to(*p, true);
+            }
+            path.end_figure(true);
+        }
+        context.draw_geometry(Some(&SHADE.with(Rc::clone)), None, &shade.upcast());
+        let lerp =
+            |a: Point, b: Point, t: f64| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        for i in 0..4 {
+            context.draw_line(&pen, points[i], points[(i + 1) % 4]);
+        }
+        for t in [1.0 / 3.0, 2.0 / 3.0] {
+            context.draw_line(
+                &grid,
+                lerp(points[0], points[1], t),
+                lerp(points[3], points[2], t),
+            );
+            context.draw_line(
+                &grid,
+                lerp(points[0], points[3], t),
+                lerp(points[1], points[2], t),
+            );
+        }
+        for (i, point) in points.iter().enumerate() {
+            let radius = if self.is_focused() && self.active_handle.get() == i {
+                12.0
+            } else {
+                9.0
+            };
+            context.draw_ellipse_at(
+                Some(&BLUE.with(Rc::clone)),
+                Some(&HANDLE_PEN.with(Rc::clone)),
+                *point,
+                radius,
+                radius,
+            );
+            let mid = lerp(*point, points[(i + 1) % 4], 0.5);
+            let radius = if self.active_handle.get() == i + 4 {
+                8.0
+            } else {
+                5.5
+            };
+            context.draw_ellipse_at(
+                Some(&BLUE.with(Rc::clone)),
+                Some(&HANDLE_PEN.with(Rc::clone)),
+                mid,
+                radius,
+                radius,
+            );
+        }
+        let center = Point::new(
+            points.iter().map(|p| p.x).sum::<f64>() / 4.0,
+            points.iter().map(|p| p.y).sum::<f64>() / 4.0,
+        );
+        context.draw_ellipse_at(
+            Some(&(Brushes::white() as Rc<dyn IBrush>)),
+            Some(&pen),
+            center,
+            12.0,
+            12.0,
+        );
+        context.draw_line(
+            &pen,
+            Point::new(center.x - 6.0, center.y),
+            Point::new(center.x + 6.0, center.y),
+        );
+        context.draw_line(
+            &pen,
+            Point::new(center.x, center.y - 6.0),
+            Point::new(center.x, center.y + 6.0),
+        );
+        if let Gesture::Corner(index) = &*self.gesture.borrow() {
+            if let Some(bitmap) = self.image.borrow().as_ref() {
+                let size = bitmap.size();
+                let corner = self.crop.get()[*index];
+                let side = 70.0_f64.min(size.width).min(size.height);
+                let source = Rect::new(
+                    (corner[0] * size.width - side / 2.0).clamp(0.0, size.width - side),
+                    (corner[1] * size.height - side / 2.0).clamp(0.0, size.height - side),
+                    side,
+                    side,
+                );
+                let detail = Rect::new((self.bounds().width - 136.0).max(12.0), 12.0, 120.0, 120.0);
+                context.fill_rectangle(
+                    &(Brushes::white() as Rc<dyn IBrush>),
+                    detail.inflate(3.0),
+                    1.0,
+                );
+                context.draw_image_with_rects(bitmap.as_ref(), source, detail);
+                context.draw_rectangle_outline(&pen, detail, 0.0);
+                let marker = Point::new(
+                    detail.x + (corner[0] * size.width - source.x) / side * 120.0,
+                    detail.y + (corner[1] * size.height - source.y) / side * 120.0,
+                );
+                context.draw_line(
+                    &pen,
+                    Point::new(marker.x - 7.0, marker.y),
+                    Point::new(marker.x + 7.0, marker.y),
+                );
+                context.draw_line(
+                    &pen,
+                    Point::new(marker.x, marker.y - 7.0),
+                    Point::new(marker.x, marker.y + 7.0),
+                );
+            }
+        }
     }
 }
 
@@ -217,10 +770,10 @@ impl VisualImpl for DocumentCanvas {
                 Locale::UNKNOWN,
                 FlowDirection::LeftToRight,
                 Typeface::default(),
-                17.0,
+                16.0,
                 Some(TEXT.with(Rc::clone)),
             );
-            context.draw_text(&text, Point::new(28.0, 28.0));
+            context.draw_text(&text, Point::new(24.0, 24.0));
             return;
         };
         context.fill_rectangle(
@@ -232,244 +785,439 @@ impl VisualImpl for DocumentCanvas {
         if let Some(bitmap) = this.image.borrow().as_ref() {
             context.draw_image(bitmap.as_ref(), rect);
         }
-
         if this.tool.borrow().as_str() == "crop" {
-            let points = this.crop.get().map(|p| Self::screen(rect, p));
-            let pen = CROP_PEN.with(Rc::clone);
-            let grid = GRID_PEN.with(Rc::clone);
-            for i in 0..4 {
-                context.draw_line(&pen, points[i], points[(i + 1) % 4]);
+            this.draw_crop(context, rect);
+            return;
+        }
+        if this.compare.get() || this.tool.borrow().as_str() == "camera" {
+            return;
+        }
+        let clip = context.push_clip(rect);
+        match &*this.gesture.borrow() {
+            Gesture::Drawing { kind, points } => {
+                this.draw_shape(context, rect, kind, points, false)
             }
-            let interpolate = |a: Point, b: Point, t: f64| {
-                Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-            };
-            for t in [1.0 / 3.0, 2.0 / 3.0] {
-                context.draw_line(
-                    &grid,
-                    interpolate(points[0], points[1], t),
-                    interpolate(points[3], points[2], t),
-                );
-                context.draw_line(
-                    &grid,
-                    interpolate(points[0], points[3], t),
-                    interpolate(points[1], points[2], t),
-                );
+            Gesture::MoveAnnotation { current, .. } | Gesture::ResizeAnnotation { current, .. } => {
+                this.draw_selection(context, rect, current, true)
             }
-            for (index, point) in points.into_iter().enumerate() {
-                let radius = if this.is_focused() && index == this.active_corner.get() {
-                    10.5
-                } else {
-                    8.0
-                };
+            _ => {
+                if let Some(annotation) = this.selected_object() {
+                    this.draw_selection(context, rect, &annotation, false);
+                }
+            }
+        }
+        if let Some(draft) = this.polygon.borrow().as_ref() {
+            let mut points = draft.points.clone();
+            points.push(draft.hover);
+            this.draw_shape(context, rect, "polyline", &points, false);
+            for point in &draft.points {
                 context.draw_ellipse_at(
                     Some(&BLUE.with(Rc::clone)),
                     Some(&HANDLE_PEN.with(Rc::clone)),
-                    point,
-                    radius,
-                    radius,
-                );
-            }
-            if let Gesture::Corner(index) = &*this.gesture.borrow() {
-                if let Some(bitmap) = this.image.borrow().as_ref() {
-                    let size = bitmap.size();
-                    let corner = this.crop.get()[*index];
-                    let side = 70.0_f64.min(size.width).min(size.height);
-                    let source = Rect::new(
-                        (corner[0] * size.width - side / 2.0).clamp(0.0, size.width - side),
-                        (corner[1] * size.height - side / 2.0).clamp(0.0, size.height - side),
-                        side,
-                        side,
-                    );
-                    let detail =
-                        Rect::new((this.bounds().width - 136.0).max(12.0), 12.0, 120.0, 120.0);
-                    context.fill_rectangle(
-                        &(Brushes::white() as Rc<dyn IBrush>),
-                        detail.inflate(3.0),
-                        1.0,
-                    );
-                    context.draw_image_with_rects(bitmap.as_ref(), source, detail);
-                    context.draw_rectangle_outline(&pen, detail, 0.0);
-                    let marker = Point::new(
-                        detail.x + (corner[0] * size.width - source.x) / side * 120.0,
-                        detail.y + (corner[1] * size.height - source.y) / side * 120.0,
-                    );
-                    context.draw_line(
-                        &pen,
-                        Point::new(marker.x - 7.0, marker.y),
-                        Point::new(marker.x + 7.0, marker.y),
-                    );
-                    context.draw_line(
-                        &pen,
-                        Point::new(marker.x, marker.y - 7.0),
-                        Point::new(marker.x, marker.y + 7.0),
-                    );
-                }
-            }
-        }
-        if let Gesture::Annotation { kind, points } = &*this.gesture.borrow() {
-            if kind == "ink" {
-                let pen: Rc<dyn IPen> = Pen::with_brush(
-                    Some(SolidColorBrush::with_color(this.ink_color.get()).into()),
-                    rect.width * 0.003,
-                )
-                .into();
-                for pair in points.windows(2) {
-                    context.draw_line(
-                        &pen,
-                        Self::screen(rect, pair[0]),
-                        Self::screen(rect, pair[1]),
-                    );
-                }
-            } else if let (Some(first), Some(last)) = (points.first(), points.last()) {
-                let a = Self::screen(rect, *first);
-                let b = Self::screen(rect, *last);
-                let brush = if kind == "redact" {
-                    Brushes::black() as Rc<dyn IBrush>
-                } else {
-                    HIGHLIGHT.with(Rc::clone)
-                };
-                context.fill_rectangle(
-                    &brush,
-                    Rect::new(
-                        a.x.min(b.x),
-                        a.y.min(b.y),
-                        (a.x - b.x).abs(),
-                        (a.y - b.y).abs(),
-                    ),
-                    0.0,
+                    Self::screen(rect, *point),
+                    5.0,
+                    5.0,
                 );
             }
         }
+        context.pop(clip);
     }
 }
 
 impl InputElementImpl for DocumentCanvas {
     fn on_pointer_pressed(this: &Self, event: &PointerPressedEventArgs) {
-        if !event
-            .get_current_point(Some(this))
-            .properties
-            .is_left_button_pressed
-        {
+        let touch = event.pointer().type_() == PointerType::Touch;
+        let properties = event.get_current_point(Some(this)).properties;
+        if !touch && !properties.is_left_button_pressed && !properties.is_middle_button_pressed {
             return;
         }
         let point = event.get_position(Some(this));
         let Some(normal) = this.normalized(point) else {
             return;
         };
-        let tool = this.tool.borrow().clone();
-        if matches!(tool.as_str(), "text" | "ink" | "redact" | "highlight") {
-            let rect = this.image_rect().unwrap();
-            if point.x < rect.x
-                || point.x > rect.right()
-                || point.y < rect.y
-                || point.y > rect.bottom()
-            {
-                return;
-            }
-        }
-        let gesture = match tool.as_str() {
-            "crop" => {
-                let rect = this.image_rect().unwrap();
-                let corner = this
-                    .crop
-                    .get()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let p = Self::screen(rect, *p);
-                        (i, (p.x - point.x).hypot(p.y - point.y))
-                    })
-                    .min_by(|a, b| a.1.total_cmp(&b.1));
-                if let Some((i, _)) = corner.filter(|(_, d)| *d <= 36.0) {
-                    this.active_corner.set(i);
-                    Gesture::Corner(i)
-                } else {
-                    return;
-                }
-            }
-            "text" => {
-                crate::dispatch(
-                    serde_json::json!({"type":"annotate","kind":"text","point":normal}),
-                );
+        let rect = this.image_rect().unwrap();
+        this.touch_input.set(touch);
+        if touch {
+            this.contacts
+                .borrow_mut()
+                .insert(event.pointer().id(), point);
+            if this.contacts.borrow().len() >= 2 {
+                this.begin_pinch();
+                event.pointer().capture(Some(&this.to_ref().upcast()));
+                event.prevent_gesture_recognition();
                 event.set_handled(true);
                 return;
             }
-            "ink" | "redact" | "highlight" => Gesture::Annotation {
-                kind: tool,
-                points: vec![normal],
-            },
-            "camera" => return,
-            _ => Gesture::Pan {
-                start: point,
-                original: this.pan.get(),
-            },
+        }
+        let tool = this.tool.borrow().clone();
+        if tool == "camera" {
+            return;
+        }
+        let inside = point.x >= rect.x
+            && point.x <= rect.right()
+            && point.y >= rect.y
+            && point.y <= rect.bottom();
+        let pan = || Gesture::Pan {
+            start: point,
+            original: this.pan.get(),
         };
+        let mut select = None;
+        let gesture =
+            if properties.is_middle_button_pressed || this.space_pan.get() || tool == "pan" {
+                pan()
+            } else if tool == "crop" {
+                let crop = this.crop.get();
+                this.crop_before.set(crop);
+                let points = crop.map(|p| Self::screen(rect, p));
+                let radius = if touch { 30.0 } else { 20.0 };
+                let corner = points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (i, (p.x - point.x).hypot(p.y - point.y)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((index, _)) = corner.filter(|(_, d)| *d <= radius) {
+                    this.active_handle.set(index);
+                    Gesture::Corner(index)
+                } else {
+                    let edge = (0..4)
+                        .map(|i| {
+                            (
+                                i,
+                                geometry::segment_distance(
+                                    [point.x, point.y],
+                                    [points[i].x, points[i].y],
+                                    [points[(i + 1) % 4].x, points[(i + 1) % 4].y],
+                                ),
+                            )
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some((index, _)) =
+                        edge.filter(|(_, d)| *d <= if touch { 22.0 } else { 12.0 })
+                    {
+                        this.active_handle.set(index + 4);
+                        Gesture::Edge {
+                            index,
+                            start: point,
+                            original: crop,
+                        }
+                    } else if geometry::point_in_polygon(normal, &crop) {
+                        this.active_handle.set(8);
+                        Gesture::CropMove {
+                            start: normal,
+                            original: crop,
+                        }
+                    } else {
+                        pan()
+                    }
+                }
+            } else if tool == "select" {
+                let mut resize = None;
+                if let Some(annotation) = this
+                    .selected_object()
+                    .filter(|a| !a.locked && this.can_edit.get())
+                {
+                    let handle = Self::handles(annotation.bounds)
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let p = Self::screen(rect, *p);
+                            (i, (p.x - point.x).hypot(p.y - point.y))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1));
+                    if let Some((handle, _)) =
+                        handle.filter(|(_, d)| *d <= if touch { 24.0 } else { 11.0 })
+                    {
+                        resize = Some(Gesture::ResizeAnnotation {
+                            original: annotation.clone(),
+                            handle,
+                            current: annotation,
+                        });
+                    }
+                }
+                if let Some(resize) = resize {
+                    resize
+                } else if let Some(annotation) = this
+                    .hit_annotation(point, normal, rect)
+                    .filter(|_| this.can_edit.get())
+                {
+                    select = Some(Some(annotation.id.clone()));
+                    if annotation.locked {
+                        Gesture::None
+                    } else {
+                        Gesture::MoveAnnotation {
+                            original: annotation.clone(),
+                            start: normal,
+                            current: annotation,
+                        }
+                    }
+                } else {
+                    select = Some(None);
+                    pan()
+                }
+            } else if !inside || !this.can_edit.get() {
+                return;
+            } else if matches!(
+                tool.as_str(),
+                "note" | "text" | "stamp" | "polygon" | "polyline"
+            ) {
+                Gesture::Tap {
+                    kind: tool,
+                    point: normal,
+                    start: point,
+                    moved: false,
+                    clicks: event.click_count(),
+                }
+            } else if matches!(
+                tool.as_str(),
+                "ink"
+                    | "line"
+                    | "arrow"
+                    | "rectangle"
+                    | "ellipse"
+                    | "highlight"
+                    | "underline"
+                    | "strikeout"
+                    | "squiggly"
+                    | "redact"
+                    | "text-box"
+                    | "callout"
+            ) {
+                Gesture::Drawing {
+                    kind: tool,
+                    points: vec![normal],
+                }
+            } else {
+                pan()
+            };
         *this.gesture.borrow_mut() = gesture;
         this.focus();
         event.pointer().capture(Some(&this.to_ref().upcast()));
         event.prevent_gesture_recognition();
         event.set_handled(true);
+        if let Some(id) = select {
+            crate::dispatch(json!({"type":"annotation-select","id":id}));
+        }
+        this.invalidate_visual();
     }
 
     fn on_pointer_moved(this: &Self, event: &PointerEventArgs) {
-        let p = event.get_position(Some(this));
-        let Some(normal) = this.normalized(p) else {
+        let point = event.get_position(Some(this));
+        let Some(normal) = this.normalized(point) else {
             return;
         };
+        let rect = this.image_rect().unwrap();
+        if event.pointer().type_() == PointerType::Touch {
+            let mut contacts = this.contacts.borrow_mut();
+            if let Some(value) = contacts.get_mut(&event.pointer().id()) {
+                *value = point;
+            }
+        }
+        if let Some(draft) = this.polygon.borrow_mut().as_mut() {
+            draft.hover = normal;
+        }
         match &mut *this.gesture.borrow_mut() {
-            Gesture::Corner(i) => {
+            Gesture::Corner(index) => {
                 let mut crop = this.crop.get();
-                crop[*i] = normal;
-                if valid_crop(&crop) {
+                crop[*index] = normal;
+                if geometry::valid_crop(&crop) {
                     this.crop.set(crop);
                 }
             }
-            Gesture::Pan { start, original } => {
-                this.pan.set(this.bounded_pan(Point::new(
-                    original.x + p.x - start.x,
-                    original.y + p.y - start.y,
-                )));
+            Gesture::Edge {
+                index,
+                start,
+                original,
+            } => {
+                let a = Self::screen(rect, original[*index]);
+                let b = Self::screen(rect, original[(*index + 1) % 4]);
+                let length = (b.x - a.x).hypot(b.y - a.y).max(1.0);
+                let n = [-(b.y - a.y) / length, (b.x - a.x) / length];
+                let distance = (point.x - start.x) * n[0] + (point.y - start.y) * n[1];
+                this.crop.set(geometry::translated_crop(
+                    *original,
+                    &[*index, (*index + 1) % 4],
+                    [distance * n[0] / rect.width, distance * n[1] / rect.height],
+                ));
             }
-            Gesture::Annotation { kind, points } => {
+            Gesture::CropMove { start, original } => this.crop.set(geometry::translated_crop(
+                *original,
+                &[0, 1, 2, 3],
+                [normal[0] - start[0], normal[1] - start[1]],
+            )),
+            Gesture::Pan { start, original } => this.pan.set(this.bounded_pan(Point::new(
+                original.x + point.x - start.x,
+                original.y + point.y - start.y,
+            ))),
+            Gesture::Pinch {
+                distance,
+                zoom,
+                anchor,
+            } => {
+                if let Some((a, b)) = this.contact_pair() {
+                    this.zoom_at(
+                        *zoom * (a.x - b.x).hypot(a.y - b.y) / *distance,
+                        *anchor,
+                        Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0),
+                    );
+                }
+            }
+            Gesture::Tap { start, moved, .. } => {
+                if (point.x - start.x).hypot(point.y - start.y) > 12.0 {
+                    *moved = true;
+                }
+            }
+            Gesture::Drawing { kind, points } => {
+                let mut target = normal;
+                if event.key_modifiers().contains(KeyModifiers::SHIFT) && kind != "ink" {
+                    let a = points[0];
+                    let dx = (normal[0] - a[0]) * rect.width;
+                    let dy = (normal[1] - a[1]) * rect.height;
+                    if matches!(kind.as_str(), "line" | "arrow") {
+                        let angle = (dy.atan2(dx) / (std::f64::consts::PI / 4.0)).round()
+                            * (std::f64::consts::PI / 4.0);
+                        let length = dx.hypot(dy);
+                        target = [
+                            (a[0] + length * angle.cos() / rect.width).clamp(0.0, 1.0),
+                            (a[1] + length * angle.sin() / rect.height).clamp(0.0, 1.0),
+                        ];
+                    } else {
+                        let side = dx.abs().max(dy.abs());
+                        target = [
+                            (a[0] + side * dx.signum() / rect.width).clamp(0.0, 1.0),
+                            (a[1] + side * dy.signum() / rect.height).clamp(0.0, 1.0),
+                        ];
+                    }
+                }
                 if kind != "ink" && points.len() > 1 {
                     points.pop();
                 }
-                if points.len() < 16_384 {
-                    points.push(normal);
+                let far = points.last().is_none_or(|last| {
+                    ((last[0] - target[0]) * rect.width).hypot((last[1] - target[1]) * rect.height)
+                        > 0.75
+                });
+                if points.len() < 16_384 && far {
+                    points.push(target);
                 }
             }
-            Gesture::None => return,
+            Gesture::MoveAnnotation {
+                original,
+                start,
+                current,
+            } => {
+                let bounds = geometry::move_bounds(
+                    original.bounds,
+                    [normal[0] - start[0], normal[1] - start[1]],
+                );
+                *current = Self::transformed(original, bounds);
+            }
+            Gesture::ResizeAnnotation {
+                original,
+                handle,
+                current,
+            } => {
+                let bounds = geometry::resize_bounds(original.bounds, *handle, normal);
+                *current = Self::transformed(original, bounds);
+            }
+            Gesture::None => {}
         }
         event.set_handled(true);
         this.invalidate_visual();
     }
 
     fn on_pointer_released(this: &Self, event: &PointerReleasedEventArgs) {
+        this.contacts.borrow_mut().remove(&event.pointer().id());
         let gesture = std::mem::take(&mut *this.gesture.borrow_mut());
-        match gesture {
-            Gesture::Corner(_) => {
-                crate::dispatch(serde_json::json!({"type":"crop-change","points":this.crop.get()}))
-            }
-            Gesture::Annotation { kind, points } => {
-                crate::dispatch(serde_json::json!({"type":"annotate","kind":kind,"points":points}));
-            }
-            Gesture::None => return,
-            Gesture::Pan { .. } => {}
-        }
+        this.releasing.set(true);
         event.pointer().capture(None);
+        this.releasing.set(false);
+        match gesture {
+            Gesture::Corner(_) | Gesture::Edge { .. } | Gesture::CropMove { .. } => {
+                crate::dispatch(json!({"type":"crop-change","points":this.crop.get()}))
+            }
+            Gesture::Pinch { .. } => {
+                let remaining = this.contacts.borrow().values().next().copied();
+                if let Some(start) = remaining {
+                    *this.gesture.borrow_mut() = Gesture::Pan {
+                        start,
+                        original: this.pan.get(),
+                    };
+                }
+                crate::dispatch(json!({"type":"zoom","value":this.zoom.get()}));
+            }
+            Gesture::Tap {
+                kind,
+                point,
+                moved,
+                clicks,
+                ..
+            } => {
+                if !moved {
+                    if matches!(kind.as_str(), "polygon" | "polyline") {
+                        this.polygon_click(kind, point, clicks);
+                    } else {
+                        crate::dispatch(json!({"type":"annotate","kind":kind,"point":point}));
+                    }
+                }
+            }
+            Gesture::Drawing { kind, points } => {
+                if points.len() >= 2 {
+                    let a = points[0];
+                    let b = *points.last().unwrap();
+                    let area = (a[0] - b[0]).abs() * (a[1] - b[1]).abs();
+                    let line = matches!(kind.as_str(), "ink" | "line" | "arrow");
+                    if line || area > 0.00001 {
+                        crate::dispatch(json!({"type":"annotate","kind":kind,"points":points}));
+                    }
+                }
+            }
+            Gesture::MoveAnnotation {
+                original, current, ..
+            } => {
+                let delta = [
+                    current.bounds[0] - original.bounds[0],
+                    current.bounds[1] - original.bounds[1],
+                ];
+                if delta[0].abs() + delta[1].abs() > 1e-7 {
+                    crate::dispatch(
+                        json!({"type":"annotation-move","id":original.id,"delta":delta}),
+                    );
+                }
+            }
+            Gesture::ResizeAnnotation {
+                original, current, ..
+            } => {
+                if current.bounds != original.bounds {
+                    crate::dispatch(
+                        json!({"type":"annotation-resize","id":original.id,"bounds":current.bounds}),
+                    );
+                }
+            }
+            Gesture::None | Gesture::Pan { .. } => {}
+        }
         event.set_handled(true);
         this.invalidate_visual();
     }
-
-    fn on_pointer_capture_lost(this: &Self, _: &PointerCaptureLostEventArgs) {
+    fn on_pointer_capture_lost(this: &Self, event: &PointerCaptureLostEventArgs) {
+        if this.releasing.get() {
+            return;
+        }
+        this.contacts.borrow_mut().remove(&event.pointer().id());
         *this.gesture.borrow_mut() = Gesture::None;
+        this.space_pan.set(false);
         this.invalidate_visual();
     }
-
     fn on_pointer_wheel_changed(this: &Self, event: &PointerWheelEventArgs) {
         if event.key_modifiers().contains(KeyModifiers::CONTROL) {
-            let value = (this.zoom.get() * (event.delta().y * 0.15).exp()).clamp(0.25, 8.0);
-            crate::dispatch(serde_json::json!({"type":"zoom","value":value}));
+            let point = event.get_position(Some(this));
+            if let Some(rect) = this.image_rect() {
+                let anchor = [
+                    (point.x - rect.x) / rect.width,
+                    (point.y - rect.y) / rect.height,
+                ];
+                let zoom = (this.zoom.get() * (event.delta().y * 0.15).exp()).clamp(0.25, 8.0);
+                this.zoom_at(zoom, anchor, point);
+                crate::dispatch(json!({"type":"zoom","value":zoom}));
+            }
         } else {
             let pan = this.pan.get();
             this.pan.set(this.bounded_pan(Point::new(
@@ -480,47 +1228,105 @@ impl InputElementImpl for DocumentCanvas {
         }
         event.set_handled(true);
     }
-
     fn on_key_down(this: &Self, event: &KeyEventArgs) {
-        if this.tool.borrow().as_str() != "crop" {
+        let tool = this.tool.borrow().clone();
+        if tool == "crop" {
+            let index = this.active_handle.get();
+            let mut crop = this.crop.get();
+            let pixel = this.image.borrow().as_ref().map(|image| image.size());
+            let amount = if event.key_modifiers.contains(KeyModifiers::SHIFT) {
+                10.0
+            } else {
+                1.0
+            };
+            let dx = amount / pixel.map_or(1000.0, |size| size.width);
+            let dy = amount / pixel.map_or(1000.0, |size| size.height);
+            let delta = match event.key {
+                Key::Left => [-dx, 0.0],
+                Key::Right => [dx, 0.0],
+                Key::Up => [0.0, -dy],
+                Key::Down => [0.0, dy],
+                Key::Space => {
+                    this.active_handle.set((index + 1) % 9);
+                    this.invalidate_visual();
+                    event.set_handled(true);
+                    return;
+                }
+                Key::Enter => {
+                    crate::apply_crop();
+                    event.set_handled(true);
+                    return;
+                }
+                Key::Escape => {
+                    crate::command("crop-cancel");
+                    event.set_handled(true);
+                    return;
+                }
+                _ => return,
+            };
+            if index < 4 {
+                crop[index] = [
+                    (crop[index][0] + delta[0]).clamp(0.0, 1.0),
+                    (crop[index][1] + delta[1]).clamp(0.0, 1.0),
+                ];
+            } else if index < 8 {
+                crop = geometry::translated_crop(crop, &[index - 4, (index - 3) % 4], delta);
+            } else {
+                crop = geometry::translated_crop(crop, &[0, 1, 2, 3], delta);
+            }
+            if geometry::valid_crop(&crop) {
+                this.crop.set(crop);
+                this.invalidate_visual();
+                crate::dispatch(json!({"type":"crop-change","points":crop}));
+            }
+            event.set_handled(true);
             return;
         }
-        let mut crop = this.crop.get();
-        let index = this.active_corner.get();
-        let step = if event.key_modifiers.contains(KeyModifiers::SHIFT) {
-            0.01
-        } else {
-            0.001
-        };
-        match event.key {
-            Key::Left => crop[index][0] -= step,
-            Key::Right => crop[index][0] += step,
-            Key::Up => crop[index][1] -= step,
-            Key::Down => crop[index][1] += step,
-            Key::Space => {
-                this.active_corner.set((index + 1) % 4);
-                this.invalidate_visual();
-                event.set_handled(true);
-                return;
-            }
-            Key::Enter => {
-                crate::apply_crop();
-                event.set_handled(true);
-                return;
-            }
-            Key::Escape => {
-                crate::command("crop-cancel");
-                event.set_handled(true);
-                return;
-            }
-            _ => return,
+        if event.key == Key::Escape {
+            this.cancel_drawing();
+            crate::dispatch(json!({"type":"annotation-select","id":null}));
+            event.set_handled(true);
+            return;
         }
-        crop[index] = crop[index].map(|v| v.clamp(0.0, 1.0));
-        if valid_crop(&crop) {
-            this.crop.set(crop);
-            this.invalidate_visual();
-            crate::dispatch(serde_json::json!({"type":"crop-change","points":crop}));
+        if event.key == Key::Enter && this.polygon.borrow().is_some() {
+            this.finish_drawing();
+            event.set_handled(true);
+            return;
         }
-        event.set_handled(true);
+        if event.key == Key::Space {
+            this.space_pan.set(true);
+            event.set_handled(true);
+            return;
+        }
+        if let Some(annotation) = this
+            .selected_object()
+            .filter(|a| !a.locked && this.can_edit.get())
+        {
+            if event.key == Key::Delete || event.key == Key::Back {
+                crate::dispatch(json!({"type":"annotation-delete","id":annotation.id}));
+                event.set_handled(true);
+                return;
+            }
+            let step = if event.key_modifiers.contains(KeyModifiers::SHIFT) {
+                0.01
+            } else {
+                0.001
+            };
+            let delta = match event.key {
+                Key::Left => [-step, 0.0],
+                Key::Right => [step, 0.0],
+                Key::Up => [0.0, -step],
+                Key::Down => [0.0, step],
+                _ => return,
+            };
+            crate::dispatch(json!({"type":"annotation-move","id":annotation.id,"delta":delta}));
+            event.set_handled(true);
+        }
+    }
+    fn on_key_up(this: &Self, event: &KeyEventArgs) {
+        if event.key == Key::Space {
+            this.space_pan.set(false);
+            event.set_handled(true);
+        }
     }
 }

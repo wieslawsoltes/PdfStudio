@@ -4,7 +4,7 @@
 use crate::{dispatch, icons, state::UiSnapshot, widgets::*};
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::TextWrapping;
-use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl};
+use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl, ToggleButton};
 use ferroui_view::prelude::*;
 use serde_json::json;
 
@@ -18,6 +18,8 @@ pub struct FileInputs {
     pub tenant: Signal<String>,
     pub delete_id: Signal<Option<String>>,
     pub move_id: Signal<Option<String>>,
+    pub copy: Signal<bool>,
+    pub replace_id: Signal<Option<String>>,
 }
 
 fn bytes(size: Option<u64>) -> String {
@@ -62,6 +64,7 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
             move |index| {
                 if let Some(p) = providers.get(*index as usize) {
                     inputs.delete_id.set(None);
+                    inputs.replace_id.set(None);
                     inputs.move_id.set(None);
                     inputs.search.set(String::new());
                     dispatch(json!({"type":"storage-select-provider","value":p.id}));
@@ -140,12 +143,14 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
         let move_id = item.id.clone();
         let rename_id = item.id.clone();
         let delete_id = item.id.clone();
+        let replace_id = item.id.clone();
         rsx! {StackPanel{spacing:9.0,
             {heading(format!("Selected: {}",item.name))}
             WrapPanel{
                 {named_button("storage-open-selected","Open in Pdf Studio","open-project",available&&provider.is_some_and(|p|p.capabilities.read),true,move ||dispatch(json!({"type":"storage-open","id":open})))}
                 {named_button("storage-start-move","Move…","files",available&&provider.is_some_and(|p|p.capabilities.r#move),false,move ||inputs.move_id.set(Some(move_id.clone())))}
                 {named_button("storage-delete-request","Delete…","delete",available&&provider.is_some_and(|p|p.capabilities.delete),false,move ||inputs.delete_id.set(Some(delete_id.clone())))}
+                {named_button("storage-replace-request","Replace selected file…","save-project",can_write&&(item.name.to_lowercase().ends_with(".pdf")||item.name.to_lowercase().ends_with(".pdfstudio")),false,move ||inputs.replace_id.set(Some(replace_id.clone())))}
             }
             Expander{header:"Rename file",is_expanded:false,is_enabled:available&&provider.is_some_and(|p|p.capabilities.rename),
                 StackPanel{spacing:8.0,margin:(0.0,10.0),
@@ -197,6 +202,30 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
     } else {
         Element::Empty
     };
+    let replacement = if let Some(item) = inputs
+        .replace_id
+        .get()
+        .and_then(|id| storage.items.iter().find(|item| item.id == id))
+    {
+        let id = item.id.clone();
+        let name = item.name.clone();
+        let project = name.to_lowercase().ends_with(".pdfstudio");
+        surface(
+            rsx! {StackPanel{spacing:8.0,
+                {heading(format!("Replace {}?",item.name))}
+                {caption("This explicitly replaces the selected stored file with the current document. Choose Save a copy to keep both versions instead.")}
+                WrapPanel{
+                    {named_button("storage-replace-confirm","Replace selected file","save-project",can_write&&!state.pages.is_empty(),false,move ||{
+                        dispatch(json!({"type":if project{"storage-save-project"}else{"storage-save-pdf"},"existingId":id,"name":name,"replace":true,"copy":false}));inputs.replace_id.set(None);
+                    })}
+                    {named_button("storage-replace-cancel","Keep existing file","close",true,false,move ||inputs.replace_id.set(None))}
+                }
+            }},
+            12.0,
+        )
+    } else {
+        Element::Empty
+    };
     let _ = selected_id;
     rsx! {
         ScrollViewer{horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
@@ -208,9 +237,12 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
                 {surface(rsx!{StackPanel{spacing:12.0,
                     {heading("Save this document")}
                     {field("File name (optional)","storage-save-name",inputs.name.get(),move |value|inputs.name.set_if_changed(value.to_string()))}
+                    {check_box().name("storage-save-copy").is_checked(Some(inputs.copy.get()))
+                        .on_changed(ToggleButton::is_checked_property(),move |value|inputs.copy.set(value.unwrap_or(false)))
+                        .child("Save a copy and keep the existing file").into_element()}
                     WrapPanel{
-                        {named_button("storage-save-project","Save editable project","save-project",can_write&&!state.pages.is_empty(),true,move ||dispatch(json!({"type":"storage-save-project","name":inputs.name.get().trim()})))}
-                        {named_button("storage-save-pdf","Save PDF","export",can_write&&!state.pages.is_empty(),false,move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim()})))}
+                        {named_button("storage-save-project","Save editable project","save-project",can_write&&!state.pages.is_empty(),true,move ||dispatch(json!({"type":"storage-save-project","name":inputs.name.get().trim(),"copy":inputs.copy.get()})))}
+                        {named_button("storage-save-pdf","Save PDF","export",can_write&&!state.pages.is_empty(),false,move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim(),"copy":inputs.copy.get()})))}
                     }
                 }},16.0)}
                 {caption(storage.error.clone().unwrap_or_else(||storage.status.clone()))}
@@ -230,6 +262,7 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
                     {named_button("storage-more","Load more","down",available&&storage.can_load_more,false,||dispatch(json!({"type":"storage-more"})))}
                     {selection_actions}
                     {deletion}
+                    {replacement}
                     Expander{header:"New folder",is_expanded:false,is_enabled:available&&provider.is_some_and(|p|p.capabilities.create_folder),
                         StackPanel{spacing:8.0,margin:(0.0,12.0),
                             {field("Folder name","storage-new-folder-name",inputs.folder.get(),move |value|inputs.folder.set_if_changed(value.to_string()))}
