@@ -30,8 +30,6 @@ import {
   burnRedactions,
   hasRedactions,
   validateAnnotations,
-  annotationScale,
-  annotationTextAxes,
 } from './annotations.js';
 import { pageGeometry, exportRasterSize, resizeRaster, MAX_EXPORT_PIXELS } from './pdf-layout.js';
 import {
@@ -42,6 +40,12 @@ import {
   copyUriLinks,
 } from './pdf-source.js';
 import { browserPixelBudget } from './processing-geometry.js';
+import {
+  drawPdfAnnotations,
+  writeNativeAnnotations,
+  readNativeAnnotations,
+  stripManagedAnnotations,
+} from './pdf-annotations.js';
 export { pageGeometry, exportRasterSize } from './pdf-layout.js';
 
 let rendererPromise;
@@ -100,22 +104,41 @@ async function renderSourcePage(source, dpi) {
   }
 }
 export async function importPdf(file, assets, onProgress = () => {}, remaining = 500) {
-  const pdf = await openRenderedPdf(file);
+  const original = await openRenderedPdf(file);
+  let renderedPdf = original;
   const pages = [];
   try {
-    if (pdf.isPureXfa)
+    if (original.isPureXfa)
       throw new Error('This PDF uses XFA forms. Print it to a standard PDF before importing.');
-    if (pdf.numPages > remaining)
+    if (original.numPages > remaining)
       throw new Error(
-        `This PDF contains ${pdf.numPages} pages. A project supports up to 500 pages.`,
+        `This PDF contains ${original.numPages} pages. A project supports up to 500 pages.`,
+      );
+    const sourceDocument = await PDFDocument.load(await file.arrayBuffer());
+    const reviews = [];
+    for (let index = 0; index < original.numPages; index++) {
+      const source = await original.getPage(index + 1);
+      const review = readNativeAnnotations(
+        sourceDocument.getPage(index),
+        source.getViewport({ scale: 1 }),
+      );
+      reviews.push(review);
+      stripManagedAnnotations(sourceDocument.getPage(index), review.importedIds);
+      source.cleanup();
+    }
+    if (reviews.some((review) => review.importedIds.length))
+      renderedPdf = await openRenderedPdf(
+        new Blob([await sourceDocument.save({ updateFieldAppearances: false })], {
+          type: 'application/pdf',
+        }),
       );
     const pdfSourceId = await assets.put(file);
-    for (let index = 0; index < pdf.numPages; index++) {
+    for (let index = 0; index < renderedPdf.numPages; index++) {
       onProgress(
-        `Importing ${file.name}: page ${index + 1} of ${pdf.numPages}`,
-        index / pdf.numPages,
+        `Importing ${file.name || 'PDF'}: page ${index + 1} of ${renderedPdf.numPages}`,
+        index / renderedPdf.numPages,
       );
-      const source = await pdf.getPage(index + 1),
+      const source = await renderedPdf.getPage(index + 1),
         rotation = source.rotate;
       const rendered = await renderSourcePage(source, 200),
         canvas = imageDataCanvas(rendered);
@@ -124,7 +147,7 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
         pages.push(
           newPage(
             sourceId,
-            `${file.name.replace(/\.pdf$/i, '')} · ${index + 1}`,
+            `${String(file.name || 'Document').replace(/\.pdf$/i, '')} · ${index + 1}`,
             rendered.width,
             rendered.height,
             {
@@ -133,6 +156,9 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
               pdfWidth: rendered.natural.width,
               pdfHeight: rendered.natural.height,
               pdfRotation: rotation,
+              annotations: reviews[index].annotations,
+              pdfImportedAnnotationIds: reviews[index].importedIds,
+              pdfImportWarnings: reviews[index].warnings,
             },
           ),
         );
@@ -142,13 +168,28 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
     }
     return pages;
   } finally {
-    await pdf.loadingTask.destroy();
+    if (renderedPdf !== original) await renderedPdf.loadingTask.destroy();
+    await original.loadingTask.destroy();
   }
 }
 
-/** Re-render edited imported pages from the original PDF at export resolution. */
+/** Re-render immutable source content, excluding editable imported appearances. */
 export async function rasterizePdfPage(page, assets, dpi) {
-  const pdf = await openRenderedPdf(await assets.get(page.pdfSourceId));
+  let blob = await assets.get(page.pdfSourceId);
+  if (page.pdfImportedAnnotationIds?.length) {
+    const editable = await PDFDocument.load(await blob.arrayBuffer());
+    if (
+      !Number.isInteger(page.pdfPage) ||
+      page.pdfPage < 0 ||
+      page.pdfPage >= editable.getPageCount()
+    )
+      throw new Error('The original PDF page is missing.');
+    stripManagedAnnotations(editable.getPage(page.pdfPage), page.pdfImportedAnnotationIds);
+    blob = new Blob([await editable.save({ updateFieldAppearances: false })], {
+      type: 'application/pdf',
+    });
+  }
+  const pdf = await openRenderedPdf(blob);
   try {
     if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
       throw new Error('The original PDF page is missing.');
@@ -157,71 +198,8 @@ export async function rasterizePdfPage(page, assets, dpi) {
     await pdf.loadingTask.destroy();
   }
 }
-function color(hex) {
-  const match = /^#([0-9a-f]{6})$/i.exec(hex || '');
-  const value = parseInt(match?.[1] || '1a1a1a', 16);
-  return rgb((value >> 16) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255);
-}
 function position(g, p) {
   return { x: g.left + p[0] * g.width, y: g.bottom + (1 - p[1]) * g.height };
-}
-function drawAnnotations(page, annotations, g, font) {
-  page.pushOperators(
-    pushGraphicsState(),
-    setLineCap(LineCapStyle.Round),
-    setLineJoin(LineJoinStyle.Round),
-  );
-  for (const a of annotations) {
-    const c = color(a.color),
-      points = a.points || [],
-      basis = annotationScale(a, g.width, g.height);
-    if (a.kind === 'text') {
-      const p = position(g, a.point || [0.1, 0.1]),
-        size = (a.size || 0.03) * basis,
-        [cos, sin] = annotationTextAxes(a);
-      for (const [i, line] of (a.text || '').split(/\r\n|\r|\n/).entries()) {
-        const baseline = size * (1 + i * 1.2);
-        page.drawText(line, {
-          x: p.x - baseline * sin,
-          y: p.y - baseline * cos,
-          font,
-          size,
-          color: c,
-          rotate: degrees(-(a.rotation || 0)),
-        });
-      }
-    } else if (['highlight', 'rectangle'].includes(a.kind)) {
-      const start = position(g, points[0]),
-        end = position(g, points.at(-1));
-      const options = {
-        x: Math.min(start.x, end.x),
-        y: Math.min(start.y, end.y),
-        width: Math.abs(start.x - end.x),
-        height: Math.abs(start.y - end.y),
-      };
-      if (a.kind === 'highlight')
-        page.drawRectangle({
-          ...options,
-          color: rgb(1, 0.83, 0.23),
-          opacity: 0.32,
-          blendMode: BlendMode.Multiply,
-        });
-      else
-        page.drawRectangle({ ...options, borderColor: c, borderWidth: (a.width || 0.003) * basis });
-    } else {
-      const path = points.map((point) => position(g, point));
-      page.pushOperators(
-        pushGraphicsState(),
-        setStrokingColor(c),
-        setLineWidth((a.width || 0.003) * basis),
-        moveTo(path[0].x, path[0].y),
-        ...path.slice(1).map((p) => lineTo(p.x, p.y)),
-        stroke(),
-        popGraphicsState(),
-      );
-    }
-  }
-  page.pushOperators(popGraphicsState());
 }
 function drawOcr(page, words, g, font) {
   if (!words?.length) return;
@@ -285,7 +263,8 @@ export async function assemblePdf(document, assets, renderPage, onProgress = () 
     throw new Error('The PDF font could not be loaded. Reload the application and try again.');
   const fontBytes = new Uint8Array(await response.arrayBuffer());
   let font;
-  const ensureFont = async () => font || (font = await pdf.embedFont(fontBytes, { subset: true }));
+  const ensureFont = async () =>
+    font || (font = await pdf.embedFont(fontBytes, { subset: !!options.flattenAnnotations }));
   const originalPdfs = new Map();
   // Page resource dictionaries can reference hidden objects shared with another
   // page. Once any page of a source is redacted, no original object from that
@@ -335,6 +314,7 @@ export async function assemblePdf(document, assets, renderPage, onProgress = () 
         )
           throw new Error('The original PDF page is missing.');
         originalPage = original.document.getPage(source.pdfPage);
+        stripManagedAnnotations(originalPage, source.pdfImportedAnnotationIds);
         vector = !pageNeedsRaster(originalPage);
         if (vector) {
           box = visibleBox(originalPage);
@@ -409,8 +389,11 @@ export async function assemblePdf(document, assets, renderPage, onProgress = () 
       }
     }
     if (!redacted) {
-      if (source.annotations.length)
-        drawAnnotations(page, source.annotations, g, await ensureFont());
+      if (source.annotations.length) {
+        if (options.flattenAnnotations)
+          drawPdfAnnotations(page, source.annotations, g, await ensureFont());
+        else await writeNativeAnnotations(page, source.annotations, g, await ensureFont());
+      }
       if (source.ocr?.length) drawOcr(page, source.ocr, g, await ensureFont());
     }
     if (options.watermark)

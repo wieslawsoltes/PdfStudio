@@ -143,3 +143,78 @@ test('portable projects accept legacy overlays and reject invalid text transform
   assert.deepEqual(legacy.annotations[0].point, [0.9, 0.1]);
   assert.equal(legacy.annotations[0].rotation, 90);
 });
+
+test('review records retain stable threads, resolution and locking across edits and duplicates', async () => {
+  const {
+    createAnnotation,
+    updateAnnotation,
+    addReply,
+    setAnnotationResolved,
+    duplicateAnnotation,
+    deleteAnnotation,
+  } = await import('../web/lib/annotations.js');
+  const now = '2026-11-28T12:00:00.000Z';
+  let note = createAnnotation(
+    'note',
+    { point: [0.2, 0.3], author: 'Wiesław', contents: 'Review this table' },
+    { now },
+  );
+  note = addReply(note, 'First reply', { author: 'Reviewer', now });
+  note = addReply(note, 'Nested reply', { inReplyTo: note.replies[0].id, now });
+  note = setAnnotationResolved(note, true, { now });
+  assert.equal(note.createdAt, now);
+  assert.equal(note.status, 'completed');
+  assert.equal(note.replies[1].inReplyTo, note.replies[0].id);
+  const copy = duplicateAnnotation(note, { now });
+  assert.notEqual(copy.id, note.id);
+  assert.notEqual(copy.replies[0].id, note.replies[0].id);
+  assert.equal(copy.replies[1].inReplyTo, copy.replies[0].id);
+  const locked = updateAnnotation(note, { locked: true }, { now });
+  assert.throws(() => updateAnnotation(locked, { contents: 'Changed' }), /Unlock/);
+  assert.throws(() => deleteAnnotation([locked], locked.id), /Unlock/);
+  const unlocked = updateAnnotation(locked, { locked: false });
+  assert.equal(updateAnnotation(unlocked, { contents: 'Edited' }).id, note.id);
+  assert.deepEqual(deleteAnnotation([unlocked], unlocked.id), []);
+});
+
+test('selection uses shape geometry and affine edits preserve markup quads', async () => {
+  const {
+    createAnnotation,
+    annotationBounds,
+    hitTestAnnotations,
+    moveAnnotation,
+    resizeAnnotation,
+    rotateAnnotation,
+  } = await import('../web/lib/annotations.js');
+  const arrow = createAnnotation('arrow', {
+    points: [
+      [0.1, 0.1],
+      [0.8, 0.7],
+    ],
+  });
+  assert.equal(hitTestAnnotations([arrow], [0.45, 0.4])?.id, arrow.id);
+  assert.equal(hitTestAnnotations([arrow], [0.2, 0.7]), null);
+  const highlight = createAnnotation('highlight', {
+    points: [
+      [0.1, 0.2],
+      [0.6, 0.3],
+    ],
+    quads: [
+      [
+        [0.1, 0.2],
+        [0.6, 0.2],
+        [0.6, 0.3],
+        [0.1, 0.3],
+      ],
+    ],
+  });
+  const moved = moveAnnotation(highlight, 0.1, 0.2);
+  assert.ok(Math.abs(moved.quads[0][0][0] - 0.2) < 1e-12);
+  assert.ok(Math.abs(moved.quads[0][0][1] - 0.4) < 1e-12);
+  const resized = resizeAnnotation(highlight, [0.2, 0.3, 0.4, 0.2]);
+  const b = annotationBounds(resized);
+  for (let i = 0; i < 4; i++) assert.ok(Math.abs(b[i] - [0.2, 0.3, 0.4, 0.2][i]) < 1e-10);
+  const rotated = rotateAnnotation(highlight, 1);
+  assert.deepEqual(rotated.quads[0][0], [0.8, 0.1]);
+  assert.equal(highlight.quads[0][0][0], 0.1);
+});

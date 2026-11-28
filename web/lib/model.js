@@ -1,4 +1,4 @@
-import { validateAnnotations } from './annotations.js';
+import { validateAnnotations, normalizeAnnotations, rotateAnnotation } from './annotations.js';
 
 /** Persistent, image-free document model. Original blobs live in AssetStore. */
 import { budgetPipeline, pipelineDimensions } from './processing-geometry.js';
@@ -20,6 +20,8 @@ export const DEFAULT_ADJUSTMENTS = Object.freeze({
   highlights: 0,
   shadows: 0,
   lens: 0,
+  localContrast: 0,
+  whiteBalance: 0,
 });
 export const DEFAULT_EXPORT = Object.freeze({
   paper: 'A4',
@@ -32,6 +34,7 @@ export const DEFAULT_EXPORT = Object.freeze({
   subject: '',
   watermark: '',
   format: 'jpeg',
+  flattenAnnotations: false,
 });
 export function newDocument() {
   return {
@@ -145,6 +148,8 @@ export function pipelinePlan(page, width, height, maxPixels) {
       tint: (a.tint || 0) / 100,
       highlights: (a.highlights || 0) / 100,
       shadows: (a.shadows || 0) / 100,
+      local_contrast: (a.localContrast || 0) / 100,
+      white_balance: (a.whiteBalance || 0) / 100,
     },
     filter:
       a.preset === 'bw'
@@ -169,20 +174,7 @@ export function rotatePage(page, degrees) {
     throw new Error('Page rotation must be a multiple of 90 degrees.');
   const turns = (((degrees / 90) % 4) + 4) % 4;
   page.rotation = (page.rotation + turns * 90) % 360;
-  for (const a of page.annotations) {
-    if (a.points) a.points = a.points.map((p) => rotatePoint(p, turns));
-    if (a.point || (a.kind === 'text' && turns))
-      a.point = rotatePoint(a.point || [0.1, 0.1], turns);
-    if (turns % 2) {
-      if (a.sizeAxis === 'height') delete a.sizeAxis;
-      else a.sizeAxis = 'height';
-    }
-    if (a.kind === 'text' && turns) {
-      const rotation = ((a.rotation || 0) + turns * 90) % 360;
-      if (rotation) a.rotation = rotation;
-      else delete a.rotation;
-    }
-  }
+  page.annotations = page.annotations.map((annotation) => rotateAnnotation(annotation, turns));
   page.ocr = [];
   page.ocrText = '';
 }
@@ -232,6 +224,8 @@ export function validateDocument(value) {
       highlights: [-100, 100],
       shadows: [-100, 100],
       lens: [-10, 10],
+      localContrast: [0, 100],
+      whiteBalance: [0, 100],
     };
     for (const [key, [min, max]] of Object.entries(ranges))
       if (
@@ -246,6 +240,14 @@ export function validateDocument(value) {
     if (!['auto', 'a4', 'a4-landscape', 'letter', 'letter-landscape'].includes(p.cropAspect))
       throw new Error('Invalid perspective aspect.');
     validateAnnotations(p.annotations);
+    p.annotations = normalizeAnnotations(p.annotations);
+    if (
+      p.pdfImportedAnnotationIds != null &&
+      (!Array.isArray(p.pdfImportedAnnotationIds) ||
+        p.pdfImportedAnnotationIds.length > 20000 ||
+        p.pdfImportedAnnotationIds.some((id) => typeof id !== 'string' || id.length > 200))
+    )
+      throw new Error('Invalid imported annotation identity.');
     if (!Array.isArray(p.ocr)) throw new Error('Invalid recognized text.');
   }
   value.title = String(value.title || 'Untitled document').slice(0, 250);
@@ -263,7 +265,11 @@ export function validateDocument(value) {
   }))
     if (!Number.isFinite(value.export[key]) || value.export[key] < min || value.export[key] > max)
       throw new Error('Invalid export setting.');
-  if (typeof value.export.pageNumbers !== 'boolean') throw new Error('Invalid export setting.');
+  if (
+    typeof value.export.pageNumbers !== 'boolean' ||
+    typeof value.export.flattenAnnotations !== 'boolean'
+  )
+    throw new Error('Invalid export setting.');
   for (const key of ['author', 'subject', 'watermark']) {
     if (typeof value.export[key] !== 'string') throw new Error('Invalid export setting.');
     value.export[key] = value.export[key].slice(0, 500);

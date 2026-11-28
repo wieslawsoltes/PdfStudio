@@ -416,7 +416,7 @@ test('a redacted source cannot leak shared PDF resources through another exporte
   );
 });
 
-test('quarter-rotated vector overlays preserve text baselines, local axes and stroke dimensions', async () => {
+test('quarter-rotated flattened overlays preserve text baselines, local axes and stroke dimensions', async () => {
   const { source, assets } = await vectorSource({ empty: true });
   source.annotations = [
     { kind: 'text', point: [0.2, 0.3], text: 'FIRST\nSECOND', size: 0.06 },
@@ -431,7 +431,11 @@ test('quarter-rotated vector overlays preserve text baselines, local axes and st
     },
   ];
   rotatePage(source, 90);
-  const output = await assemblePdf(documentFor(source, { dpi: 72 }), assets, noRaster),
+  const output = await assemblePdf(
+      documentFor(source, { dpi: 72, flattenAnnotations: true }),
+      assets,
+      noRaster,
+    ),
     pdf = await inspect(output);
   try {
     const page = await pdf.getPage(1),
@@ -501,4 +505,178 @@ test('redacted raster export paints the same rotated text frame and stroke sizin
   for (let i = 0, j = 0; i < expected.pixels.length; i += 4, j += 3)
     assert.deepEqual([...rgb.subarray(j, j + 3)], [...expected.pixels.subarray(i, i + 3)]);
   assert.equal(await textOf(output), '');
+});
+
+test('native review annotations expose appearances, Unicode comments and threaded replies to PDF.js', async () => {
+  const { createAnnotation, addReply, setAnnotationResolved } = await import(
+    '../web/lib/annotations.js'
+  );
+  const { readNativeAnnotations } = await import('../web/lib/pdf-annotations.js');
+  const { source, assets } = await vectorSource({ empty: true });
+  let note = createAnnotation('note', {
+    point: [0.05, 0.05],
+    author: 'Wiesław',
+    subject: 'Review',
+    contents: 'Zażółć — review this table',
+  });
+  note = addReply(note, 'First response', { author: 'Reviewer' });
+  note = addReply(note, 'Nested response', { author: 'Owner', inReplyTo: note.replies[0].id });
+  note = setAnnotationResolved(note, true);
+  source.annotations = [
+    note,
+    createAnnotation('text', { point: [0.12, 0.12], text: 'Editable text', size: 0.035 }),
+    createAnnotation('text-box', {
+      points: [
+        [0.1, 0.25],
+        [0.45, 0.35],
+      ],
+      text: 'Text box',
+    }),
+    createAnnotation('callout', {
+      points: [
+        [0.55, 0.25],
+        [0.9, 0.35],
+      ],
+      text: 'Callout',
+    }),
+    createAnnotation('arrow', {
+      points: [
+        [0.1, 0.45],
+        [0.4, 0.5],
+      ],
+    }),
+    createAnnotation('ellipse', {
+      points: [
+        [0.6, 0.45],
+        [0.85, 0.55],
+      ],
+      fill: '#ffeecc',
+    }),
+    createAnnotation('polygon', {
+      points: [
+        [0.1, 0.6],
+        [0.3, 0.55],
+        [0.4, 0.7],
+      ],
+      fill: '#ccffdd',
+    }),
+    createAnnotation('polyline', {
+      points: [
+        [0.5, 0.6],
+        [0.65, 0.55],
+        [0.8, 0.7],
+      ],
+    }),
+    createAnnotation('highlight', {
+      points: [
+        [0.1, 0.75],
+        [0.45, 0.79],
+      ],
+    }),
+    createAnnotation('underline', {
+      points: [
+        [0.5, 0.75],
+        [0.9, 0.79],
+      ],
+    }),
+    createAnnotation('strikeout', {
+      points: [
+        [0.1, 0.81],
+        [0.45, 0.85],
+      ],
+    }),
+    createAnnotation('squiggly', {
+      points: [
+        [0.5, 0.81],
+        [0.9, 0.85],
+      ],
+    }),
+    createAnnotation('stamp', { point: [0.1, 0.9], text: 'APPROVED', size: 0.025 }),
+  ];
+  const output = await assemblePdf(documentFor(source, { dpi: 72 }), assets, noRaster),
+    parsed = await PDFDocument.load(await output.arrayBuffer()),
+    page = parsed.getPage(0),
+    native = page.node.Annots();
+  assert.equal(parsed.getPageCount(), 1);
+  assert.equal(native.size(), source.annotations.length + 3);
+  for (let i = 0; i < source.annotations.length; i++) {
+    const a = source.annotations[i],
+      dict = native
+        .asArray()
+        .map((ref) => parsed.context.lookup(ref))
+        .find((dict) => dict.get(PDFName.of('NM'))?.decodeText?.() === a.id);
+    assert.ok(dict);
+    assert.equal(
+      dict
+        .lookup(PDFName.of('AP'), PDFDict)
+        .lookup(PDFName.of('N'))
+        .dict.get(PDFName.of('Subtype'))
+        .toString(),
+      '/Form',
+    );
+  }
+  const pdf = await inspect(output);
+  try {
+    const view = await pdf.getPage(1),
+      items = await view.getAnnotations({ intent: 'display' });
+    assert.ok(items.some((a) => a.subtype === 'Text' && a.contentsObj?.str.includes('Zażółć')));
+    assert.ok(items.some((a) => a.subtype === 'FreeText'));
+    assert.ok(items.some((a) => a.subtype === 'Circle'));
+    assert.ok(items.some((a) => a.subtype === 'Squiggly'));
+    const restored = readNativeAnnotations(page, view.getViewport({ scale: 1 }));
+    assert.equal(restored.annotations.length, source.annotations.length);
+    assert.deepEqual(restored.warnings, []);
+    const restoredNote = restored.annotations.find((a) => a.id === note.id);
+    assert.equal(restoredNote.author, 'Wiesław');
+    assert.equal(restoredNote.contents, note.contents);
+    assert.equal(restoredNote.replies.length, 2);
+    assert.equal(restoredNote.replies[1].inReplyTo, restoredNote.replies[0].id);
+    assert.equal(restoredNote.resolved, true);
+    assert.equal(restoredNote.status, 'completed');
+  } finally {
+    await pdf.loadingTask.destroy();
+  }
+});
+
+test('native import retains originals and removes deleted imported appearances without rasterizing vectors', async () => {
+  const { createAnnotation } = await import('../web/lib/annotations.js');
+  const original = await vectorSource();
+  const removed = createAnnotation('text', {
+      point: [0.15, 0.2],
+      text: 'DELETE_THIS_REVIEW',
+      contents: 'DELETE_THIS_COMMENT',
+    }),
+    kept = createAnnotation('note', { point: [0.6, 0.2], contents: 'KEEP_THIS_COMMENT' });
+  original.source.annotations = [removed, kept];
+  const input = await assemblePdf(
+      documentFor(original.source, { dpi: 72 }),
+      original.assets,
+      noRaster,
+    ),
+    assets = new AssetStore(),
+    pages = await importPdf(new File([input], 'review.pdf', { type: 'application/pdf' }), assets);
+  assert.equal(pages[0].annotations.length, 2);
+  assert.equal(pages[0].pdfImportedAnnotationIds.length, 2);
+  assert.deepEqual(
+    new Uint8Array(await (await assets.get(pages[0].pdfSourceId)).arrayBuffer()),
+    new Uint8Array(await input.arrayBuffer()),
+  );
+  pages[0].annotations = pages[0].annotations.filter((a) => a.id !== removed.id);
+  const output = await assemblePdf(documentFor(pages[0], { dpi: 72 }), assets, noRaster),
+    parsed = await PDFDocument.load(await output.arrayBuffer()),
+    annots = parsed.getPage(0).node.Annots();
+  assert.equal(annots.size(), 1);
+  assert.equal(annots.lookup(0, PDFDict).get(PDFName.of('NM')).decodeText(), kept.id);
+  assert.match(await textOf(output), /VECTOR SOURCE/);
+  for (const [, object] of parsed.context.enumerateIndirectObjects())
+    if (object instanceof PDFDict)
+      assert.notEqual(object.get(PDFName.of('Contents'))?.decodeText?.(), 'DELETE_THIS_REVIEW');
+  const flat = await assemblePdf(
+      documentFor({ ...pages[0], annotations: [removed] }, { dpi: 72, flattenAnnotations: true }),
+      assets,
+      noRaster,
+    ),
+    flatParsed = await PDFDocument.load(await flat.arrayBuffer());
+  assert.equal(flatParsed.getPage(0).node.Annots()?.size() || 0, 0);
+  assert.match(await textOf(flat), /DELETE_THIS_REVIEW/);
 });
