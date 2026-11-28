@@ -1,0 +1,30 @@
+name: Build, test, and publish Pdf Studio
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pdf-studio-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  app:
+    uses: wieslawsoltes/FerroUI/.github/workflows/app.yml@6aabde8ef14de612dab53972105e933ff809cd64
+    with:
+      test: -p pdf-studio-imaging -p pdf-studio-document
+      check: -p pdf-studio-ui -p pdf-studio
+      browser-package: pdf-studio
+      browser-script: |
+        rustup target add wasm32-unknown-unknown
+        npm ci
+        npm run build -- --out "$SITE"
+        touch "$SITE/.nojekyll"
+      pages: true

@@ -1,0 +1,155 @@
+use ferroui_base::media::FontManagerOptions;
+use ferroui_base::styling::ThemeVariant;
+use ferroui_base::{ferro_class, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Ref};
+use ferroui_browser::{
+    BrowserAccessibility, BrowserAppBuilder, BrowserPlatformOptions, BrowserRenderingMode,
+};
+use ferroui_controls::{
+    AppBuilder, Application, ApplicationImpl, ApplicationImplExt, Button, NewApplication,
+    TextBlock, TextBox, TopLevel,
+};
+use ferroui_fonts_inter::AppBuilderExtension;
+use ferroui_themes_winui::{DensityStyle, WinUITheme};
+use std::rc::Rc;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = ["globalThis", "pdfStudioHost"], js_name = dispatch)]
+    fn host_dispatch(command: &str);
+}
+
+#[repr(C)]
+pub struct StudioApplication {
+    base: Application,
+}
+ferro_class!(StudioApplication: Application);
+ferro_impl_classes!(StudioApplication: FerroObjectImpl);
+
+impl NewApplication for StudioApplication {
+    fn new_application() -> Ref<Self> {
+        instantiate(Self {
+            base: Application::construct(),
+        })
+    }
+}
+
+impl ApplicationImpl for StudioApplication {
+    fn initialize(this: &Self) {
+        Self::parent_initialize(this);
+        this.set_name(Some("Pdf Studio".into()));
+        this.set_requested_theme_variant(Some(ThemeVariant::light()));
+        let theme = WinUITheme::new();
+        theme.set_density_style(DensityStyle::Compact);
+        this.styles().add(theme.as_style());
+    }
+
+    fn on_framework_initialization_completed(this: &Self) {
+        let lifetime = this.application_lifetime();
+        if let Some(view) = lifetime
+            .as_ref()
+            .and_then(|life| life.as_single_view_application_lifetime())
+        {
+            view.set_main_view(Some(pdf_studio_ui::create_view()));
+        }
+        Self::parent_on_framework_initialization_completed(this);
+    }
+}
+
+#[wasm_bindgen(js_name = runMain)]
+pub fn run_main(query: &str) {
+    pdf_studio_ui::install_command_handler(|value| host_dispatch(&value.to_string()));
+    let options = BrowserPlatformOptions {
+        rendering_mode: if query.contains("RenderingMode=Software2D") {
+            vec![BrowserRenderingMode::Software2D]
+        } else {
+            vec![
+                BrowserRenderingMode::WebGL2,
+                BrowserRenderingMode::Software2D,
+            ]
+        },
+        ..Default::default()
+    };
+    AppBuilder::configure::<StudioApplication>()
+        .with_inter_font()
+        .with(Rc::new(FontManagerOptions {
+            default_family_name: Some("fonts:Inter#Inter".into()),
+            ..Default::default()
+        }))
+        .start_browser_app("out", Some(options));
+    if let Some(tree) = top_level().as_ref().and_then(BrowserAccessibility::of) {
+        tree.set_enabled(true);
+    }
+}
+
+#[wasm_bindgen(js_name = studioSetState)]
+pub fn set_state(json: &str) -> Result<(), JsValue> {
+    let snapshot = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    pdf_studio_ui::set_state(snapshot);
+    Ok(())
+}
+
+#[wasm_bindgen(js_name = studioSetPreview)]
+pub fn set_preview(rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
+    pdf_studio_ui::set_preview(rgba, width, height).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen(js_name = studioClearPreview)]
+pub fn clear_preview() {
+    pdf_studio_ui::clear_preview();
+}
+
+#[wasm_bindgen(js_name = studioSetThumbnail)]
+pub fn set_thumbnail(id: &str, rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
+    pdf_studio_ui::set_thumbnail(id, rgba, width, height).map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen(js_name = studioResize)]
+pub fn resize(width: f64) {
+    pdf_studio_ui::resize(width);
+}
+
+#[wasm_bindgen(js_name = studioState)]
+pub fn state() -> String {
+    serde_json::to_string(&pdf_studio_ui::snapshot()).unwrap_or_else(|_| "null".into())
+}
+
+fn top_level() -> Option<Ref<TopLevel>> {
+    Application::current()?
+        .application_lifetime()?
+        .as_single_top_level_application_lifetime()?
+        .top_level()
+}
+
+/// Real retained-control bounds for keyboard/pointer accessibility and end-to-end tests.
+#[wasm_bindgen(js_name = studioLayout)]
+pub fn layout() -> String {
+    let Some(top) = top_level() else {
+        return "[]".into();
+    };
+    let elements: Vec<_> = top
+        .get_visual_descendants()
+        .filter_map(|visual| {
+            if !visual.is_effectively_visible()
+                || visual.bounds().width <= 0.0
+                || visual.bounds().height <= 0.0
+            {
+                return None;
+            }
+            let name = visual.name().unwrap_or_default();
+            let text = visual
+                .cast::<TextBlock>()
+                .and_then(|v| v.text())
+                .or_else(|| visual.cast::<TextBox>().and_then(|v| v.text()));
+            if name.is_empty() && text.is_none() && visual.cast::<Button>().is_none() {
+                return None;
+            }
+            let p = visual.translate_point(Point::new(0.0, 0.0), &top)?;
+            Some(
+                serde_json::json!({"name":name,"text":text,"type":visual.get_type().name(),
+            "x":p.x,"y":p.y,"width":visual.bounds().width,"height":visual.bounds().height}),
+            )
+        })
+        .collect();
+    serde_json::to_string(&elements).unwrap_or_else(|_| "[]".into())
+}
