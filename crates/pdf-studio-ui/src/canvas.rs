@@ -56,7 +56,6 @@ ferroui_base::ferro_thread_local! {
     static CROP_PEN: Rc<dyn IPen> = Pen::with_brush(Some(BLUE.with(Rc::clone)), 2.0).into();
     static GRID_PEN: Rc<dyn IPen> = Pen::with_brush(Some(SolidColorBrush::with_color(Color::from_argb(125, 255, 255, 255)).into()), 1.0).into();
     static HANDLE_PEN: Rc<dyn IPen> = Pen::with_brush(Some(Brushes::white()), 2.0).into();
-    static INK_PEN: Rc<dyn IPen> = Pen::with_brush(Some(BLUE.with(Rc::clone)), 2.5).into();
     static HIGHLIGHT: Rc<dyn IBrush> = SolidColorBrush::with_color(Color::from_argb(100, 255, 215, 0)).into();
 }
 
@@ -71,6 +70,7 @@ pub struct DocumentCanvas {
     gesture: RefCell<Gesture>,
     selected: RefCell<Option<String>>,
     active_corner: Cell<usize>,
+    ink_color: Cell<Color>,
 }
 
 ferro_class!(DocumentCanvas: Control);
@@ -102,6 +102,7 @@ impl DocumentCanvas {
             gesture: RefCell::new(Gesture::None),
             selected: RefCell::new(None),
             active_corner: Cell::new(0),
+            ink_color: Cell::new(Color::from_rgb(26, 26, 26)),
         });
         this.set_clip_to_bounds(true);
         this.set_focusable(true);
@@ -134,11 +135,20 @@ impl DocumentCanvas {
         } else {
             state.tool.clone()
         };
-        self.zoom.set(if state.zoom.is_finite() {
+        let zoom = if state.zoom.is_finite() {
             state.zoom.clamp(0.25, 8.0)
         } else {
             1.0
-        });
+        };
+        self.zoom.set(zoom);
+        if zoom == 1.0 {
+            self.pan.set(Point::default());
+        } else {
+            self.pan.set(self.bounded_pan(self.pan.get()));
+        }
+        if let Ok(color) = Color::parse(&state.annotation_color) {
+            self.ink_color.set(color);
+        }
         self.invalidate_visual();
     }
 
@@ -298,7 +308,11 @@ impl VisualImpl for DocumentCanvas {
         }
         if let Gesture::Annotation { kind, points } = &*this.gesture.borrow() {
             if kind == "ink" {
-                let pen = INK_PEN.with(Rc::clone);
+                let pen: Rc<dyn IPen> = Pen::with_brush(
+                    Some(SolidColorBrush::with_color(this.ink_color.get()).into()),
+                    rect.width * 0.003,
+                )
+                .into();
                 for pair in points.windows(2) {
                     context.draw_line(
                         &pen,
@@ -343,6 +357,16 @@ impl InputElementImpl for DocumentCanvas {
             return;
         };
         let tool = this.tool.borrow().clone();
+        if matches!(tool.as_str(), "text" | "ink" | "redact" | "highlight") {
+            let rect = this.image_rect().unwrap();
+            if point.x < rect.x
+                || point.x > rect.right()
+                || point.y < rect.y
+                || point.y > rect.bottom()
+            {
+                return;
+            }
+        }
         let gesture = match tool.as_str() {
             "crop" => {
                 let rect = this.image_rect().unwrap();
