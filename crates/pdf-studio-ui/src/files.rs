@@ -136,7 +136,7 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
                 {icons::icon(if folder{"files"}else{"document"},20.0)}
                 StackPanel{Grid.column:1,spacing:3.0,
                     TextBlock{text:item.name.clone(),text_wrapping:TextWrapping::Wrap}
-                    {caption(item.modified_time.as_deref().unwrap_or("").split('T').next().unwrap_or(""))}
+                    {selection_caption(item.modified_time.as_deref().unwrap_or("").split('T').next().unwrap_or(""),selected)}
                 }
                 TextBlock{Grid.column:2,text:if folder{"Folder".into()}else{bytes(item.size)},font_size:11.0,margin:(8.0,0.0)}
             }}).into_element()

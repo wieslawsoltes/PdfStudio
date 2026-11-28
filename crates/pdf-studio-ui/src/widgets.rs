@@ -22,6 +22,20 @@ pub fn caption(text: impl Into<String>) -> Element {
         .into_element()
 }
 
+/// Selected cards inherit the native accent button's foreground, including
+/// its hover, pressed and disabled colors, instead of forcing secondary text.
+pub fn selection_caption(text: impl Into<String>, selected: bool) -> Element {
+    if selected {
+        text_block()
+            .text(text.into())
+            .font_size(12.0)
+            .text_wrapping(TextWrapping::Wrap)
+            .into_element()
+    } else {
+        caption(text)
+    }
+}
+
 pub fn heading(text: impl Into<String>) -> Element {
     text_block()
         .text(text.into())

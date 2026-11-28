@@ -272,6 +272,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
     let rows=filtered.into_iter().take(200).map(|a|{
         let id=a.id.clone();let page_id=a.page_id.clone();
         let current=state.selected_annotation_id.as_deref()==Some(&a.id);
+        let replies=match a.replies.len(){0=>String::new(),1=>" · 1 reply".into(),count=>format!(" · {count} replies")};
         button().name(format!("comment-{}",a.id)).key(a.id.clone())
             .automation_properties_name(Some(format!("{} by {}, page {}",label(&a.kind),a.author,a.page_index+1)))
             .class(if current{"accent"}else{""}).horizontal_alignment(HorizontalAlignment::Stretch)
@@ -279,7 +280,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             .child(rsx! {StackPanel {spacing:6.0,
                 TextBlock {text:format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),text_wrapping:TextWrapping::Wrap}
                 TextBlock {text:if a.contents.is_empty(){a.text.clone()}else{a.contents.clone()},text_wrapping:TextWrapping::Wrap,max_height:100.0}
-                {caption(format!("Page {} · {}{}",a.page_index+1,if a.resolved{"Resolved"}else{"Open"},if a.replies.is_empty(){String::new()}else{format!(" · {} replies",a.replies.len())}))}
+                {selection_caption(format!("Page {} · {}{}",a.page_index+1,if a.resolved{"Resolved"}else{"Open"},replies),current)}
             }}).into_element()
     }).collect::<Vec<_>>();
     let picked = source
