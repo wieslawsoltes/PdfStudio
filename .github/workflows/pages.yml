@@ -63,7 +63,7 @@ jobs:
       - name: Exercise the compiled processing engine
         run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
-        run: node FerroUI/scripts/apps/smoke-site.mjs dist
+        run: npm run test:browser
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
           path: dist
