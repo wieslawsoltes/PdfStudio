@@ -111,7 +111,14 @@ impl DocumentCanvas {
     }
 
     pub fn set_scene(&self, state: &UiSnapshot) {
+        let was_camera = self.tool.borrow().as_str() == "camera";
+        if was_camera != state.camera_open {
+            self.image.borrow_mut().take();
+        }
         if *self.selected.borrow() != state.selected_id {
+            if !state.camera_open {
+                self.image.borrow_mut().take();
+            }
             self.pan.set(Point::default());
             *self.selected.borrow_mut() = state.selected_id.clone();
             *self.gesture.borrow_mut() = Gesture::None;
@@ -196,7 +203,7 @@ impl VisualImpl for DocumentCanvas {
         );
         let Some(rect) = this.image_rect() else {
             let text = FormattedText::new(
-                "A clearer document starts here",
+                "Preparing page preview…",
                 Locale::UNKNOWN,
                 FlowDirection::LeftToRight,
                 Typeface::default(),

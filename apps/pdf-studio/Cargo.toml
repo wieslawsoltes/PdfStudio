@@ -25,5 +25,5 @@ serde_json = "1"
 ferroui-build.workspace = true
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
-ferroui-browser.workspace = true
+ferroui-browser = { workspace = true, features = ["skia"] }
 wasm-bindgen.workspace = true

@@ -254,7 +254,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
     let text = text_box()
         .name("annotation-text")
         .text(state.annotation_text.clone())
-        .watermark("Text to add")
+        .placeholder_text("Text to add")
         .accepts_return(true)
         .min_height(68.0)
         .on_changed(TextBox::text_property(), |value| {
@@ -263,7 +263,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
     let color = text_box()
         .name("annotation-color")
         .text(state.annotation_color.clone())
-        .watermark("#1a1a1a")
+        .placeholder_text("#1a1a1a")
         .on_changed(TextBox::text_property(), |value| {
             dispatch(json!({"type":"text-option","key":"color","value":value}))
         });
@@ -271,6 +271,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
         StackPanel { spacing: 11.0, is_enabled: has_page && !state.busy,
             {heading("Annotate your document")}
             {caption("Choose a tool, then click or draw on the page. All edits remain reversible in your project.")}
+            {caption("Redactions are applied to exported PDFs and images. Editable projects retain the originals.")}
             WrapPanel {
                 {tool("Text","text",&state.tool,has_page)}
                 {tool("Draw","ink",&state.tool,has_page)}
@@ -291,7 +292,7 @@ fn annotation_panel(state: &UiSnapshot) -> Element {
             {action("Recognize text (OCR)", "ocr", has_page)}
             TextBox { name: "ocr-text", text: state.ocr_text.clone(), accepts_return: true,
                 is_read_only: true, text_wrapping: TextWrapping::Wrap, min_height: 100.0, max_height: 200.0,
-                watermark: "Recognized text will appear here", is_visible: !state.ocr_text.is_empty() }
+                placeholder_text: "Recognized text will appear here", is_visible: !state.ocr_text.is_empty() }
             {rule()}
             {action("Clear page annotations", "remove-annotations", has_page)}
         }
@@ -439,6 +440,12 @@ pub fn Workspace() -> Element {
                             {action("New", "new-document", !state.busy && !state.camera_open)}
                             {action("+ Import", "import", !state.busy && !state.camera_open)}
                             {action("Camera", "camera", !state.busy && !state.camera_open)}
+                            Button { name: "toggle-pages", is_visible: phone, on_click: move |_| {
+                                show_pages.update(|v| *v = !*v); show_inspector.set(false);
+                            }, "Pages" }
+                            Button { name: "toggle-inspector", is_visible: compact, on_click: move |_| {
+                                show_inspector.update(|v| *v = !*v); if phone { show_pages.set(false); }
+                            }, "Tools" }
                             Border { width: 1.0, background: "#e3e6eb", margin: (5.0,4.0) }
                             {action("Undo", "undo", state.can_undo && !state.busy)}
                             {action("Redo", "redo", state.can_redo && !state.busy)}
@@ -449,12 +456,6 @@ pub fn Workspace() -> Element {
                             {action("Duplicate", "duplicate", can_edit)}
                             {action("Delete", "delete", can_edit)}
                             Border { width: 1.0, background: "#e3e6eb", margin: (5.0,4.0) }
-                            Button { name: "toggle-pages", is_visible: phone, on_click: move |_| {
-                                show_pages.update(|v| *v = !*v); show_inspector.set(false);
-                            }, "Pages" }
-                            Button { name: "toggle-inspector", is_visible: compact, on_click: move |_| {
-                                show_inspector.update(|v| *v = !*v); if phone { show_pages.set(false); }
-                            }, "Tools" }
                             Button { name: "compare", is_enabled: can_edit,
                                 on_click: move |_| dispatch(json!({"type":"compare","value":!state.compare_original})), "Compare" }
                         }
@@ -479,22 +480,25 @@ pub fn Workspace() -> Element {
                         Grid { Grid.row: 1,
                             {El::<DocumentCanvas>::new().name("document-canvas").into_element()}
                             Border { background: "#e7eaef", is_visible: state.pages.is_empty() && !state.camera_open, padding: if phone {18.0} else {36.0},
+                                ScrollViewer { horizontal_scroll_bar_visibility: ScrollBarVisibility::Disabled,
+                                    vertical_scroll_bar_visibility: ScrollBarVisibility::Auto,
                                 StackPanel { spacing: 14.0, max_width: 420.0, horizontal_alignment: HorizontalAlignment::Center,
                                     vertical_alignment: VerticalAlignment::Center,
                                     Border { background: "White", padding: 20.0, corner_radius: 8.0, width: 88.0, horizontal_alignment: HorizontalAlignment::Center,
                                         TextBlock { text: "PDF", foreground: "#145ecb", font_size: 23.0, font_weight: FontWeight::Bold }
                                     }
-                                    TextBlock { text: "From everyday images\nto exceptional documents.", font_size: if phone {21.0} else {26.0}, font_weight: FontWeight::SemiBold,
+                                    TextBlock { text: "Create your first document", font_size: if phone {21.0} else {26.0}, font_weight: FontWeight::SemiBold,
                                         text_wrapping: TextWrapping::Wrap }
-                                    {caption("Import photos, scan with your camera, or start with a blank page. Straighten, clean, and assemble your pages into a beautiful PDF.")}
+                                    {caption("Import photos or a PDF, scan with your camera, or start with a blank page. Straighten, clean, annotate, and arrange your pages before exporting.")}
                                     WrapPanel {
                                         Button { name: "empty-import", class: "accent", margin: (0.0,0.0,8.0,8.0), on_click: |_| command("import"), "Import images or PDF" }
                                         Button { name: "empty-camera", margin: (0.0,0.0,8.0,8.0), on_click: |_| command("camera"), "Use camera" }
                                         Button { name: "empty-blank", margin: (0.0,0.0,8.0,8.0), on_click: |_| command("add-blank"), "Blank page" }
                                     }
-                                    {caption("Drag files anywhere to import · Paste images with Ctrl+V")}
+                                    {caption("Drag files here or paste an image from the clipboard.")}
                                     {action("Try a sample scan", "sample", !state.busy)}
                                     {action("Open an existing project", "open-project", true)}
+                                }
                                 }
                             }
                         }
