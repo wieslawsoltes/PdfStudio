@@ -1,8 +1,9 @@
 export const MAX_IMAGE_PIXELS=24_000_000;
+function browserPixelBudget(){return typeof navigator!=='undefined'&&((navigator.deviceMemory&&navigator.deviceMemory<=4)||(typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches))?12_000_000:MAX_IMAGE_PIXELS;}
 export function makeCanvas(width,height){const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;return canvas;}
 export function imageDataCanvas(image){const canvas=makeCanvas(image.width,image.height);canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(image.pixels),image.width,image.height),0,0);return canvas;}
 export function canvasBlob(canvas,type='image/png',quality=.92){return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('Image encoding failed.')),type,quality));}
-export async function decodeImage(blob,maxSide=0,maxPixels=MAX_IMAGE_PIXELS){
+export async function decodeImage(blob,maxSide=0,maxPixels=browserPixelBudget()){
   let bitmap;
   try{bitmap=await createImageBitmap(blob,{imageOrientation:'from-image'});}catch{
     const url=URL.createObjectURL(blob);

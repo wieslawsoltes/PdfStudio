@@ -1,4 +1,4 @@
-import {DEFAULT_ADJUSTMENTS,clone,clamp,validQuad,rotatePage,MAX_PAGES} from './model.js';
+import {DEFAULT_ADJUSTMENTS,clone,clamp,validQuad,rotatePage,MAX_PAGES,newDocument} from './model.js';
 import {decodeImage} from './images.js';
 
 /** UI commands, keyboard shortcuts, and integrations share the same dispatcher. */
@@ -11,6 +11,7 @@ export function installCommands(studio,pickers){
     if(studio.busy&&!['camera-close','crop-cancel','cancel'].includes(type))return;
     try{
       switch(type){
+        case 'new-document':studio.camera.stop();studio.cameraOpen=false;studio.change('New document',doc=>Object.assign(doc,newDocument()));studio.selectedId=null;studio.selection.clear();studio.tool='select';studio.compare=false;studio.status='New document';studio.publish();return;
         case 'import':pickers.files.click();return;
         case 'open-project':pickers.project.click();return;
         case 'save-project':return studio.run('Saving project…',()=>studio.saveProject());
@@ -41,6 +42,7 @@ export function installCommands(studio,pickers){
           if(studio.tool==='crop')studio.draftCrop=clone(studio.page.crop||[[0,0],[1,0],[1,1],[0,1]]);
           studio.publish();studio.scheduleRender();return;}
         case 'crop-change':studio.draftCrop=command.points;return;
+        case 'crop-aspect':if(['auto','a4','a4-landscape','letter','letter-landscape'].includes(value))edit('Perspective aspect',p=>{p.cropAspect=value;p.ocr=[];p.ocrText='';});return;
         case 'apply-crop':{
           const points=command.points||studio.draftCrop;if(!validQuad(points))throw new Error('Crop corners must form a clockwise, convex page boundary.');if(!studio.page)return;
           const id=studio.page.id;studio.change('Perspective crop',doc=>{const p=doc.pages.find(p=>p.id===id);p.crop=clone(points);p.ocr=[];p.ocrText='';});studio.tool='select';studio.draftCrop=null;studio.status='Perspective corrected. Original image retained.';studio.publish();studio.scheduleRender();return;}
@@ -50,7 +52,7 @@ export function installCommands(studio,pickers){
         case 'auto-deskew':return studio.run('Measuring text alignment…',async()=>{if(!studio.page)return;const p=studio.page;const image=await studio.processed({...p,adjustments:{...p.adjustments,deskew:0}},1400);const result=await studio.processor.call('skew',image);edit('Align text',page=>{page.adjustments.deskew=result.degrees;page.ocr=[];page.ocrText='';});studio.status=`Text alignment corrected by ${result.degrees.toFixed(2)}°`;});
         case 'preset':if(!['original','auto','color','grayscale','bw'].includes(value))return;edit('Change scan filter',p=>{p.adjustments.preset=value;p.ocr=[];p.ocrText='';});return;
         case 'adjust':{
-          const range={brightness:[-100,100],contrast:[-90,100],saturation:[-100,100],sharpen:[0,100],denoise:[0,100],shadow:[0,100],deskew:[-15,15]}[key];if(!range)return;
+          const range={brightness:[-100,100],contrast:[-90,100],saturation:[-100,100],sharpen:[0,100],denoise:[0,100],shadow:[0,100],deskew:[-15,15],exposure:[-200,200],gamma:[50,200],temperature:[-100,100],tint:[-100,100],highlights:[-100,100],shadows:[-100,100],lens:[-10,10]}[key];if(!range)return;
           edit(`Adjust ${key}`,p=>{p.adjustments[key]=clamp(value,...range);p.ocr=[];p.ocrText='';},{coalesce:true});return;}
         case 'reset':edit('Reset image edits',p=>{p.crop=null;p.rotation=0;p.adjustments={...DEFAULT_ADJUSTMENTS};p.ocr=[];p.ocrText='';});studio.tool='select';studio.publish();return;
         case 'apply-to-all':if(studio.page){const adjustments=clone(studio.page.adjustments),ids=studio.selection.size>1?studio.selection:null;studio.change('Apply scan adjustments',doc=>doc.pages.forEach(p=>{if(!ids||ids.has(p.id)){p.adjustments=clone(adjustments);p.ocr=[];p.ocrText='';}}));void studio.refreshThumbnails();}return;

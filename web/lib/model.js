@@ -1,12 +1,12 @@
 /** Persistent, image-free document model. Original blobs live in AssetStore. */
 export const PROJECT_VERSION = 1;
 export const MAX_PAGES = 500;
-export const DEFAULT_ADJUSTMENTS = Object.freeze({preset:'original',brightness:0,contrast:0,saturation:0,sharpen:0,denoise:0,shadow:0,deskew:0});
+export const DEFAULT_ADJUSTMENTS = Object.freeze({preset:'original',brightness:0,contrast:0,saturation:0,sharpen:0,denoise:0,shadow:0,deskew:0,exposure:0,gamma:100,temperature:0,tint:0,highlights:0,shadows:0,lens:0});
 export const DEFAULT_EXPORT = Object.freeze({paper:'A4',quality:90,dpi:200,margins:10,orientation:'auto',pageNumbers:false,author:'',subject:'',watermark:'',format:'jpeg'});
 export function newDocument() {return {version:PROJECT_VERSION,id:crypto.randomUUID(),title:'Untitled document',pages:[],export:{...DEFAULT_EXPORT},modified:Date.now()};}
 export function newPage(sourceId,name,width,height,extra={}) {
   if (!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1) throw new Error('Image dimensions must be positive integers.');
-  return {id:crypto.randomUUID(),sourceId,name,width,height,rotation:0,crop:null,adjustments:{...DEFAULT_ADJUSTMENTS},annotations:[],ocr:[],...extra};
+  return {id:crypto.randomUUID(),sourceId,name,width,height,rotation:0,crop:null,cropAspect:'auto',adjustments:{...DEFAULT_ADJUSTMENTS},annotations:[],ocr:[],...extra};
 }
 export function isEdited(page) {return !!page.crop || Object.entries(DEFAULT_ADJUSTMENTS).some(([key,value])=>page.adjustments[key]!==value);}
 export function clone(value) {return structuredClone(value);}
@@ -19,10 +19,22 @@ export function validQuad(points) {
 }
 export function pipelineFor(page,width,height) {
   const a=page.adjustments;
+  let outputSize=null;
+  const aspect={a4:210/297,'a4-landscape':297/210,letter:8.5/11,'letter-landscape':11/8.5}[page.cropAspect];
+  if(page.crop&&aspect){
+    const points=page.crop.map(([x,y])=>[x*(width-1),y*(height-1)]);
+    const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+    const w=Math.max(distance(points[0],points[1]),distance(points[3],points[2])),h=Math.max(distance(points[0],points[3]),distance(points[1],points[2]));
+    // Preserve the estimated pixel area while imposing the known paper ratio.
+    const area=Math.max(4,w*h),scale=Math.min(1,Math.sqrt(width*height/area));
+    outputSize=[Math.max(2,Math.round(Math.sqrt(area*aspect)*scale)),Math.max(2,Math.round(Math.sqrt(area/aspect)*scale))];
+  }
   return {
     quad:page.crop?{points:page.crop.map(([x,y])=>({x:x*(width-1),y:y*(height-1)}))}:null,
+    output_size:outputSize,
     rotation_quarters:((page.rotation/90)%4+4)%4,rotation_degrees:a.deskew||0,
-    adjustments:{brightness:(a.brightness||0)/100,contrast:1+(a.contrast||0)/100,saturation:1+(a.saturation||0)/100,sharpness:(a.sharpen||0)/40,denoise:Math.round((a.denoise||0)/50),illumination:(a.shadow||0)/100,auto_levels:a.preset==='auto'},
+    lens:a.lens?{k1:a.lens/100,k2:0}:null,
+    adjustments:{brightness:(a.brightness||0)/100,contrast:1+(a.contrast||0)/100,saturation:1+(a.saturation||0)/100,sharpness:(a.sharpen||0)/40,denoise:Math.round((a.denoise||0)/50),illumination:(a.shadow||0)/100,auto_levels:a.preset==='auto',exposure:(a.exposure||0)/100,gamma:(a.gamma??100)/100,temperature:(a.temperature||0)/100,tint:(a.tint||0)/100,highlights:(a.highlights||0)/100,shadows:(a.shadows||0)/100},
     filter:a.preset==='bw'?'black_white':a.preset==='grayscale'?'grayscale':a.preset==='color'||a.preset==='auto'?'color':'original'
   };
 }
@@ -41,7 +53,10 @@ export function validateDocument(value) {
     if(p.crop&&!validQuad(p.crop))throw new Error('Invalid page crop.');
     if(![0,90,180,270].includes(p.rotation))throw new Error('Invalid page rotation.');
     p.adjustments={...DEFAULT_ADJUSTMENTS,...p.adjustments};
-    for(const key of ['brightness','contrast','saturation','sharpen','denoise','shadow','deskew']) if(!Number.isFinite(p.adjustments[key]))throw new Error('Invalid adjustment.');
+    const ranges={brightness:[-100,100],contrast:[-90,100],saturation:[-100,100],sharpen:[0,100],denoise:[0,100],shadow:[0,100],deskew:[-15,15],exposure:[-200,200],gamma:[50,200],temperature:[-100,100],tint:[-100,100],highlights:[-100,100],shadows:[-100,100],lens:[-10,10]};
+    for(const [key,[min,max]]of Object.entries(ranges))if(!Number.isFinite(p.adjustments[key])||p.adjustments[key]<min||p.adjustments[key]>max)throw new Error('Invalid adjustment.');
+    if(!['original','auto','color','grayscale','bw'].includes(p.adjustments.preset))throw new Error('Invalid scan preset.');
+    p.cropAspect=p.cropAspect||'auto';if(!['auto','a4','a4-landscape','letter','letter-landscape'].includes(p.cropAspect))throw new Error('Invalid perspective aspect.');
     if(!Array.isArray(p.annotations)||p.annotations.length>10000||!Array.isArray(p.ocr))throw new Error('Invalid annotations.');
   }
   value.title=String(value.title||'Untitled document').slice(0,250);value.export={...DEFAULT_EXPORT,...value.export};return value;

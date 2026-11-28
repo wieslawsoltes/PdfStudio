@@ -18,7 +18,7 @@ export async function setupHost(runtime){
     if(event.key==='Escape'){if(studio.cameraOpen)dispatch({type:'camera-close'});else if(studio.tool==='crop')dispatch({type:'crop-cancel'});}
   });
   window.addEventListener('pagehide',()=>studio.camera.stop());
-  document.addEventListener('visibilitychange',()=>{if(document.hidden&&studio.cameraOpen){studio.camera.stop();studio.cameraOpen=false;studio.status='Camera stopped while the app was in the background';studio.publish();}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){if(!studio.assets.error&&studio.assets.db)void studio.assets.save(studio.document).catch(()=>{});if(studio.cameraOpen){studio.camera.stop();studio.cameraOpen=false;studio.status='Camera stopped while the app was in the background';studio.publish();}}});
   const host={dispatch,ready:()=>studio.ready(),snapshot:()=>studio.snapshot()};
   // Exposed for application integrations and deterministic end-to-end testing.
   globalThis.pdfStudioHost=host;
