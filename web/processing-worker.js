@@ -1,4 +1,10 @@
-import init, { analyze, detect, process_image, skew, PdfComposer } from './engine/pdf_studio_wasm.js';
+import init, {
+  analyze,
+  detect,
+  process_image,
+  skew,
+  PdfComposer,
+} from './engine/pdf_studio_wasm.js';
 
 const ready = init();
 const composers = new Map();
@@ -77,7 +83,10 @@ self.onmessage = async ({ data }) => {
 
     const input = new Uint8Array(pixels);
     if (operation === 'analyze') {
-      self.postMessage({ id, result: JSON.parse(analyze(input, width, height, JSON.stringify(settings))) });
+      self.postMessage({
+        id,
+        result: JSON.parse(analyze(input, width, height, JSON.stringify(settings))),
+      });
       return;
     }
     if (operation === 'detect') {

@@ -1,0 +1,183 @@
+import { clamp, pipelinePlan } from './model.js';
+import {
+  ANNOTATION_KINDS,
+  createAnnotation,
+  updateAnnotation,
+  duplicateAnnotation,
+  deleteAnnotation,
+  addReply,
+  deleteReply,
+  setAnnotationResolved,
+  moveAnnotation,
+  resizeAnnotation,
+} from './annotations.js';
+
+export function annotationTool(studio, tool) {
+  studio.annotationStyles ||= new Map();
+  const fields = ['annotationColor', 'annotationOpacity', 'annotationWidth', 'annotationFill'];
+  if (ANNOTATION_KINDS.includes(studio.tool))
+    studio.annotationStyles.set(
+      studio.tool,
+      Object.fromEntries(fields.map((key) => [key, studio[key]])),
+    );
+  if (ANNOTATION_KINDS.includes(tool) && tool !== studio.tool) {
+    const style = studio.annotationStyles.get(tool) || {
+      annotationColor: tool === 'highlight' || tool === 'note' ? '#ffd43b' : '#1a1a1a',
+      annotationOpacity: tool === 'highlight' ? 0.32 : 1,
+      annotationWidth: 2,
+      annotationFill: 'none',
+    };
+    Object.assign(studio, style);
+  }
+  studio.selectedAnnotationId = null;
+}
+
+export function annotationDefaults(studio, key, value) {
+  const fields = {
+    text: ['annotationText', () => String(value ?? '').slice(0, 100000)],
+    contents: ['annotationContents', () => String(value ?? '').slice(0, 100000)],
+    author: ['annotationAuthor', () => String(value ?? '').slice(0, 1000)],
+    stamp: ['annotationStamp', () => String(value ?? '').slice(0, 1000)],
+    size: ['annotationSize', () => clamp(value, 6, 96)],
+    width: ['annotationWidth', () => clamp(value, 0.5, 12)],
+    opacity: ['annotationOpacity', () => clamp(value, 0.05, 1)],
+    color: ['annotationColor', () => (/^#[\da-f]{6}$/i.test(value) ? value : undefined)],
+    fill: [
+      'annotationFill',
+      () =>
+        value == null || value === 'none' || value === ''
+          ? 'none'
+          : /^#[\da-f]{6}$/i.test(value)
+            ? value
+            : undefined,
+    ],
+  };
+  if (!fields[key]) return;
+  const [field, read] = fields[key],
+    next = read();
+  if (next !== undefined && studio[field] !== next) {
+    studio[field] = next;
+    studio.publish();
+  }
+}
+
+export function dispatchAnnotation(studio, command) {
+  const { type, id } = command;
+  if (type === 'annotate') {
+    if (!studio.page || studio.compare || !ANNOTATION_KINDS.includes(command.kind)) return;
+    const annotation = createAnnotation(command.kind, {
+      ...(command.point ? { point: command.point } : {}),
+      ...(command.points ? { points: command.points } : {}),
+      ...(command.quads ? { quads: command.quads } : {}),
+      color: studio.annotationColor,
+      opacity: studio.annotationOpacity ?? (command.kind === 'highlight' ? 0.32 : 1),
+      width: (studio.annotationWidth ?? 2) / 595,
+      size: (studio.annotationSize ?? 16) / 595,
+      ...(studio.annotationFill && studio.annotationFill !== 'none'
+        ? { fill: studio.annotationFill }
+        : {}),
+      author: studio.annotationAuthor || 'You',
+      contents: studio.annotationContents || '',
+      ...(['text', 'text-box', 'callout', 'stamp'].includes(command.kind)
+        ? {
+            text:
+              command.kind === 'stamp'
+                ? studio.annotationStamp || 'APPROVED'
+                : studio.annotationText || '',
+          }
+        : {}),
+    });
+    const pageId = studio.page.id;
+    studio.change('Add annotation', (doc) =>
+      doc.pages.find((p) => p.id === pageId).annotations.push(annotation),
+    );
+    studio.selectedAnnotationId = annotation.id;
+    studio.publish();
+    return;
+  }
+  if (type === 'annotation-select' && !id) {
+    studio.selectedAnnotationId = null;
+    studio.publish();
+    return;
+  }
+  const page = studio.document.pages.find((p) => p.annotations.some((a) => a.id === id));
+  if (!page) return;
+  const annotation = page.annotations.find((a) => a.id === id);
+  if (type === 'annotation-select') {
+    studio.selectedId = page.id;
+    studio.selection = new Set([page.id]);
+    studio.selectedAnnotationId = id;
+    studio.tool = 'select';
+    studio.draftCrop = null;
+    studio.compare = false;
+    studio.interactionEpoch++;
+    studio.lastEdit = null;
+    studio.publish();
+    studio.scheduleRender();
+    return;
+  }
+  let updated, label;
+  switch (type) {
+    case 'annotation-update': {
+      const patch = { ...command.patch };
+      if (patch.fill === 'none') patch.fill = null;
+      updated = updateAnnotation(annotation, patch);
+      label = 'Edit annotation';
+      break;
+    }
+    case 'annotation-move':
+      updated = moveAnnotation(
+        annotation,
+        Number(command.delta?.[0] ?? command.dx),
+        Number(command.delta?.[1] ?? command.dy),
+      );
+      label = 'Move annotation';
+      break;
+    case 'annotation-resize': {
+      const [width, height] = pipelinePlan(page, page.width, page.height).logicalSize;
+      updated = resizeAnnotation(annotation, command.bounds, { width, height });
+      label = 'Resize annotation';
+      break;
+    }
+    case 'annotation-delete':
+      studio.change('Delete annotation', (doc) => {
+        const target = doc.pages.find((p) => p.id === page.id);
+        target.annotations = deleteAnnotation(target.annotations, id);
+      });
+      return;
+    case 'annotation-duplicate': {
+      const copy = moveAnnotation(duplicateAnnotation(annotation), 0.02, 0.02);
+      studio.change('Duplicate annotation', (doc) =>
+        doc.pages.find((p) => p.id === page.id).annotations.push(copy),
+      );
+      studio.selectedAnnotationId = copy.id;
+      studio.publish();
+      return;
+    }
+    case 'annotation-reply':
+      updated = addReply(annotation, String(command.contents || ''), {
+        author: command.author || studio.annotationAuthor || 'You',
+        ...(command.inReplyTo ? { inReplyTo: command.inReplyTo } : {}),
+      });
+      label = 'Reply to comment';
+      break;
+    case 'annotation-reply-delete':
+      updated = deleteReply(annotation, command.replyId);
+      label = 'Delete comment reply';
+      break;
+    case 'annotation-resolve':
+      updated = setAnnotationResolved(annotation, command.value);
+      label = command.value ? 'Resolve comment' : 'Reopen comment';
+      break;
+    default:
+      throw new Error('Unsupported annotation action.');
+  }
+  studio.change(
+    label,
+    (doc) => {
+      const target = doc.pages.find((p) => p.id === page.id);
+      target.annotations[target.annotations.findIndex((a) => a.id === id)] = updated;
+    },
+    { coalesce: type === 'annotation-update' },
+  );
+}

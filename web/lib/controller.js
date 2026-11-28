@@ -15,7 +15,15 @@ import { Processor } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
 import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
-import { paintAnnotations, hasRedactions } from './annotations.js';
+import { paintAnnotations, hasRedactions, annotationBounds } from './annotations.js';
+import { StorageManager } from './storage-providers/index.js';
+import {
+  scanAdjustments,
+  scanReport,
+  detectedCrop,
+  cropRatio,
+  reliableSkew,
+} from './scan-workflow.js';
 
 export class StudioController {
   constructor(runtime) {
@@ -38,6 +46,21 @@ export class StudioController {
     this.annotationText = 'Text';
     this.annotationSize = 16;
     this.annotationColor = '#1a1a1a';
+    this.annotationOpacity = 1;
+    this.annotationWidth = 2;
+    this.annotationFill = 'none';
+    this.annotationAuthor = 'You';
+    this.annotationContents = '';
+    this.annotationStamp = 'APPROVED';
+    this.selectedAnnotationId = null;
+    this.scanReports = new Map();
+    this.documentLocations = new Map();
+    this.storageSaveOperation = null;
+    this.workspaceMode = 'guided';
+    try {
+      if (localStorage.getItem('pdf-studio-workspace-mode') === 'advanced')
+        this.workspaceMode = 'advanced';
+    } catch {}
     this.ocrLanguage = 'eng';
     this.previewEpoch = 0;
     this.interactionEpoch = 0;
@@ -46,6 +69,10 @@ export class StudioController {
     this.saveTimer = 0;
     this.readyState = false;
     this.lastEdit = null;
+    this.storage = new StorageManager({
+      config: globalThis.pdfStudioStorageConfig || {},
+      onChange: () => this.publish(),
+    });
     this.camera = new Camera(
       (image) => {
         if (this.cameraOpen) this.setPreview(image);
@@ -68,10 +95,15 @@ export class StudioController {
     return this.document.pages.find((p) => p.id === this.selectedId) || null;
   }
   snapshot() {
+    const storage = this.storage?.snapshot();
+    const page = this.page;
+    const dimensions = page
+      ? pipelinePlan(page, page.width, page.height).logicalSize
+      : [1000, 1000];
     return {
       title: this.document.title,
       status: this.status,
-      busy: this.busy,
+      busy: this.busy || !!storage?.busy,
       progress: this.progress * 100,
       error: this.error,
       pages: this.document.pages.map((p) => ({
@@ -93,9 +125,40 @@ export class StudioController {
       cameraOpen: this.cameraOpen,
       cameraStatus: this.cameraStatus,
       compareOriginal: this.compare,
+      previewIncludesAnnotations: true,
       annotationText: this.annotationText,
       annotationSize: this.annotationSize,
       annotationColor: this.annotationColor,
+      annotationOpacity: this.annotationOpacity ?? 1,
+      annotationWidth: this.annotationWidth ?? 2,
+      annotationFill: this.annotationFill || 'none',
+      annotationAuthor: this.annotationAuthor || 'You',
+      annotationContents: this.annotationContents || '',
+      annotationStamp: this.annotationStamp || 'APPROVED',
+      selectedAnnotationId: this.selectedAnnotationId || null,
+      annotations: (page?.annotations || []).map((annotation) => ({
+        ...annotation,
+        bounds: annotationBounds(annotation, ...dimensions),
+      })),
+      comments: this.document.pages.flatMap((page, pageIndex) =>
+        page.annotations.map((annotation) => ({
+          ...annotation,
+          pageId: page.id,
+          pageName: page.name,
+          pageIndex,
+        })),
+      ),
+      workspaceMode: this.workspaceMode || 'guided',
+      scanReport: this.scanReports?.get(this.selectedId) || null,
+      storage: storage
+        ? {
+            ...storage,
+            busy: storage.busy || !!this.storageSaveOperation,
+            status: this.storageSaveOperation && !storage.busy ? this.status : storage.status,
+            progress: this.storageSaveOperation && !storage.busy ? this.progress : storage.progress,
+            documentLocations: this.documentLocations?.get(this.document.id) || {},
+          }
+        : undefined,
       selectionCount: this.selection.size,
       ocrLanguage: this.ocrLanguage,
       ocrText: this.page?.ocrText || '',
@@ -122,6 +185,7 @@ export class StudioController {
     this.readyState = true;
     this.publish();
     await this.assets.open();
+    void this.storage.initialize().catch((error) => this.fail(error));
     try {
       await this.processor.ready();
     } catch (error) {
@@ -161,6 +225,8 @@ export class StudioController {
       [...this.selection].filter((id) => this.document.pages.some((p) => p.id === id)),
     );
     if (!this.selection.size && this.selectedId) this.selection.add(this.selectedId);
+    if (!this.page?.annotations.some((a) => a.id === this.selectedAnnotationId))
+      this.selectedAnnotationId = null;
   }
   change(label, mutator, { render = true, publish = true, coalesce = false } = {}) {
     const previous = this.history.undoStack.length,
@@ -299,7 +365,8 @@ export class StudioController {
     try {
       await action();
     } catch (error) {
-      if (error?.name !== 'AbortError') this.fail(error);
+      if (error?.name !== 'AbortError' && error?.kind !== 'cancelled') this.fail(error);
+      else this.status = 'Operation cancelled';
     } finally {
       this.busy = false;
       this.progress = 0;
@@ -396,6 +463,7 @@ export class StudioController {
     this.lastEdit = null;
     this.history.replace(document);
     this.selectedId = null;
+    this.selectedAnnotationId = null;
     this.selection.clear();
     this.ensureSelection();
     this.tool = 'select';
@@ -434,8 +502,12 @@ export class StudioController {
     const page = this.page,
       epoch = this.interactionEpoch,
       source = await this.cropSource(page, 1200);
-    const result = await this.processor.call('detect', source, {});
+    const analysis = await this.processor.call('analyze', source, {
+      aspect_ratio: cropRatio(page.cropAspect),
+    });
+    const result = analysis.detection;
     if (epoch !== this.interactionEpoch || this.page?.id !== page.id) return;
+    this.scanReports.set(page.id, scanReport(analysis));
     this.tool = 'crop';
     this.compare = false;
     const points = result.quad?.points.map((p) => [
@@ -458,6 +530,85 @@ export class StudioController {
     this.publish();
     await this.renderPreview();
   }
+  async analyzePages(ids, { enhance = false, prepare = false } = {}) {
+    const pages = this.document.pages.filter((p) => ids.has(p.id));
+    if (!pages.length) return;
+    if (prepare && pages.some((p) => p.annotations.length))
+      throw new Error(
+        'Remove annotations before preparing page geometry. Undo can restore the annotations. Auto-adjust can improve tone without moving annotations.',
+      );
+    const measured = new Map();
+    let cropped = 0,
+      aligned = 0;
+    for (const [index, original] of pages.entries()) {
+      this.progressUpdate(
+        `Analyzing ${original.name} (${index + 1}/${pages.length})`,
+        index / pages.length,
+      );
+      const page = clone(original);
+      let detection = null,
+        boundaryWarnings = [];
+      if (prepare) {
+        const source = await this.cropSource(page, 1400);
+        const found = await this.processor.call('analyze', source, {
+          aspect_ratio: cropRatio(page.cropAspect),
+        });
+        detection = found.detection;
+        const crop = detectedCrop(detection, source.width, source.height);
+        if (crop) {
+          page.crop = crop;
+          cropped++;
+        } else
+          boundaryWarnings.push(
+            'No confident replacement crop was found; existing page boundaries were retained.',
+          );
+        if (detection.confidence < 0.75)
+          boundaryWarnings.push('Review all crop corners before exporting.');
+      }
+      const neutral = {
+        ...page,
+        adjustments: {
+          ...DEFAULT_ADJUSTMENTS,
+          lens: page.adjustments.lens,
+          deskew: prepare ? 0 : page.adjustments.deskew,
+        },
+      };
+      const image = await this.processed(neutral, 1400);
+      const analysis = await this.processor.call('analyze', image, { detect_page: false });
+      if (detection) analysis.detection = detection;
+      analysis.warnings = [...boundaryWarnings, ...(analysis.warnings || [])];
+      page.adjustments = scanAdjustments(analysis, page.adjustments);
+      if (prepare && analysis.paper_like && reliableSkew(analysis.skew)) {
+        page.adjustments.deskew = analysis.skew.degrees;
+        aligned++;
+      }
+      this.scanReports ||= new Map();
+      this.scanReports.set(page.id, scanReport(analysis));
+      measured.set(page.id, page);
+    }
+    if (enhance || prepare) {
+      this.change(prepare ? 'Prepare scans' : 'Auto-adjust scans', (doc) => {
+        for (const page of doc.pages) {
+          const next = measured.get(page.id);
+          if (!next) continue;
+          page.adjustments = next.adjustments;
+          if (prepare) page.crop = next.crop;
+          page.ocr = [];
+          page.ocrText = '';
+        }
+      });
+      this.tool = 'select';
+      this.compare = false;
+      this.draftCrop = null;
+      void this.refreshThumbnails(
+        pages.map((p) => this.document.pages.find((current) => current.id === p.id)),
+      );
+    }
+    this.status = prepare
+      ? `Prepared ${pages.length} page${pages.length === 1 ? '' : 's'} · ${cropped} crops · ${aligned} alignment measurements accepted. Review scan diagnostics.`
+      : `${enhance ? 'Adjusted' : 'Analyzed'} ${pages.length} page${pages.length === 1 ? '' : 's'} using measured image quality.`;
+    this.publish();
+  }
   async capture() {
     const epoch = this.camera.epoch,
       documentId = this.document.id;
@@ -468,7 +619,8 @@ export class StudioController {
     check();
     const blob = await this.camera.capture();
     const image = await decodeImage(blob, 1200);
-    const result = await this.processor.call('detect', image, {});
+    const analysis = await this.processor.call('analyze', image, {});
+    const result = analysis.detection;
     check();
     const id = await this.assets.put(blob);
     check();
@@ -483,7 +635,10 @@ export class StudioController {
       Math.max(0, Math.min(1, p.y / Math.max(1, image.height - 1))),
     ]);
     if (points && validQuad(points) && result.confidence >= 0.65) page.crop = points;
-    page.adjustments = { ...DEFAULT_ADJUSTMENTS, preset: 'auto', shadow: 30, sharpen: 12 };
+    page.adjustments = scanAdjustments(analysis);
+    if (page.crop && analysis.paper_like && reliableSkew(analysis.skew))
+      page.adjustments.deskew = analysis.skew.degrees;
+    this.scanReports.set(page.id, scanReport(analysis));
     this.change('Capture page', (doc) => doc.pages.push(page), { render: false });
     this.selectedId = page.id;
     this.selection = new Set([page.id]);
@@ -522,7 +677,7 @@ export class StudioController {
     );
     this.status = `Recognized ${result.words.length} words. Export PDF to include searchable text.`;
   }
-  async exportPdf(selectedOnly = false) {
+  async createPdf(selectedOnly = false) {
     const document = clone(this.document);
     if (selectedOnly) document.pages = document.pages.filter((p) => this.selection.has(p.id));
     const blob = await assemblePdf(
@@ -555,7 +710,15 @@ export class StudioController {
       },
       this.progressUpdate,
     );
-    download(blob, `${safeFilename(document.title)}${selectedOnly ? '-selected' : ''}.pdf`);
+    return {
+      blob,
+      document,
+      name: `${safeFilename(document.title)}${selectedOnly ? '-selected' : ''}.pdf`,
+    };
+  }
+  async exportPdf(selectedOnly = false) {
+    const { blob, document, name } = await this.createPdf(selectedOnly);
+    download(blob, name);
     this.status = `Exported ${document.pages.length} page${document.pages.length === 1 ? '' : 's'} · ${(blob.size / 1024 / 1024).toFixed(2)} MB`;
   }
   async exportImage() {

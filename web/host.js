@@ -1,5 +1,6 @@
 import { StudioController } from './lib/controller.js';
 import { installCommands } from './lib/commands.js';
+import { storageApi } from './lib/storage-actions.js';
 
 /** Browser capabilities adapter. Every visible editor control is rendered by FerroUI. */
 export async function setupHost(runtime) {
@@ -49,9 +50,19 @@ export async function setupHost(runtime) {
   });
   window.addEventListener('keydown', (event) => {
     const modifier = event.ctrlKey || event.metaKey;
+    const editing = event.target?.closest?.('input,textarea,[contenteditable="true"]');
+    if (!editing && ['Delete', 'Backspace'].includes(event.key) && studio.selectedAnnotationId) {
+      event.preventDefault();
+      dispatch({ type: 'annotation-delete', id: studio.selectedAnnotationId });
+      return;
+    }
     if (modifier) {
-      const key = event.key.toLowerCase(),
-        editing = event.target?.closest?.('input,textarea,[contenteditable="true"]');
+      const key = event.key.toLowerCase();
+      if (!editing && key === 'd' && studio.selectedAnnotationId) {
+        event.preventDefault();
+        dispatch({ type: 'annotation-duplicate', id: studio.selectedAnnotationId });
+        return;
+      }
       if (editing && ['z', 'y'].includes(key)) return;
       const command =
         key === 'o'
@@ -75,6 +86,7 @@ export async function setupHost(runtime) {
     if (event.key === 'Escape') {
       if (studio.cameraOpen) dispatch({ type: 'camera-close' });
       else if (studio.tool === 'crop') dispatch({ type: 'crop-cancel' });
+      else if (studio.selectedAnnotationId) dispatch({ type: 'annotation-select', id: null });
     }
   });
   window.addEventListener('pagehide', () => {
@@ -82,6 +94,8 @@ export async function setupHost(runtime) {
     studio.previewEpoch++;
     studio.camera.stop();
     studio.cameraOpen = false;
+    studio.storageSaveOperation?.abort();
+    studio.storage.cancel();
     void studio.ocrEngine.close();
   });
   document.addEventListener('visibilitychange', () => {
@@ -96,7 +110,12 @@ export async function setupHost(runtime) {
       }
     }
   });
-  const host = { dispatch, ready: () => studio.ready(), snapshot: () => studio.snapshot() };
+  const host = {
+    dispatch,
+    ready: () => studio.ready(),
+    snapshot: () => studio.snapshot(),
+    storage: storageApi(studio.storage),
+  };
   // Exposed for application integrations and deterministic end-to-end testing.
   globalThis.pdfStudioHost = host;
   return host;

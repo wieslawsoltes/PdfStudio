@@ -11,6 +11,10 @@ const args = process.argv.slice(2),
 const out = resolve(root, outArg >= 0 ? args[outArg + 1] : 'dist');
 await mkdir(out, { recursive: true });
 await mkdir(join(out, 'engine'), { recursive: true });
+await copyFile(
+  join(root, 'web/lib/storage-providers/oauth-callback.html'),
+  join(out, 'oauth-callback.html'),
+);
 function run(command, args) {
   const child = spawnSync(command, args, {
     cwd: root,

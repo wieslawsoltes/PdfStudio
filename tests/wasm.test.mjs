@@ -127,6 +127,28 @@ if (wasmBytes) {
     );
   });
 
+  test('actual Wasm scan analysis returns bounded diagnostics and an executable measured recipe', () => {
+    const original = fixturePixels.slice();
+    const analysis = JSON.parse(engine.analyze(fixturePixels, fixture.width, fixture.height, '{}'));
+    assert.ok(analysis.detection.quad);
+    assert.ok(analysis.detection.confidence > 0.8);
+    assert.ok(analysis.quality.paper_brightness >= 0 && analysis.quality.paper_brightness <= 255);
+    assert.ok(analysis.quality.shadow_range >= 0 && analysis.quality.shadow_range <= 1);
+    assert.ok(Array.isArray(analysis.warnings));
+    assert.ok(Number.isFinite(analysis.skew.degrees));
+    const result = runImage({
+      quad: analysis.detection.quad,
+      output_size: [600, 780],
+      adjustments: analysis.recommended,
+    });
+    assert.equal(result.pixels.length, 600 * 780 * 4);
+    assert.deepEqual(fixturePixels, original);
+    const flat = new Uint8Array([230, 230, 230, 255]);
+    const blank = JSON.parse(engine.analyze(flat, 1, 1, '{"detect_page":false}'));
+    assert.equal(blank.recommended.local_contrast, 0);
+    assert.equal(blank.recommended.white_balance, 0);
+  });
+
   test('actual Wasm binarization produces opaque black/white pixels without color leakage', () => {
     const result = runImage({
       quad: detection.quad,
@@ -168,6 +190,11 @@ if (wasmBytes) {
       [() => engine.process_image(pixels, 2, 2, '{"adjustments":{"gamma":0}}'), /gamma/],
       [() => engine.process_image(pixels, 40000, 1, '{}'), /Image dimensions/],
       [() => engine.skew(pixels, 2, 2, Number.NaN), /deskew search angle/],
+      [() => engine.analyze(pixels, 2, 2, '{broken'), /scan analysis options JSON/],
+      [
+        () => engine.process_image(pixels, 2, 2, '{"adjustments":{"local_contrast":2}}'),
+        /local_contrast/,
+      ],
     ]) {
       assert.throws(operation, (error) => error instanceof Error && message.test(error.message));
     }
@@ -364,6 +391,14 @@ if (wasmBytes) {
         return reply;
       };
       assert.equal((await call({ operation: 'ready' })).message.result, true);
+      const analyzed = await call({
+        operation: 'analyze',
+        pixels: new Uint8Array([240, 240, 240, 255]).buffer,
+        width: 1,
+        height: 1,
+        settings: { detect_page: false },
+      });
+      assert.equal(analyzed.message.result.quality.paper_brightness, 240);
       assert.match((await call({ operation: 'unknown' })).message.error, /Unknown image operation/);
       const result = await call({
         operation: 'process',

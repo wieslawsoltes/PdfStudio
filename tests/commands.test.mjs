@@ -64,6 +64,10 @@ function editor(count = 1) {
     annotationSize: 16,
     annotationColor: '#112233',
     ocrLanguage: 'eng',
+    progressUpdate(message, progress) {
+      this.status = message;
+      this.progress = progress;
+    },
     runtime: {
       studioClearPreview() {},
       studioSetPreview() {
@@ -277,7 +281,9 @@ test('batch auto deskew measures every selected page and commits all results tog
     visited.push(page.id);
     return { id: page.id };
   };
-  studio.processor = { call: async (_, image) => ({ degrees: image.id === ids[0] ? 1.25 : -2.5 }) };
+  studio.processor = {
+    call: async (_, image) => ({ degrees: image.id === ids[0] ? 1.25 : -2.5, confidence: 0.8 }),
+  };
   await dispatch({ type: 'auto-deskew' });
   assert.deepEqual(visited, ids);
   assert.deepEqual(
@@ -285,6 +291,113 @@ test('batch auto deskew measures every selected page and commits all results tog
     [1.25, -2.5],
   );
   assert.equal(studio.history.undoStack.length, 1);
+});
+
+test('uncertain skew never replaces an existing user alignment', async () => {
+  const { studio, dispatch } = editor();
+  studio.page.adjustments.deskew = 2.25;
+  studio.processed = async () => pixels();
+  studio.processor = { call: async () => ({ degrees: -9, confidence: 0.05 }) };
+  await dispatch({ type: 'auto-deskew' });
+  assert.equal(studio.page.adjustments.deskew, 2.25);
+  assert.equal(studio.history.undoStack.length, 0);
+  assert.match(studio.status, /uncertain/);
+});
+
+test('cross-page review selection, edits, replies, resolution and deletion share undo history', () => {
+  const { studio, dispatch, events } = editor(2);
+  dispatch({ type: 'tool', tool: 'note' });
+  dispatch({ type: 'text-option', key: 'contents', value: 'Please review this figure.' });
+  dispatch({ type: 'annotate', kind: 'note', point: [0.2, 0.3] });
+  const id = studio.selectedAnnotationId,
+    first = studio.page.id;
+  assert.equal(studio.page.annotations[0].contents, 'Please review this figure.');
+  dispatch({
+    type: 'annotation-reply',
+    id,
+    contents: 'Checked against the original.',
+    author: 'Reviewer',
+  });
+  dispatch({ type: 'annotation-resolve', id, value: true });
+  dispatch({ type: 'select-page', id: studio.document.pages[1].id });
+  dispatch({ type: 'annotation-select', id });
+  assert.equal(studio.selectedId, first);
+  assert.equal(studio.selectedAnnotationId, id);
+  assert.equal(studio.snapshot().comments[0].replies[0].author, 'Reviewer');
+  assert.equal(studio.snapshot().comments[0].resolved, true);
+  dispatch({ type: 'annotation-update', id, patch: { locked: true } });
+  dispatch({ type: 'annotation-delete', id });
+  assert.match(events.errors.at(-1).message, /Unlock/);
+  assert.equal(studio.page.annotations.length, 1);
+  dispatch({ type: 'annotation-update', id, patch: { locked: false } });
+  dispatch({ type: 'annotation-delete', id });
+  assert.equal(studio.page.annotations.length, 0);
+  assert.equal(studio.selectedAnnotationId, null);
+  dispatch({ type: 'undo' });
+  assert.equal(studio.page.annotations[0].replies.length, 1);
+});
+
+test('duplicating annotated pages rekeys every comment and reply without cross-page aliases', () => {
+  const { studio, dispatch } = editor();
+  dispatch({
+    type: 'annotate',
+    kind: 'rectangle',
+    points: [
+      [0.1, 0.1],
+      [0.4, 0.5],
+    ],
+  });
+  const original = studio.page.annotations[0];
+  dispatch({ type: 'annotation-reply', id: original.id, contents: 'Keep this.' });
+  dispatch({ type: 'duplicate' });
+  const [a, b] = studio.document.pages.map((p) => p.annotations[0]);
+  assert.notEqual(a.id, b.id);
+  assert.notEqual(a.replies[0].id, b.replies[0].id);
+  assert.equal(b.replies[0].inReplyTo, b.id);
+  dispatch({ type: 'annotation-update', id: b.id, patch: { color: '#ff0000' } });
+  assert.notEqual(studio.document.pages[0].annotations[0].color, '#ff0000');
+  assert.equal(studio.document.pages[1].annotations[0].color, '#ff0000');
+});
+
+test('measured scan correction commits the whole batch and preserves overlay geometry', async () => {
+  const { studio, dispatch } = editor(2);
+  studio.selection = new Set(studio.document.pages.map((p) => p.id));
+  studio.page.adjustments.deskew = 1.25;
+  studio.page.adjustments.lens = 2;
+  studio.processed = async (page) => {
+    assert.equal(page.adjustments.preset, 'original');
+    return pixels();
+  };
+  studio.processor = {
+    call: async (operation, _, options) => {
+      assert.equal(operation, 'analyze');
+      assert.equal(options.detect_page, false);
+      return {
+        summary: 'Measured paper',
+        warnings: [],
+        detection: { confidence: 0 },
+        skew: { degrees: 4, confidence: 0.9 },
+        paper_like: true,
+        quality: { shadow_range: 0.3, paper_brightness: 210 },
+        recommended: {
+          illumination: 0.72,
+          white_balance: 0.8,
+          local_contrast: 0.16,
+          sharpness: 0.3,
+          auto_levels: true,
+        },
+      };
+    },
+  };
+  await dispatch({ type: 'auto-enhance' });
+  assert.equal(studio.history.undoStack.length, 1);
+  assert.equal(studio.page.adjustments.deskew, 1.25);
+  assert.equal(studio.page.adjustments.lens, 2);
+  assert.equal(studio.page.adjustments.shadow, 72);
+  assert.equal(studio.document.pages[1].adjustments.whiteBalance, 80);
+  assert.equal(studio.snapshot().scanReport.paperBrightness, 210);
+  dispatch({ type: 'undo' });
+  assert.equal(studio.page.adjustments.shadow, 0);
 });
 
 test('invalid project batches and damaged first images leave the open document intact', async () => {

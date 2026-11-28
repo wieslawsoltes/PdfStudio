@@ -7,7 +7,10 @@ import {
   MAX_PAGES,
   newDocument,
 } from './model.js';
-import { validateAnnotations } from './annotations.js';
+import { ANNOTATION_KINDS, duplicateAnnotation } from './annotations.js';
+import { annotationTool, annotationDefaults, dispatchAnnotation } from './annotation-actions.js';
+import { dispatchStorage } from './storage-actions.js';
+import { cropMargin, reliableSkew } from './scan-workflow.js';
 import { validOcrLanguage } from './ocr.js';
 
 /** UI commands, keyboard shortcuts, and integrations share the same dispatcher. */
@@ -42,14 +45,30 @@ export function installCommands(studio, pickers) {
       if (!command || typeof command !== 'object' || typeof command.type !== 'string')
         throw new Error('Invalid editor command.');
       const { type, value, key } = command;
-      if (studio.busy && !['camera-close', 'crop-cancel'].includes(type)) return;
+      if (
+        (studio.busy || studio.storage?.busy) &&
+        !['camera-close', 'crop-cancel', 'storage-cancel'].includes(type)
+      )
+        return;
+      if (type.startsWith('storage-')) return dispatchStorage(studio, command);
+      if (type === 'annotate' || type.startsWith('annotation-'))
+        return dispatchAnnotation(studio, command);
       switch (type) {
+        case 'ui-mode':
+          if (!['guided', 'advanced'].includes(value)) return;
+          studio.workspaceMode = value;
+          try {
+            localStorage.setItem('pdf-studio-workspace-mode', value);
+          } catch {}
+          studio.publish();
+          return;
         case 'new-document':
           invalidate();
           studio.camera.stop();
           studio.cameraOpen = false;
           studio.change('New document', (doc) => Object.assign(doc, newDocument()));
           studio.selectedId = null;
+          studio.selectedAnnotationId = null;
           studio.selection.clear();
           studio.tool = 'select';
           studio.draftCrop = null;
@@ -138,6 +157,7 @@ export function installCommands(studio, pickers) {
           if (!studio.document.pages.some((p) => p.id === command.id)) return;
           invalidate();
           studio.selectedId = command.id;
+          studio.selectedAnnotationId = null;
           studio.selection = new Set([command.id]);
           studio.tool = 'select';
           studio.compare = false;
@@ -186,7 +206,15 @@ export function installCommands(studio, pickers) {
             (doc) => {
               doc.pages = doc.pages.flatMap((p) =>
                 ids.has(p.id)
-                  ? [p, { ...clone(p), id: crypto.randomUUID(), name: `${p.name} copy` }]
+                  ? [
+                      p,
+                      {
+                        ...clone(p),
+                        id: crypto.randomUUID(),
+                        name: `${p.name} copy`,
+                        annotations: p.annotations.map((a) => duplicateAnnotation(a)),
+                      },
+                    ]
                   : [p],
               );
             },
@@ -241,12 +269,11 @@ export function installCommands(studio, pickers) {
         case 'tool': {
           if (
             !studio.page ||
-            !['select', 'crop', 'text', 'ink', 'highlight', 'rectangle', 'redact'].includes(
-              command.tool,
-            )
+            !['select', 'pan', 'crop', ...ANNOTATION_KINDS].includes(command.tool)
           )
             return;
           invalidate();
+          annotationTool(studio, command.tool);
           studio.tool = command.tool;
           studio.compare = false;
           if (studio.tool === 'crop')
@@ -263,7 +290,32 @@ export function installCommands(studio, pickers) {
           return;
         }
         case 'crop-change':
-          studio.draftCrop = command.points;
+          if (validQuad(command.points)) studio.draftCrop = command.points;
+          return;
+        case 'crop-reset':
+          studio.draftCrop = [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ];
+          studio.tool = 'crop';
+          studio.compare = false;
+          studio.publish();
+          studio.scheduleRender();
+          return;
+        case 'crop-margin':
+          studio.draftCrop = cropMargin(
+            studio.draftCrop ||
+              studio.page?.crop || [
+                [0, 0],
+                [1, 0],
+                [1, 1],
+                [0, 1],
+              ],
+            value,
+          );
+          studio.publish();
           return;
         case 'crop-aspect':
           if (['auto', 'a4', 'a4-landscape', 'letter', 'letter-landscape'].includes(value))
@@ -305,19 +357,15 @@ export function installCommands(studio, pickers) {
         case 'auto-crop':
           return studio.run('Detecting document boundaries…', () => studio.findEdges());
         case 'auto-enhance':
-          edit('Auto clean', (p) => {
-            p.adjustments = {
-              ...DEFAULT_ADJUSTMENTS,
-              deskew: p.adjustments.deskew,
-              lens: p.adjustments.lens,
-              preset: 'auto',
-              shadow: 50,
-              sharpen: 15,
-            };
-            p.ocr = [];
-            p.ocrText = '';
-          });
-          return;
+          return studio.run('Measuring scan quality…', () =>
+            studio.analyzePages(selectedIds(), { enhance: true }),
+          );
+        case 'auto-prepare':
+          return studio.run('Preparing scans…', () =>
+            studio.analyzePages(selectedIds(), { prepare: true }),
+          );
+        case 'scan-analyze':
+          return studio.run('Analyzing scans…', () => studio.analyzePages(selectedIds()));
         case 'auto-deskew':
           return studio.run('Measuring text alignment…', async () => {
             const pages = studio.document.pages.filter((p) => selectedIds().has(p.id));
@@ -331,7 +379,7 @@ export function installCommands(studio, pickers) {
               const result = await studio.processor.call('skew', image);
               if (!Number.isFinite(result.degrees))
                 throw new Error('Text alignment could not be measured.');
-              measured.set(p.id, clamp(result.degrees, -15, 15));
+              if (reliableSkew(result)) measured.set(p.id, clamp(result.degrees, -12, 12));
             }
             studio.change('Align text', (doc) => {
               for (const page of doc.pages)
@@ -341,7 +389,7 @@ export function installCommands(studio, pickers) {
                   page.ocrText = '';
                 }
             });
-            studio.status = `Aligned ${measured.size} page${measured.size === 1 ? '' : 's'}`;
+            studio.status = `Aligned ${measured.size} page${measured.size === 1 ? '' : 's'}${measured.size < pages.length ? ` · ${pages.length - measured.size} uncertain measurements retained their existing alignment` : ''}`;
           });
         case 'preset':
           if (!['original', 'auto', 'color', 'grayscale', 'bw'].includes(value)) return;
@@ -368,6 +416,8 @@ export function installCommands(studio, pickers) {
             highlights: [-100, 100],
             shadows: [-100, 100],
             lens: [-10, 10],
+            localContrast: [0, 100],
+            whiteBalance: [0, 100],
           }[key];
           if (!range) return;
           const changed = edit(
@@ -464,6 +514,7 @@ export function installCommands(studio, pickers) {
             'subject',
             'watermark',
             'format',
+            'flattenAnnotations',
           ];
           if (!allowed.includes(key)) return;
           const choices = {
@@ -476,7 +527,7 @@ export function installCommands(studio, pickers) {
           const ranges = { quality: [25, 100], dpi: [72, 600], margins: [0, 80] };
           const next = ranges[key]
             ? clamp(value, ...ranges[key])
-            : key === 'pageNumbers'
+            : ['pageNumbers', 'flattenAnnotations'].includes(key)
               ? !!value
               : String(value).slice(0, 500);
           studio.change(
@@ -488,49 +539,8 @@ export function installCommands(studio, pickers) {
           );
           return;
         }
-        case 'text-option': {
-          let field, next;
-          if (key === 'text') {
-            field = 'annotationText';
-            next = String(value ?? '').slice(0, 10000);
-          } else if (key === 'size') {
-            field = 'annotationSize';
-            next = clamp(value, 6, 96);
-          } else if (key === 'color' && /^#[\da-f]{6}$/i.test(value)) {
-            field = 'annotationColor';
-            next = value;
-          } else return;
-          if (studio[field] !== next) {
-            studio[field] = next;
-            studio.publish();
-          }
-          return;
-        }
-        case 'annotate': {
-          if (
-            !studio.page ||
-            studio.compare ||
-            !['text', 'ink', 'highlight', 'rectangle', 'redact'].includes(command.kind)
-          )
-            return;
-          const id = studio.page.id;
-          const annotation = {
-            id: crypto.randomUUID(),
-            kind: command.kind,
-            color: studio.annotationColor,
-            width: 0.003,
-          };
-          if (command.kind === 'text') {
-            annotation.point = command.point;
-            annotation.text = studio.annotationText;
-            annotation.size = studio.annotationSize / 595;
-          } else annotation.points = command.points;
-          validateAnnotations([annotation]);
-          studio.change('Add annotation', (doc) => {
-            doc.pages.find((p) => p.id === id).annotations.push(annotation);
-          });
-          return;
-        }
+        case 'text-option':
+          return annotationDefaults(studio, key, value);
         case 'remove-annotations':
           edit('Remove annotations', (p) => {
             p.annotations = [];
