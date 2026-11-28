@@ -71,6 +71,10 @@ jobs:
         run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
         run: npm run test:browser
+      - name: Include authored-fixture editor captures
+        run: |
+          mkdir -p dist/screenshots
+          cp tmp/review-editor.png tmp/mobile-editor.png dist/screenshots/
       - name: Save browser verification screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

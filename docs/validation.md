@@ -1,14 +1,17 @@
 # Validation
 
-This record describes the checks performed for the initial Pdf Studio implementation
-on 28 November 2026. A passing algorithm test is not a claim that every photograph,
+This record describes checks performed for the initial implementation and expanded
+review/storage workspace on 28 November 2026. A passing algorithm test is not a claim that every photograph,
 PDF producer, language, or physical camera has been tested.
 
 ## Reproducible commands
 
 ```sh
 # Initialize the pinned framework and browser toolchain first; see the README.
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document
+cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage
+cargo check --locked -p pdf-studio-storage --all-features
+rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
+/tmp/pdf-studio-interaction-tests
 npm ci
 scripts/build-web.sh
 PDF_STUDIO_REQUIRE_WASM=1 npm test
@@ -30,7 +33,11 @@ bounds. It imports the authored photograph, detects and applies a perspective cr
 applies the document preset, duplicates a page, exercises undo/redo and comparison,
 downloads a PDF, independently parses its page count and geometry, saves and reopens
 an actual editable project through its file chooser, and checks the page and inspector
-panes at a 390-pixel viewport. The project check compares page identities, dimensions,
+panes at a 390-pixel viewport. The expanded workflow also creates and moves native
+annotations with actual pointer input, verifies translation separately from resizing,
+adds and resolves a reply thread, downloads XFDF, inspects native PDF annotation/reply
+dictionaries, and saves/reopens a complete project from the browser Files workspace.
+The project check compares page identities, dimensions,
 the Document preset, crop aspect, and all four crop coordinates. Unexpected request failures or
 browser errors fail the check. It does not use the user's browser profile or camera.
 
@@ -38,18 +45,37 @@ browser errors fail the check. It does not use the user's browser profile or cam
 
 | Area | Evidence |
 | --- | --- |
-| Native imaging | 20 Rust tests cover image validation, corner ordering/detection, homography, inverse sampling, alpha, resizing, rotations, deskew, lighting correction, adaptive thresholding, radial transforms, and mesh geometry. |
-| Native PDF/document engine | 11 Rust tests cover document transactions and undo, page geometry, image encoding/deduplication, Unicode font/text output, searchable text, and annotation export. |
-| Actual Wasm boundary | 10 integration checks execute generated Wasm, rather than a mock implementation: document detection, rectification, thresholding, transformed allocation budgets, transferred buffer ownership, useful JS errors, PDF composition, alpha/JPEG behavior, exact 64-bit page identities, and worker lifecycle. |
+| Native imaging | 25 Rust tests cover image validation, corner ordering/detection, homography, inverse sampling, alpha, resizing, rotations, deskew, lighting correction, adaptive thresholding, radial transforms, mesh geometry, measured scan analysis, paper white balance, and bounded CLAHE. |
+| Native PDF/document engine | 18 Rust tests cover document transactions/history, physical layout, encoding/deduplication, Unicode font/text output, searchable text, legacy annotation output, and rich portable review validation/editing/geometry. The review fixture is also validated by JavaScript. |
+| Native storage | 12 Rust tests cover real provider request shapes, capabilities, conflict conditions, resumable offsets, cancellation, and validation. Optional native HTTPS and default Wasm builds are checked. |
+| Touch/editor geometry | 7 framework-independent Rust regressions cover crop convexity, edges, annotation frames, path/polygon hits, stale gesture cancellation and appearance bounds outside a page. |
+| Actual Wasm boundary | 11 integration checks execute generated Wasm: document detection, measured scan analysis, rectification, thresholding, transformed allocation budgets, transferred buffer ownership, useful JS errors, PDF composition, alpha/JPEG behavior, exact 64-bit page identities, and worker lifecycle. |
 | Browser PDF backend | Tests independently inspect vector preservation, CropBox/native/user rotations, URI links, form appearance flattening, Unicode metadata, blank source pages, physical dimensions/DPI, invisible searchable OCR, and redaction. |
 | Project persistence | Tests verify immutable original assets, bounded durable cache behavior, quota-failure retention, project/MIME roundtrips, shared assets, fresh identities on import, recovery validation, manifest failures, ZIP expansion limits, and portable filenames. |
 | Asynchronous processing | Tests verify that failed or terminated processing workers reject active, queued, and future jobs instead of leaving unresolved work. |
 
-The final adapter/worker suite passed **64 tests with zero failures and zero skips**
+The initial adapter/worker suite passed **64 tests with zero failures and zero skips**
 with `PDF_STUDIO_REQUIRE_WASM=1`. This includes the 10 actual Wasm checks above,
 camera/OCR lifecycle regressions, stale-result suppression, annotation rotation
 against independently rotated pixels, and physical page-size invariance under
 the 24 MP and 12 MP raster budgets. The source formatting check also passed.
+
+The expanded suite adds native annotation appearances and reply roundtrips, editable
+source-appearance removal, external annotation style precedence, layout-aware XFDF,
+malformed/entity/thread-cycle rejection, global identity migration, locked-record
+guards, OAuth origin/state/source/replay checks, stream cancellation, actual provider
+HTTP contracts, storage revisions/parent identities, and complete browser workspace
+save/open semantics. Its exact current count and rendered acceptance outcome are
+reported by the [GitHub Actions run](https://github.com/wieslawsoltes/PdfStudio/actions).
+The three native core suites passed **55 tests**, and the interaction helper passed
+**7 tests**. `npm audit` reported **zero known vulnerabilities** with the pinned XML
+parser and archive dependency installed.
+
+Cloud protocol tests use deterministic transports and authored data. They do not
+claim a live sign-in or upload through a personal Google, Microsoft, or Dropbox
+account. Register client IDs and perform account-consent validation for a deployment.
+System Files behavior and camera/touch characteristics still require physical-device
+coverage. See [storage.md](storage.md) for provider-specific write-condition limits.
 
 The project archive dependency is pinned to `fflate` 0.8.3, which fixes
 [GHSA-px8p-9vwx-vf98](https://github.com/advisories/GHSA-px8p-9vwx-vf98).
