@@ -22,7 +22,7 @@ export class StudioController {
   snapshot(){return {
     title:this.document.title,status:this.status,busy:this.busy,progress:this.progress*100,error:this.error,
     pages:this.document.pages.map(p=>({id:p.id,name:p.name,width:p.width,height:p.height,selected:this.selection.has(p.id)})),selectedId:this.selectedId,
-    tool:this.tool,zoom:this.zoom,crop:this.tool==='crop'?this.draftCrop:null,adjustments:this.page?.adjustments||{...DEFAULT_ADJUSTMENTS},export:this.document.export,
+    tool:this.tool,zoom:this.zoom,crop:this.tool==='crop'?this.draftCrop:null,cropAspect:this.page?.cropAspect||'auto',adjustments:this.page?.adjustments||{...DEFAULT_ADJUSTMENTS},export:this.document.export,
     canUndo:this.history.undoStack.length>0,canRedo:this.history.redoStack.length>0,cameraOpen:this.cameraOpen,cameraStatus:this.cameraStatus,
     compareOriginal:this.compare,annotationText:this.annotationText,annotationSize:this.annotationSize,annotationColor:this.annotationColor,selectionCount:this.selection.size,
     ocrLanguage:this.ocrLanguage,ocrText:this.page?.ocrText||''
