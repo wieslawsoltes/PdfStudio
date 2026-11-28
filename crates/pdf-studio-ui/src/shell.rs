@@ -456,7 +456,7 @@ pub fn Workspace() -> Element {
                             {action("Duplicate", "duplicate", can_edit)}
                             {action("Delete", "delete", can_edit)}
                             Border { width: 1.0, background: "#e3e6eb", margin: (5.0,4.0) }
-                            Button { name: "compare", is_enabled: can_edit,
+                            Button { name: "compare", class: if state.compare_original {"accent"} else {""}, is_enabled: can_edit,
                                 on_click: move |_| dispatch(json!({"type":"compare","value":!state.compare_original})), "Compare" }
                         }
                     }
@@ -550,7 +550,7 @@ pub fn Workspace() -> Element {
                     Grid { column_definitions: "*,Auto",
                         TextBlock { text: status, font_size: 11.0, foreground: if state.error.is_some() {"#a4262c"} else {"#626d7c"},
                             text_trimming: <dyn TextTrimming>::character_ellipsis() }
-                        TextBlock { Grid.column: 1, text: format!("{} pages  ·  {:.0}%",state.pages.len(),state.zoom*100.0),
+                        TextBlock { Grid.column: 1, text: format!("{} pages  ·  {:.0}% fit",state.pages.len(),state.zoom*100.0),
                             font_size: 11.0, foreground: "#626d7c", margin: (12.0,0.0,0.0,0.0) }
                     }
                 }
