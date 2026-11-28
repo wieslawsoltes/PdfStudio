@@ -45,7 +45,7 @@ impl ApplicationImpl for StudioApplication {
             None,
             crate::compiled_markup::THEME_PARTS_FERROUI_THEMES_WINUI_WINUITHEME,
         );
-        theme.set_density_style(DensityStyle::Compact);
+        theme.set_density_style(DensityStyle::Normal);
         this.styles().add(theme.as_style());
     }
 

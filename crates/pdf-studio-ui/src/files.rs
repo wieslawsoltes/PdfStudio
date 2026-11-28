@@ -1,0 +1,245 @@
+//! Provider-neutral file browser. Capabilities and connection state are supplied
+//! by the reusable storage layer; credentials and file bytes never enter this view.
+
+use crate::{dispatch, icons, state::UiSnapshot, widgets::*};
+use ferroui_base::layout::HorizontalAlignment;
+use ferroui_base::media::TextWrapping;
+use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl};
+use ferroui_view::prelude::*;
+use serde_json::json;
+
+#[derive(Clone, Copy)]
+pub struct FileInputs {
+    pub search: Signal<String>,
+    pub name: Signal<String>,
+    pub folder: Signal<String>,
+    pub rename: Signal<String>,
+    pub client_id: Signal<String>,
+    pub tenant: Signal<String>,
+    pub delete_id: Signal<Option<String>>,
+    pub move_id: Signal<Option<String>>,
+}
+
+fn bytes(size: Option<u64>) -> String {
+    match size {
+        Some(n) if n >= 1_048_576 => format!("{:.1} MB", n as f64 / 1_048_576.0),
+        Some(n) if n >= 1024 => format!("{:.0} KB", n as f64 / 1024.0),
+        Some(n) => format!("{n} bytes"),
+        None => String::new(),
+    }
+}
+
+pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
+    let storage = &state.storage;
+    let provider = storage
+        .providers
+        .iter()
+        .find(|p| p.id == storage.active_provider);
+    let connected = provider.is_some_and(|p| p.connected);
+    let available = !storage.busy && !state.busy;
+    let can_list = provider.is_some_and(|p| p.capabilities.list) && connected;
+    let can_write = provider.is_some_and(|p| p.capabilities.write) && connected && available;
+    let picked = storage
+        .items
+        .iter()
+        .find(|item| Some(&item.id) == storage.selected_id.as_ref());
+    let selected_id = storage.selected_id.clone();
+    let moving = inputs.move_id.get();
+    let active = storage.active_provider.clone();
+    let picker = combo_box()
+        .name("storage-provider")
+        .automation_properties_name(Some("Storage location".into()))
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .selected_index(
+            storage
+                .providers
+                .iter()
+                .position(|p| p.id == storage.active_provider)
+                .unwrap_or(0) as i32,
+        )
+        .on_changed(SelectingItemsControl::selected_index_property(), {
+            let providers = storage.providers.clone();
+            move |index| {
+                if let Some(p) = providers.get(*index as usize) {
+                    inputs.delete_id.set(None);
+                    inputs.move_id.set(None);
+                    inputs.search.set(String::new());
+                    dispatch(json!({"type":"storage-select-provider","value":p.id}));
+                }
+            }
+        })
+        .children(
+            storage
+                .providers
+                .iter()
+                .map(|p| combo_box_item().child(p.label.clone()).into_element())
+                .collect::<Vec<_>>(),
+        )
+        .into_element();
+    let connect = if let Some(p) = provider {
+        let label = p.label.clone();
+        rsx! {StackPanel{spacing:10.0,
+            {heading(label)}
+            {caption(if p.connected{"Connected".into()}else{p.message.clone()})}
+            WrapPanel{
+                {named_button("storage-connect",if p.connected{"Reconnect"}else{"Connect"},"files",available&&(p.configured||p.mode!="oauth"),false,||dispatch(json!({"type":"storage-connect"})))}
+                {named_button("storage-disconnect","Disconnect","close",available&&p.connected&&p.id!="workspace",false,||dispatch(json!({"type":"storage-disconnect"})))}
+            }
+            Expander{header:"Connection settings",is_expanded:!p.configured&&p.mode=="oauth",is_visible:p.mode=="oauth",
+                StackPanel{spacing:10.0,margin:(0.0,12.0),
+                    {caption("Use your registered application's public client ID. Sign-in is completed by the provider.")}
+                    {field("Public client ID","storage-client-id",inputs.client_id.get(),move |value|inputs.client_id.set_if_changed(value.to_string()))}
+                    {field("Microsoft tenant","storage-tenant",inputs.tenant.get(),move |value|inputs.tenant.set_if_changed(value.to_string()))}
+                    {named_button("storage-configure","Save connection settings","settings",!inputs.client_id.get().trim().is_empty()&&available,false,move ||{
+                        dispatch(json!({"type":"storage-configure","providerId":active,"clientId":inputs.client_id.get().trim(),"tenant":inputs.tenant.get().trim()}));
+                    })}
+                    {caption(p.message.clone())}
+                }
+            }
+        }}
+    } else {
+        caption("Storage providers are starting…")
+    };
+    let crumbs = storage
+        .breadcrumbs
+        .iter()
+        .map(|folder| {
+            let id = folder.id.clone();
+            named_button(
+                format!("storage-folder-{id}"),
+                folder.name.clone(),
+                "files",
+                available,
+                false,
+                move || dispatch(json!({"type":"storage-open","id":id})),
+            )
+        })
+        .collect::<Vec<_>>();
+    let rows=storage.items.iter().map(|item| {
+        let id=item.id.clone();let name=item.name.clone();let folder=item.kind=="folder";
+        let selected=storage.selected_id.as_deref()==Some(&item.id);
+        button().name(format!("storage-item-{}",item.id)).key(item.id.clone())
+            .automation_properties_name(Some(format!("{} {}",if folder{"Folder"}else{"File"},item.name)))
+            .horizontal_alignment(HorizontalAlignment::Stretch).class(if selected{"accent"}else{""})
+            .padding((12.0,10.0)).is_enabled(available&&(moving.is_none()||folder))
+            .on_click(move |_|{
+                inputs.rename.set(name.clone());inputs.delete_id.set(None);
+                dispatch(if folder{json!({"type":"storage-open","id":id})}else{json!({"type":"storage-select","id":id})});
+            })
+            .child(rsx! {Grid{column_definitions:"28,*,Auto",
+                {icons::icon(if folder{"files"}else{"document"},20.0)}
+                StackPanel{Grid.column:1,spacing:3.0,
+                    TextBlock{text:item.name.clone(),text_wrapping:TextWrapping::Wrap}
+                    {caption(item.modified_time.as_deref().unwrap_or("").split('T').next().unwrap_or(""))}
+                }
+                TextBlock{Grid.column:2,text:if folder{"Folder".into()}else{bytes(item.size)},font_size:11.0,margin:(8.0,0.0)}
+            }}).into_element()
+    }).collect::<Vec<_>>();
+    let selection_actions = if let Some(item) = picked.filter(|_| moving.is_none()) {
+        let open = item.id.clone();
+        let move_id = item.id.clone();
+        let rename_id = item.id.clone();
+        let delete_id = item.id.clone();
+        rsx! {StackPanel{spacing:9.0,
+            {heading(format!("Selected: {}",item.name))}
+            WrapPanel{
+                {named_button("storage-open-selected","Open in Pdf Studio","open-project",available&&provider.is_some_and(|p|p.capabilities.read),true,move ||dispatch(json!({"type":"storage-open","id":open})))}
+                {named_button("storage-start-move","Move…","files",available&&provider.is_some_and(|p|p.capabilities.r#move),false,move ||inputs.move_id.set(Some(move_id.clone())))}
+                {named_button("storage-delete-request","Delete…","delete",available&&provider.is_some_and(|p|p.capabilities.delete),false,move ||inputs.delete_id.set(Some(delete_id.clone())))}
+            }
+            Expander{header:"Rename file",is_expanded:false,is_enabled:available&&provider.is_some_and(|p|p.capabilities.rename),
+                StackPanel{spacing:8.0,margin:(0.0,10.0),
+                    {field("New name","storage-rename-name",inputs.rename.get(),move |value|inputs.rename.set_if_changed(value.to_string()))}
+                    {named_button("storage-rename","Rename","document",!inputs.rename.get().trim().is_empty(),false,move ||dispatch(json!({"type":"storage-rename","id":rename_id,"name":inputs.rename.get().trim()})))}
+                }
+            }
+        }}
+    } else {
+        Element::Empty
+    };
+    let move_confirmation = if let Some(id) = moving {
+        let folder = storage.folder.id.clone();
+        surface(
+            rsx! {StackPanel{spacing:8.0,
+                {heading("Choose a destination folder")}
+                {caption("Open a folder below, then choose Move here.")}
+                WrapPanel{
+                    {named_button("storage-move-here","Move here","files",available,true,move ||{
+                        dispatch(json!({"type":"storage-move","id":id,"parentId":folder}));inputs.move_id.set(None);
+                    })}
+                    {named_button("storage-move-cancel","Cancel move","close",true,false,move ||inputs.move_id.set(None))}
+                }
+            }},
+            12.0,
+        )
+    } else {
+        Element::Empty
+    };
+    let deletion = if let Some(id) = inputs.delete_id.get() {
+        let name = storage
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .map_or("this item", |i| i.name.as_str());
+        surface(
+            rsx! {StackPanel{spacing:8.0,
+                {heading(format!("Delete {name}?"))}
+                {caption("This removes the item from the selected storage location.")}
+                WrapPanel{
+                    {named_button("storage-delete-confirm","Delete item","delete",available,false,move ||{
+                        dispatch(json!({"type":"storage-delete","id":id}));inputs.delete_id.set(None);
+                    })}
+                    {named_button("storage-delete-cancel","Keep item","close",true,false,move ||inputs.delete_id.set(None))}
+                }
+            }},
+            12.0,
+        )
+    } else {
+        Element::Empty
+    };
+    let _ = selected_id;
+    rsx! {
+        ScrollViewer{horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
+            StackPanel{spacing:18.0,margin:if phone{16.0}else{28.0},max_width:960.0,
+                TextBlock{text:"Files",font_size:28.0}
+                {caption("Open documents from your device or connected storage. Save an editable project to continue later.")}
+                {picker}
+                {connect}
+                {surface(rsx!{StackPanel{spacing:12.0,
+                    {heading("Save this document")}
+                    {field("File name (optional)","storage-save-name",inputs.name.get(),move |value|inputs.name.set_if_changed(value.to_string()))}
+                    WrapPanel{
+                        {named_button("storage-save-project","Save editable project","save-project",can_write&&!state.pages.is_empty(),true,move ||dispatch(json!({"type":"storage-save-project","name":inputs.name.get().trim()})))}
+                        {named_button("storage-save-pdf","Save PDF","export",can_write&&!state.pages.is_empty(),false,move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim()})))}
+                    }
+                }},16.0)}
+                {caption(storage.error.clone().unwrap_or_else(||storage.status.clone()))}
+                ProgressBar{is_visible:storage.busy,minimum:0.0,maximum:100.0,value:storage.progress*100.0,is_indeterminate:storage.progress<=0.0}
+                {named_button("storage-cancel","Cancel transfer","close",storage.busy,false,||dispatch(json!({"type":"storage-cancel"})))}
+                StackPanel{spacing:12.0,is_visible:can_list,
+                    WrapPanel{{crumbs}}
+                    WrapPanel{
+                        {named_button("storage-up","Parent folder","up",available&&storage.breadcrumbs.len()>1,false,||dispatch(json!({"type":"storage-up"})))}
+                        {named_button("storage-refresh","Refresh","refresh",available,false,||dispatch(json!({"type":"storage-refresh"})))}
+                    }
+                    {field("Search files","storage-query",inputs.search.get(),move |value|inputs.search.set_if_changed(value.to_string()))}
+                    {named_button("storage-search","Search","search",available&&provider.is_some_and(|p|p.capabilities.search),false,move ||dispatch(json!({"type":"storage-search","value":inputs.search.get()})))}
+                    {move_confirmation}
+                    {caption(if storage.items.is_empty(){"This folder is empty.".into()}else{format!("{} items",storage.items.len())})}
+                    StackPanel{spacing:4.0,{rows}}
+                    {named_button("storage-more","Load more","down",available&&storage.can_load_more,false,||dispatch(json!({"type":"storage-more"})))}
+                    {selection_actions}
+                    {deletion}
+                    Expander{header:"New folder",is_expanded:false,is_enabled:available&&provider.is_some_and(|p|p.capabilities.create_folder),
+                        StackPanel{spacing:8.0,margin:(0.0,12.0),
+                            {field("Folder name","storage-new-folder-name",inputs.folder.get(),move |value|inputs.folder.set_if_changed(value.to_string()))}
+                            {named_button("storage-create-folder","Create folder","files",!inputs.folder.get().trim().is_empty(),false,move ||{
+                                dispatch(json!({"type":"storage-create-folder","name":inputs.folder.get().trim()}));inputs.folder.set(String::new());
+                            })}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

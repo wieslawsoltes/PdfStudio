@@ -42,6 +42,8 @@ pub struct Adjustments {
     pub highlights: f64,
     pub shadows: f64,
     pub lens: f64,
+    pub local_contrast: f64,
+    pub white_balance: f64,
 }
 
 impl Default for Adjustments {
@@ -62,6 +64,8 @@ impl Default for Adjustments {
             highlights: 0.0,
             shadows: 0.0,
             lens: 0.0,
+            local_contrast: 0.0,
+            white_balance: 0.0,
         }
     }
 }
@@ -245,6 +249,17 @@ pub struct StorageSnapshot {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScanReport {
+    pub summary: String,
+    pub warnings: Vec<String>,
+    pub confidence: f64,
+    pub skew_degrees: f64,
+    pub shadow_range: f64,
+    pub paper_brightness: f64,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UiSnapshot {
@@ -278,6 +293,7 @@ pub struct UiSnapshot {
     pub selected_annotation_id: Option<String>,
     pub workspace_mode: String,
     pub storage: StorageSnapshot,
+    pub scan_report: Option<ScanReport>,
     pub ocr_language: String,
     pub ocr_text: String,
     pub selection_count: usize,
@@ -317,6 +333,7 @@ impl Default for UiSnapshot {
             selected_annotation_id: None,
             workspace_mode: "guided".into(),
             storage: StorageSnapshot::default(),
+            scan_report: None,
             ocr_language: "eng".into(),
             ocr_text: String::new(),
             selection_count: 0,

@@ -1,8 +1,14 @@
 //! The Pdf Studio presentation layer: standard WinUI controls and an image-space canvas.
 
 mod canvas;
+mod files;
+mod icons;
+mod inspector;
+mod pages;
+mod review;
 mod shell;
 pub mod state;
+mod widgets;
 
 use ferroui_base::media::imaging::Bitmap;
 use ferroui_base::media::IImage;

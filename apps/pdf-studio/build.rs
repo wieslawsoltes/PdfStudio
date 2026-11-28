@@ -15,6 +15,10 @@ fn main() {
             "ComboBoxItem",
             "ToolTip",
             "Expander",
+            "NavigationView",
+            "NavigationViewItem",
+            "PathIcon",
+            "ToggleButton",
         ])
         .run();
 }
