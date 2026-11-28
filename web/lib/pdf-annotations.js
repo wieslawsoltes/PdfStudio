@@ -210,7 +210,7 @@ function lineEnding(page, end, previous, type, style) {
   if (!d) return;
   const ux = dx / d,
     uy = dy / d,
-    s = Math.max(style.width * 4, 3),
+    s = style.width * 4,
     left = [end[0] + ux * s - uy * s * 0.45, end[1] + uy * s + ux * s * 0.45],
     right = [end[0] + ux * s + uy * s * 0.45, end[1] + uy * s - ux * s * 0.45];
   if (type === 'circle') {
@@ -286,7 +286,10 @@ export function drawPdfAnnotation(page, a, g, font) {
         const dx = end[0] - start[0],
           dy = end[1] - start[1],
           distance = Math.hypot(dx, dy),
-          steps = Math.max(2, Math.ceil(distance / Math.max(2, width * 2)));
+          steps = Math.min(
+            10000,
+            Math.max(2, Math.ceil(distance / Math.max(basis * 0.001, width * 2))),
+          );
         path = [];
         for (let i = 0; i <= steps; i++) {
           const offset = i === 0 || i === steps ? 0 : (i % 2 ? 1 : -1) * width;
@@ -730,12 +733,16 @@ export function readNativeAnnotations(page, viewport) {
         border = lookup(dict, 'BS'),
         flags = numeric(dict, 'F'),
         rawId = string(dict, 'NM') || `pdf:${refId}`;
+      if (subtype === 'Stamp' && !geometry && lookup(dict, 'AP'))
+        throw new Error('custom stamp artwork is preserved in the original PDF');
       const a = {
         id: rawId,
         kind: geometry?.kind && SUBTYPES[geometry.kind] === subtype ? geometry.kind : kind,
         author: string(dict, 'T'),
         subject: string(dict, 'Subj'),
-        contents: string(dict, 'PdfStudioComment') || string(dict, 'Contents'),
+        contents: TEXT_KINDS.has(kind)
+          ? string(dict, 'PdfStudioComment') || string(dict, 'Contents')
+          : string(dict, 'Contents'),
         createdAt: isoPdfDate(string(dict, 'CreationDate')),
         modifiedAt: isoPdfDate(string(dict, 'M')),
         color: colorHex(nums(dict, 'C')),
@@ -770,15 +777,16 @@ export function readNativeAnnotations(page, viewport) {
         a.align = ['left', 'center', 'right'][numeric(dict, 'Q')] || 'left';
       }
       if (a.kind === 'stamp') a.text = string(dict, 'Contents') || name(dict, 'Name') || 'STAMP';
-      if (subtype === 'Line') {
-        a.points = splitPairs(nums(dict, 'L')).map(toPoint);
+      if (['Line', 'PolyLine'].includes(subtype)) {
+        if (subtype === 'Line') a.points = splitPairs(nums(dict, 'L')).map(toPoint);
         const le = dict
           .lookupMaybe(PDFName.of('LE'), PDFArray)
           ?.asArray()
           .map((v) => v.decodeText?.());
         a.startEnding = Object.keys(ENDINGS).find((key) => ENDINGS[key] === le?.[0]) || 'none';
         a.endEnding = Object.keys(ENDINGS).find((key) => ENDINGS[key] === le?.[1]) || 'none';
-        if (a.endEnding !== 'none' || a.startEnding !== 'none') a.kind = 'arrow';
+        if (subtype === 'Line' && (a.endEnding !== 'none' || a.startEnding !== 'none'))
+          a.kind = 'arrow';
       }
       if (['Polygon', 'PolyLine'].includes(subtype))
         a.points = splitPairs(nums(dict, 'Vertices')).map(toPoint);

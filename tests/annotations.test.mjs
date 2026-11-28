@@ -218,3 +218,44 @@ test('selection uses shape geometry and affine edits preserve markup quads', asy
   assert.deepEqual(rotated.quads[0][0], [0.8, 0.1]);
   assert.equal(highlight.quads[0][0][0], 0.1);
 });
+
+test('rotated note bounds enclose the painted icon and multi-stroke ink transforms every stroke', async () => {
+  const { createAnnotation, rotateAnnotation, annotationBounds, moveAnnotation, resizeAnnotation } =
+    await import('../web/lib/annotations.js');
+  const note = createAnnotation('note', { point: [0.2, 0.3], size: 0.08, width: 0.003 });
+  const rotated = rotateAnnotation(note, 1),
+    bounds = annotationBounds(rotated, 780, 600);
+  assert.ok(bounds[0] < rotated.point[0]);
+  assert.ok(bounds[0] + bounds[2] > rotated.point[0]);
+  assert.ok(bounds[1] < rotated.point[1]);
+  assertSameAppearance(
+    rotatePixels(paintAnnotations(blank(600, 780), [note])),
+    paintAnnotations(blank(780, 600), [rotated]),
+  );
+  const ink = createAnnotation('ink', {
+    points: [
+      [0.1, 0.2],
+      [0.2, 0.3],
+    ],
+    paths: [
+      [
+        [0.1, 0.2],
+        [0.2, 0.3],
+      ],
+      [
+        [0.5, 0.6],
+        [0.7, 0.8],
+      ],
+    ],
+  });
+  const moved = moveAnnotation(ink, 0.1, 0.1);
+  assert.ok(Math.abs(moved.paths[1][1][0] - 0.8) < 1e-12);
+  assert.ok(Math.abs(moved.paths[1][1][1] - 0.9) < 1e-12);
+  assert.deepEqual(moved.points, moved.paths[0]);
+  const resized = resizeAnnotation(ink, [0.1, 0.2, 0.3, 0.3]);
+  assert.deepEqual(resized.points, resized.paths[0]);
+  assert.ok(resized.paths[1][1][0] < ink.paths[1][1][0]);
+  const rotatedInk = rotateAnnotation(ink, 1);
+  assert.ok(Math.abs(rotatedInk.paths[1][1][0] - 0.2) < 1e-12);
+  assert.equal(rotatedInk.paths[1][1][1], 0.7);
+});

@@ -124,20 +124,26 @@ export function annotationBounds(annotation, width = 1000, height = 1000) {
     points = framePoints(layout);
   } else if (annotation.kind === 'note') {
     const [x, y] = annotation.point || [0.1, 0.1],
-      side = (annotation.size || 0.03) * basis;
-    points = [
-      [x * width, y * height],
-      [x * width + side, y * height + side],
-    ];
+      side = (annotation.size || 0.03) * basis,
+      [cos, sin] = annotationTextAxes(annotation);
+    points = framePoints({ anchor: [x * width, y * height], width: side, height: side, cos, sin });
   } else
     points = (annotation.quads?.flat() || annotation.paths?.flat() || annotation.points || []).map(
       ([x, y]) => [x * width, y * height],
     );
   if (annotation.callout)
     points.push(...annotation.callout.map(([x, y]) => [x * width, y * height]));
-  const margin = ['redact', 'highlight', 'note'].includes(annotation.kind)
+  const endings =
+    annotation.kind === 'arrow' ||
+    annotation.kind === 'callout' ||
+    (annotation.startEnding && annotation.startEnding !== 'none') ||
+    (annotation.endEnding && annotation.endEnding !== 'none');
+  const margin = ['redact', 'highlight'].includes(annotation.kind)
     ? 0
-    : Math.max(stroke / 2, annotation.kind === 'arrow' ? stroke * 4 : 0);
+    : Math.max(
+        stroke / 2,
+        endings ? stroke * 5 : annotation.kind === 'squiggly' ? stroke * 1.5 : 0,
+      );
   const xs = points.map((p) => p[0]),
     ys = points.map((p) => p[1]);
   const x = Math.min(...xs) - margin,

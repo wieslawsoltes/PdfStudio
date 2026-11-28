@@ -53,7 +53,7 @@ function ending(context, end, previous, type, width) {
   if (!length) return;
   const ux = dx / length,
     uy = dy / length,
-    s = Math.max(width * 4, 3),
+    s = width * 4,
     left = [end[0] + ux * s - uy * s * 0.45, end[1] + uy * s + ux * s * 0.45],
     right = [end[0] + ux * s + uy * s * 0.45, end[1] + uy * s - ux * s * 0.45];
   context.save();
@@ -121,7 +121,10 @@ export function drawCanvasAnnotation(context, a, width, height) {
           const dx = end[0] - start[0],
             dy = end[1] - start[1],
             distance = Math.hypot(dx, dy),
-            steps = Math.max(2, Math.ceil(distance / Math.max(2, lineWidth * 2))),
+            steps = Math.min(
+              10000,
+              Math.max(2, Math.ceil(distance / Math.max(basis * 0.001, lineWidth * 2))),
+            ),
             wave = [];
           for (let i = 0; i <= steps; i++) {
             const offset = i === 0 || i === steps ? 0 : (i % 2 ? 1 : -1) * lineWidth;

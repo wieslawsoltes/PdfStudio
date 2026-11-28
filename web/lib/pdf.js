@@ -139,7 +139,8 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
         index / renderedPdf.numPages,
       );
       const source = await renderedPdf.getPage(index + 1),
-        rotation = source.rotate;
+        rotation = source.rotate,
+        viewport = source.getViewport({ scale: 1 });
       const rendered = await renderSourcePage(source, 200),
         canvas = imageDataCanvas(rendered);
       try {
@@ -156,6 +157,12 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
               pdfWidth: rendered.natural.width,
               pdfHeight: rendered.natural.height,
               pdfRotation: rotation,
+              pdfViewport: {
+                width: viewport.width,
+                height: viewport.height,
+                rotation: viewport.rotation,
+                transform: [...viewport.transform],
+              },
               annotations: reviews[index].annotations,
               pdfImportedAnnotationIds: reviews[index].importedIds,
               pdfImportWarnings: reviews[index].warnings,

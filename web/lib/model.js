@@ -248,6 +248,23 @@ export function validateDocument(value) {
         p.pdfImportedAnnotationIds.some((id) => typeof id !== 'string' || id.length > 200))
     )
       throw new Error('Invalid imported annotation identity.');
+    if (
+      p.pdfViewport != null &&
+      (!p.pdfViewport ||
+        !Number.isFinite(p.pdfViewport.width) ||
+        p.pdfViewport.width <= 0 ||
+        !Number.isFinite(p.pdfViewport.height) ||
+        p.pdfViewport.height <= 0 ||
+        ![0, 90, 180, 270].includes(p.pdfViewport.rotation) ||
+        !Array.isArray(p.pdfViewport.transform) ||
+        p.pdfViewport.transform.length !== 6 ||
+        p.pdfViewport.transform.some((value) => !Number.isFinite(value)) ||
+        Math.abs(
+          p.pdfViewport.transform[0] * p.pdfViewport.transform[3] -
+            p.pdfViewport.transform[1] * p.pdfViewport.transform[2],
+        ) < 1e-12)
+    )
+      throw new Error('Invalid imported PDF coordinate transform.');
     if (!Array.isArray(p.ocr)) throw new Error('Invalid recognized text.');
   }
   value.title = String(value.title || 'Untitled document').slice(0, 250);
