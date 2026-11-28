@@ -152,6 +152,7 @@ fn page_rail(state: &UiSnapshot) -> Element {
             }
         };
         let row = button().name(format!("page-{id}")).class(if current {"accent"} else {""})
+            .automation_properties_name(Some(format!("Page {}: {}{}",index+1,page.name,if current {", current page"} else {""})))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .on_click(move |_| dispatch(json!({"type":"select-page","id":select_id})))
             .child(rsx! {

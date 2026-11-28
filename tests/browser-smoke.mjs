@@ -63,8 +63,19 @@ try {
     assert(rect, `Control ${name} is not reachable in the viewport`);
     await page.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
   }
+  async function accessibleState(name, disabled) {
+    const selector = JSON.stringify(`[data-ferroui-name="${name}"]`);
+    await page.waitFor(
+      `(()=>{const node=document.querySelector(${selector});return node && ${disabled ? "node.getAttribute('aria-disabled')==='true'" : '!node.closest(\'[aria-disabled="true"]\')'};})()`,
+      15_000,
+    );
+    return page.evaluate(
+      `(()=>{const node=document.querySelector(${selector});return {id:node.id,label:node.getAttribute('aria-label')};})()`,
+    );
+  }
 
   await settled('s.pages.length===0');
+  const emptyExport = await accessibleState('export', true);
   const empty = await page.screenshot();
   assert(colours(empty) > 40, 'The application did not paint a usable interface');
   console.log('ok  FerroUI editor loads and paints');
@@ -75,6 +86,15 @@ try {
     imported.pages[0].width === 1100 && imported.pages[0].height === 850,
     'Unexpected sample image dimensions',
   );
+  const loadedExport = await accessibleState('export', false);
+  assert(loadedExport.id === emptyExport.id, 'Import recreated the Export accessibility element');
+  await accessibleState('auto-crop', false);
+  const thumbnail = await accessibleState(`page-${imported.selectedId}`, false);
+  assert(
+    thumbnail.label?.startsWith('Page 1: ') && thumbnail.label.includes(imported.pages[0].name),
+    `The page thumbnail has an unhelpful accessible name: ${thumbnail.label}`,
+  );
+  console.log('ok  empty-to-loaded accessibility state and page names');
   console.log('ok  sample photo imports through the visible editor');
 
   await click('auto-crop');
@@ -96,13 +116,37 @@ try {
   await settled('s.pages.length===1 && s.canRedo');
   await click('redo');
   await settled('s.pages.length===2');
-  await click('compare');
+  await accessibleState('compare', false);
+  await page.evaluate(`document.querySelector('[data-ferroui-name="compare"]').click()`);
   await settled('s.compareOriginal');
   await click('compare');
   await settled('!s.compareOriginal');
   console.log('ok  page duplication, undo/redo, and original comparison');
 
-  await click('export');
+  // Hold the real font request so the actual export remains busy long enough to
+  // observe its semantic state. No application state or processing result is mocked.
+  let heldFontRequest;
+  page.on('Fetch.requestPaused', (request) => {
+    heldFontRequest = request.requestId;
+  });
+  const interception = await page.send('Fetch.enable', {
+    patterns: [{ urlPattern: '*/vendor/DejaVuSans.ttf', requestStage: 'Request' }],
+  });
+  assert(
+    !interception.error,
+    `Could not hold export font request: ${JSON.stringify(interception)}`,
+  );
+  try {
+    await click('export');
+    await page.waitFor(`${stateExpression}.busy`, 15_000);
+    const busyExport = await accessibleState('export', true);
+    assert(busyExport.id === loadedExport.id, 'Busy state recreated the accessibility element');
+    await accessibleState('auto-crop', true);
+    assert(heldFontRequest, 'Export did not reach the held font request');
+  } finally {
+    if (heldFontRequest) await page.send('Fetch.continueRequest', { requestId: heldFontRequest });
+    await page.send('Fetch.disable');
+  }
   let exported;
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
@@ -117,6 +161,10 @@ try {
   for (const page of pdf.getPages())
     assert(page.getWidth() > 100 && page.getHeight() > 100, 'Exported page has invalid dimensions');
   await settled();
+  const idleExport = await accessibleState('export', false);
+  assert(idleExport.id === loadedExport.id, 'Idle state recreated the accessibility element');
+  await accessibleState('auto-crop', false);
+  console.log('ok  busy-to-idle accessibility state without replacing semantic controls');
   console.log('ok  actual PDF download parses independently and contains both pages');
 
   await page.resize(390, 844);

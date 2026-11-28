@@ -1,11 +1,13 @@
+use ferroui_base::input::InputElement;
 use ferroui_base::media::FontManagerOptions;
 use ferroui_base::styling::ThemeVariant;
 use ferroui_base::{ferro_class, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Ref};
 use ferroui_browser::{
     BrowserAccessibility, BrowserAppBuilder, BrowserPlatformOptions, BrowserRenderingMode,
 };
+use ferroui_controls::automation::{peers::ControlAutomationPeer, AutomationProperties};
 use ferroui_controls::{
-    AppBuilder, Application, ApplicationImpl, ApplicationImplExt, Button, NewApplication,
+    AppBuilder, Application, ApplicationImpl, ApplicationImplExt, Button, Control, NewApplication,
     TextBlock, TextBox, TopLevel,
 };
 use ferroui_fonts_inter::AppBuilderExtension;
@@ -61,6 +63,7 @@ impl ApplicationImpl for StudioApplication {
 
 #[wasm_bindgen(js_name = runMain)]
 pub fn run_main(query: &str) {
+    install_accessibility_state_notifications();
     pdf_studio_ui::install_command_handler(|value| host_dispatch(&value.to_string()));
     let options = BrowserPlatformOptions {
         rendering_mode: if query.contains("RenderingMode=Software2D") {
@@ -83,6 +86,28 @@ pub fn run_main(query: &str) {
     if let Some(tree) = top_level().as_ref().and_then(BrowserAccessibility::of) {
         tree.set_enabled(true);
     }
+}
+
+/// The pinned FerroUI peer does not notify clients when effective enabled state changes.
+/// Publish a meaningful ItemStatus through its public notification path instead. This
+/// dirties only the changed, already-created peer, so the browser updates aria-disabled
+/// in its ordinary batched diff without recreating DOM nodes or moving screen-reader focus.
+fn install_accessibility_state_notifications() {
+    InputElement::is_effectively_enabled_property()
+        .changed()
+        .add_class_handler::<Control>(|control, _| {
+            if ControlAutomationPeer::from_element(control).is_some() {
+                AutomationProperties::set_item_status(
+                    control,
+                    Some(if control.is_effectively_enabled() {
+                        "Available"
+                    } else {
+                        "Unavailable"
+                    }),
+                );
+            }
+        })
+        .detach();
 }
 
 #[wasm_bindgen(js_name = studioSetState)]
