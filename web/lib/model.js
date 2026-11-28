@@ -1,7 +1,7 @@
 import {validateAnnotations} from './annotations.js';
 
 /** Persistent, image-free document model. Original blobs live in AssetStore. */
-import {budgetPipeline} from './processing-geometry.js';
+import {budgetPipeline,pipelineDimensions} from './processing-geometry.js';
 export const PROJECT_VERSION = 1;
 export const MAX_PAGES = 500;
 export const DEFAULT_ADJUSTMENTS = Object.freeze({preset:'original',brightness:0,contrast:0,saturation:0,sharpen:0,denoise:0,shadow:0,deskew:0,exposure:0,gamma:100,temperature:0,tint:0,highlights:0,shadows:0,lens:0});
@@ -21,6 +21,10 @@ export function validQuad(points) {
   return sign>0 && area>0.002;
 }
 export function pipelineFor(page,width,height,maxPixels) {
+  return pipelinePlan(page,width,height,maxPixels).settings;
+}
+/** Separate physical geometry from raster sampling limits used by the worker. */
+export function pipelinePlan(page,width,height,maxPixels) {
   const a=page.adjustments;
   let outputSize=null;
   const aspect={a4:210/297,'a4-landscape':297/210,letter:8.5/11,'letter-landscape':11/8.5}[page.cropAspect];
@@ -32,14 +36,15 @@ export function pipelineFor(page,width,height,maxPixels) {
     const area=Math.max(4,w*h),scale=Math.min(1,Math.sqrt(width*height/area));
     outputSize=[Math.max(2,Math.round(Math.sqrt(area*aspect)*scale)),Math.max(2,Math.round(Math.sqrt(area/aspect)*scale))];
   }
-  return budgetPipeline({
+  const settings={
     quad:page.crop?{points:page.crop.map(([x,y])=>({x:x*(width-1),y:y*(height-1)}))}:null,
     output_size:outputSize,
     rotation_quarters:((page.rotation/90)%4+4)%4,rotation_degrees:a.deskew||0,
     lens:a.lens?{k1:a.lens/100,k2:0}:null,
     adjustments:{brightness:(a.brightness||0)/100,contrast:1+(a.contrast||0)/100,saturation:1+(a.saturation||0)/100,sharpness:(a.sharpen||0)/40,denoise:Math.round((a.denoise||0)/50),illumination:(a.shadow||0)/100,auto_levels:a.preset==='auto',exposure:(a.exposure||0)/100,gamma:(a.gamma??100)/100,temperature:(a.temperature||0)/100,tint:(a.tint||0)/100,highlights:(a.highlights||0)/100,shadows:(a.shadows||0)/100},
     filter:a.preset==='bw'?'black_white':a.preset==='grayscale'?'grayscale':a.preset==='color'||a.preset==='auto'?'color':'original'
-  },width,height,maxPixels);
+  };
+  return {settings:budgetPipeline(settings,width,height,maxPixels),logicalSize:pipelineDimensions(settings,width,height).output};
 }
 export function rotatePoint([x,y],quarterTurns) {for(let i=0;i<((quarterTurns%4)+4)%4;i++) [x,y]=[1-y,x];return [x,y];}
 export function rotatePage(page,degrees) {

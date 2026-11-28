@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {createCanvas, loadImage} from '@napi-rs/canvas';
 import {PDFDocument, PDFName, PDFDict, PDFRawStream} from 'pdf-lib';
+import {newPage,pipelineFor} from '../web/lib/model.js';
+import {pipelineDimensions} from '../web/lib/processing-geometry.js';
 
 // These tests exercise the generated web bindings and real Wasm binary. Core
 // CI can report a clear skip before building; browser CI sets
@@ -130,6 +132,29 @@ test('malformed image data and recipes cross the boundary as useful JavaScript E
   ]) {
     assert.throws(operation, error => error instanceof Error && message.test(error.message));
   }
+});
+
+test('browser budgets match actual Wasm rotation extents and preserve all four crop corners',()=>{
+  const width=200,height=80,pixels=new Uint8Array(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+    const i=(y*width+x)*4;pixels[i]=x;pixels[i+1]=y;pixels[i+2]=91;pixels[i+3]=255;
+  }
+  const page=newPage('budget-fixture','Budget fixture',width,height);
+  const corners=[[20,10],[180,5],[170,75],[10,70]];
+  page.crop=corners.map(([x,y])=>[x/(width-1),y/(height-1)]);
+  const recipe=pipelineFor(page,width,height,2000),corrected=runImage(recipe,pixels,width,height);
+  assert.ok(corrected.width*corrected.height<=2000);
+  const positions=[[0,0],[corrected.width-1,0],[corrected.width-1,corrected.height-1],[0,corrected.height-1]];
+  for(let i=0;i<4;i++){
+    const [x,y]=positions[i],offset=(y*corrected.width+x)*4;
+    assert.ok(Math.abs(corrected.pixels[offset]-corners[i][0])<=1,`corner ${i} x`);
+    assert.ok(Math.abs(corrected.pixels[offset+1]-corners[i][1])<=1,`corner ${i} y`);
+  }
+  page.crop=null;page.adjustments.deskew=-15;page.rotation=90;
+  const rotatedRecipe=pipelineFor(page,width,height,2000),rotated=runImage(rotatedRecipe,pixels,width,height);
+  assert.equal(rotatedRecipe.quad,null);
+  assert.deepEqual([rotated.width,rotated.height],pipelineDimensions(rotatedRecipe,width,height).output);
+  assert.ok(rotated.width*rotated.height<=2000);
 });
 
 test('PdfComposer emits a readable two-page PDF with lossless JPEG pass-through and metadata', async () => {
