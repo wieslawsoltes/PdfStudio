@@ -1,0 +1,26 @@
+import {StudioController} from './lib/controller.js';
+import {installCommands} from './lib/commands.js';
+
+/** Browser capabilities adapter. Every visible editor control is rendered by FerroUI. */
+export async function setupHost(runtime){
+  const studio=new StudioController(runtime);
+  function picker(accept,multiple){const input=document.createElement('input');input.type='file';input.accept=accept;input.multiple=multiple;input.hidden=true;document.body.append(input);return input;}
+  const files=picker('image/*,application/pdf,.pdfstudio',true),project=picker('.pdfstudio,application/zip',false);
+  const dispatch=installCommands(studio,{files,project});
+  files.addEventListener('change',()=>{const picked=[...files.files];files.value='';if(picked.length)void studio.run('Importing files…',()=>studio.importFiles(picked));});
+  project.addEventListener('change',()=>{const picked=project.files[0];project.value='';if(picked)void studio.run('Opening project…',()=>studio.openProject(picked));});
+  window.addEventListener('dragover',event=>{event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect='copy';});
+  window.addEventListener('drop',event=>{event.preventDefault();if(event.dataTransfer?.files.length&&!studio.busy)void studio.run('Importing dropped files…',()=>studio.importFiles([...event.dataTransfer.files]));});
+  window.addEventListener('paste',event=>{const images=[...(event.clipboardData?.items||[])].filter(item=>item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);if(images.length&&!studio.busy){event.preventDefault();void studio.run('Importing clipboard image…',()=>studio.importFiles(images));}});
+  window.addEventListener('keydown',event=>{
+    const modifier=event.ctrlKey||event.metaKey;
+    if(modifier){const key=event.key.toLowerCase();const command=key==='o'?'import':key==='s'?'save-project':key==='e'?'export':key==='z'?(event.shiftKey?'redo':'undo'):key==='y'?'redo':null;if(command){event.preventDefault();dispatch({type:command});}}
+    if(event.key==='Escape'){if(studio.cameraOpen)dispatch({type:'camera-close'});else if(studio.tool==='crop')dispatch({type:'crop-cancel'});}
+  });
+  window.addEventListener('pagehide',()=>studio.camera.stop());
+  document.addEventListener('visibilitychange',()=>{if(document.hidden&&studio.cameraOpen){studio.camera.stop();studio.cameraOpen=false;studio.status='Camera stopped while the app was in the background';studio.publish();}});
+  const host={dispatch,ready:()=>studio.ready(),snapshot:()=>studio.snapshot()};
+  // Exposed for application integrations and deterministic end-to-end testing.
+  globalThis.pdfStudioHost=host;
+  return host;
+}

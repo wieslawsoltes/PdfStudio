@@ -1,0 +1,15 @@
+[package]
+name = "pdf-studio-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pdf-studio-imaging = { path = "../pdf-studio-imaging" }
+pdf-studio-document = { path = "../pdf-studio-document" }
+wasm-bindgen = "=0.2.129"
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
