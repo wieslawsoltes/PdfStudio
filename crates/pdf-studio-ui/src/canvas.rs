@@ -266,7 +266,7 @@ impl DocumentCanvas {
         self.invalidate_visual();
     }
 
-    fn image_rect(&self) -> Option<Rect> {
+    pub(crate) fn image_rect(&self) -> Option<Rect> {
         let size = self.image.borrow().as_ref()?.size();
         let bounds = self.bounds();
         let fit = ((bounds.width - 48.0).max(1.0) / size.width)

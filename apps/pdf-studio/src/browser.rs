@@ -149,6 +149,19 @@ fn top_level() -> Option<Ref<TopLevel>> {
         .top_level()
 }
 
+/// Displayed page bounds in viewport coordinates, for embedding and real input
+/// automation. Reading this never changes selection, view state or the document.
+#[wasm_bindgen(js_name = studioImageBounds)]
+pub fn image_bounds() -> String {
+    top_level()
+        .and_then(|top| pdf_studio_ui::image_bounds(&top))
+        .map(|rect| {
+            serde_json::json!({"x":rect.x,"y":rect.y,"width":rect.width,"height":rect.height})
+                .to_string()
+        })
+        .unwrap_or_else(|| "null".into())
+}
+
 /// Real retained-control bounds for keyboard/pointer accessibility and end-to-end tests.
 #[wasm_bindgen(js_name = studioLayout)]
 pub fn layout() -> String {

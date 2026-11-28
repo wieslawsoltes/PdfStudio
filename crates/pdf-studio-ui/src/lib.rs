@@ -14,7 +14,7 @@ mod widgets;
 use ferroui_base::media::imaging::Bitmap;
 use ferroui_base::media::IImage;
 use ferroui_base::platform::{AlphaFormat, PixelFormat};
-use ferroui_base::{PixelSize, Ref, Vector, WeakRef};
+use ferroui_base::{PixelSize, Point, Rect, Ref, Vector, Visual, WeakRef};
 use ferroui_controls::Control;
 use ferroui_view::{ComponentHost, Signal};
 use serde_json::Value;
@@ -58,6 +58,21 @@ pub fn create_view() -> Ref<Control> {
 
 pub fn snapshot() -> UiSnapshot {
     SNAPSHOT.with(|state| state.borrow().clone())
+}
+
+/// The actual displayed image rectangle in the supplied visual root's CSS
+/// coordinate system, including fit, zoom and pan. Hidden/empty canvases return
+/// None; callers never need to infer the processed aspect from source metadata.
+pub fn image_bounds(root: &Visual) -> Option<Rect> {
+    CANVAS.with(|slot| {
+        let canvas = slot.borrow().as_ref()?.upgrade()?;
+        if !canvas.is_effectively_visible() {
+            return None;
+        }
+        let rect = canvas.image_rect()?;
+        let origin = canvas.translate_point(Point::new(rect.x, rect.y), root)?;
+        Some(Rect::new(origin.x, origin.y, rect.width, rect.height))
+    })
 }
 
 /// Applies one complete host snapshot. Image buffers are sent separately to avoid base64 copies.
