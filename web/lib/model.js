@@ -1,4 +1,9 @@
-import { validateAnnotations, normalizeAnnotations, rotateAnnotation } from './annotations.js';
+import {
+  validateAnnotations,
+  normalizeAnnotations,
+  normalizeReviewIdentities,
+  rotateAnnotation,
+} from './annotations.js';
 
 /** Persistent, image-free document model. Original blobs live in AssetStore. */
 import { budgetPipeline, pipelineDimensions } from './processing-geometry.js';
@@ -267,6 +272,7 @@ export function validateDocument(value) {
       throw new Error('Invalid imported PDF coordinate transform.');
     if (!Array.isArray(p.ocr)) throw new Error('Invalid recognized text.');
   }
+  normalizeReviewIdentities(value.pages);
   value.title = String(value.title || 'Untitled document').slice(0, 250);
   value.export = { ...DEFAULT_EXPORT, ...value.export };
   for (const [key, choices] of Object.entries({

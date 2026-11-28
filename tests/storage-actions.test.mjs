@@ -91,3 +91,25 @@ test('save picker starts synchronously and cancellation while packing never star
   assert.equal(wrote, false);
   assert.equal(studio.storageSaveOperation, null);
 });
+
+test('rename and move retain the editable project binding while delete releases it', async () => {
+  const { studio, storage, provider } = await setup();
+  const first = await saveToStorage(studio, 'project');
+  await dispatchStorage(studio, {
+    type: 'storage-rename',
+    id: first.id,
+    name: 'Renamed.pdfstudio',
+  });
+  const renamed = await saveToStorage(studio, 'project');
+  assert.equal(renamed.id, first.id);
+  assert.equal(renamed.name, 'Renamed.pdfstudio');
+  const folder = await storage.createFolder('Reviews');
+  await dispatchStorage(studio, { type: 'storage-move', id: first.id, parentId: folder.id });
+  await storage.openFolder(folder.id);
+  const moved = await saveToStorage(studio, 'project');
+  assert.equal(moved.id, first.id);
+  assert.equal(moved.parentId, folder.id);
+  await dispatchStorage(studio, { type: 'storage-delete', id: first.id });
+  assert.equal(studio.documentLocations.get(studio.document.id).project, undefined);
+  await assert.rejects(provider.metadata(first.id), (error) => error.kind === 'not_found');
+});

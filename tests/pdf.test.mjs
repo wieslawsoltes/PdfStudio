@@ -680,3 +680,38 @@ test('native import retains originals and removes deleted imported appearances w
   assert.equal(flatParsed.getPage(0).node.Annots()?.size() || 0, 0);
   assert.match(await textOf(flat), /DELETE_THIS_REVIEW/);
 });
+
+test('duplicate native PDF names are normalized before review validation while reply references stay attached', async () => {
+  const { readNativeAnnotations } = await import('../web/lib/pdf-annotations.js');
+  const pdf = await PDFDocument.create(),
+    page = pdf.addPage([200, 300]);
+  const record = (x, contents, extra = {}) =>
+    pdf.context.register(
+      pdf.context.obj({
+        Type: 'Annot',
+        Subtype: 'Text',
+        Rect: [x, 200, x + 20, 220],
+        NM: PDFHexString.fromText('duplicate-name'),
+        Contents: PDFHexString.fromText(contents),
+        ...extra,
+      }),
+    );
+  const a = record(20, 'First'),
+    b = record(70, 'Second'),
+    reply = record(20, 'Reply', { IRT: a, RT: 'R' });
+  page.node.set(PDFName.of('Annots'), pdf.context.obj([a, b, reply]));
+  const result = readNativeAnnotations(page, {
+    width: 200,
+    height: 300,
+    transform: [1, 0, 0, -1, 0, 300],
+    convertToViewportPoint: (x, y) => [x, 300 - y],
+  });
+  assert.equal(result.annotations.length, 2);
+  const [first, second] = result.annotations;
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.replies.length, 1);
+  assert.notEqual(first.replies[0].id, first.id);
+  assert.notEqual(first.replies[0].id, second.id);
+  assert.equal(first.replies[0].inReplyTo, first.id);
+  assert.equal(result.importedIds.length, 3);
+});

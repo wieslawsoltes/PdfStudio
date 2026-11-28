@@ -259,3 +259,40 @@ test('rotated note bounds enclose the painted icon and multi-stroke ink transfor
   assert.ok(Math.abs(rotatedInk.paths[1][1][0] - 0.2) < 1e-12);
   assert.equal(rotatedInk.paths[1][1][1], 0.7);
 });
+
+test('legacy page copies and repeated PDF imports rekey review identities without changing provenance or locks', async () => {
+  const { createAnnotation, addReply, normalizeReviewIdentities } = await import(
+    '../web/lib/annotations.js'
+  );
+  const annotation = addReply(
+    createAnnotation('note', { point: [0.2, 0.3], locked: true, sourceAnnotationId: '18 0 R' }),
+    'Existing reply',
+  );
+  const doc = newDocument();
+  const first = newPage('source-one', 'First', 600, 800, { annotations: [annotation] });
+  const second = newPage('source-two', 'Legacy copy', 600, 800, {
+    annotations: [structuredClone(annotation)],
+  });
+  doc.pages = [first, second];
+  validateDocument(doc);
+  const [a, b] = doc.pages.map((p) => p.annotations[0]);
+  assert.equal(a.id, annotation.id);
+  assert.notEqual(b.id, a.id);
+  assert.notEqual(b.replies[0].id, a.replies[0].id);
+  assert.equal(b.replies[0].inReplyTo, b.id);
+  assert.equal(b.locked, true);
+  assert.equal(b.createdAt, a.createdAt);
+  assert.equal(b.sourceAnnotationId, '18 0 R');
+  const saved = structuredClone(doc);
+  validateDocument(doc);
+  assert.deepEqual(doc, saved);
+  const imported = [
+    newPage('another-pdf', 'Imported again', 600, 800, {
+      annotations: [structuredClone(annotation)],
+    }),
+  ];
+  normalizeReviewIdentities(imported, doc.pages);
+  assert.notEqual(imported[0].annotations[0].id, a.id);
+  assert.equal(imported[0].annotations[0].locked, true);
+  assert.deepEqual(doc, saved);
+});

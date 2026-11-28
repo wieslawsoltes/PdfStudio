@@ -14,9 +14,15 @@ export async function setupHost(runtime) {
     document.body.append(input);
     return input;
   }
-  const files = picker('image/*,application/pdf,.pdfstudio', true),
-    project = picker('.pdfstudio,application/zip', false);
-  const dispatch = installCommands(studio, { files, project });
+  const files = picker('image/*,application/pdf,.pdfstudio,.xfdf', true),
+    project = picker('.pdfstudio,application/zip', false),
+    comments = picker('.xfdf,application/vnd.adobe.xfdf', false);
+  const dispatch = installCommands(studio, { files, project, comments });
+  comments.addEventListener('change', () => {
+    const picked = comments.files[0];
+    comments.value = '';
+    if (picked) void studio.run('Importing review comments…', () => studio.importComments(picked));
+  });
   files.addEventListener('change', () => {
     const picked = [...files.files];
     files.value = '';

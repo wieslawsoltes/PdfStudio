@@ -82,6 +82,11 @@ export function installCommands(studio, pickers) {
         case 'open-project':
           pickers.project.click();
           return;
+        case 'comments-import':
+          pickers.comments.click();
+          return;
+        case 'comments-export':
+          return studio.run('Exporting comments…', () => studio.exportComments());
         case 'save-project':
           return studio.run('Saving project…', () => studio.saveProject());
         case 'export':

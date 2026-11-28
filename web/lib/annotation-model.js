@@ -232,6 +232,39 @@ export function normalizeAnnotations(values, options) {
   return result;
 }
 
+/** Reconcile identities when combining documents or restoring legacy page copies.
+ * Only collisions are rekeyed. Source references, locks and provenance remain intact.
+ */
+export function normalizeReviewIdentities(pages, existingPages = []) {
+  const used = new Set(
+    existingPages
+      .flatMap((page) =>
+        (page.annotations || []).flatMap((a) => [a.id, ...(a.replies || []).map((r) => r.id)]),
+      )
+      .filter(Boolean),
+  );
+  for (const page of pages) {
+    page.annotations = page.annotations.map((value) => {
+      let annotation = normalizeAnnotation(value);
+      const identities = [annotation.id, ...(annotation.replies || []).map((r) => r.id)];
+      if (identities.some((id) => used.has(id))) {
+        const replacements = new Map(identities.map((id) => [id, crypto.randomUUID()]));
+        annotation.id = replacements.get(annotation.id);
+        annotation.replies = annotation.replies.map((reply) => ({
+          ...reply,
+          id: replacements.get(reply.id),
+          inReplyTo: replacements.get(reply.inReplyTo) || annotation.id,
+        }));
+      }
+      used.add(annotation.id);
+      for (const reply of annotation.replies || []) used.add(reply.id);
+      return annotation;
+    });
+    validateAnnotations(page.annotations);
+  }
+  return pages;
+}
+
 export function createAnnotation(kind, geometry = {}, options = {}) {
   const annotation = {
     kind,

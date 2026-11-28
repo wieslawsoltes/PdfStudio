@@ -16,6 +16,15 @@ function remember(studio, documentId, kind, item) {
   while (studio.documentLocations.size > 30)
     studio.documentLocations.delete(studio.documentLocations.keys().next().value);
 }
+function updateBindings(studio, providerId, id, item) {
+  for (const locations of studio.documentLocations?.values() || []) {
+    for (const [kind, bound] of Object.entries(locations)) {
+      if (bound.providerId !== providerId || bound.id !== id) continue;
+      if (item) locations[kind] = { ...bound, ...item };
+      else delete locations[kind];
+    }
+  }
+}
 
 export async function saveToStorage(studio, kind, options = {}) {
   const storage = studio.storage,
@@ -97,6 +106,8 @@ export function dispatchStorage(studio, command) {
         tenant: command.tenant,
         ...(command.redirectUri ? { redirectUri: command.redirectUri } : {}),
       });
+      studio.error = null;
+      studio.publish();
       return;
     case 'storage-select-provider':
     case 'storage-provider':
@@ -140,11 +151,21 @@ export function dispatchStorage(studio, command) {
     case 'storage-create-folder':
       return run('Creating folder…', () => storage.createFolder(command.name || value));
     case 'storage-rename':
-      return run('Renaming file…', () => storage.rename(id, command.name || value));
+      return run('Renaming file…', async () => {
+        const providerId = storage.activeProvider;
+        updateBindings(studio, providerId, id, await storage.rename(id, command.name || value));
+      });
     case 'storage-move':
-      return run('Moving file…', () => storage.move(id, command.parentId));
+      return run('Moving file…', async () => {
+        const providerId = storage.activeProvider;
+        updateBindings(studio, providerId, id, await storage.move(id, command.parentId));
+      });
     case 'storage-delete':
-      return run('Deleting file…', () => storage.delete(id));
+      return run('Deleting file…', async () => {
+        const providerId = storage.activeProvider;
+        await storage.delete(id);
+        updateBindings(studio, providerId, id, null);
+      });
     case 'storage-save-project':
       return run('Preparing editable project…', () => saveToStorage(studio, 'project', command));
     case 'storage-save-pdf':

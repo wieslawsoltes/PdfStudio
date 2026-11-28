@@ -695,6 +695,22 @@ export function readNativeAnnotations(page, viewport) {
     byReference = new Map(),
     replies = [];
   if (!array) return { annotations, importedIds, warnings };
+  const usedIdentities = new Set();
+  const identity = (candidate, reference) => {
+    let value = candidate;
+    if (
+      !value ||
+      value.length > 200 ||
+      /[\u0000-\u001f\u007f]/u.test(value) ||
+      usedIdentities.has(value)
+    ) {
+      value = `pdf:${reference}`;
+      let suffix = 0;
+      while (usedIdentities.has(value)) value = `pdf:${reference}:${++suffix}`;
+    }
+    usedIdentities.add(value);
+    return value;
+  };
   const scale = Math.hypot(viewport.transform[0], viewport.transform[1]),
     toPoint = (p) => {
       const q = viewport.convertToViewportPoint(...p);
@@ -732,7 +748,7 @@ export function readNativeAnnotations(page, viewport) {
       const geometry = ownGeometry(dict, rect),
         border = lookup(dict, 'BS'),
         flags = numeric(dict, 'F'),
-        rawId = string(dict, 'NM') || `pdf:${refId}`;
+        rawId = identity(string(dict, 'NM'), refId);
       if (subtype === 'Stamp' && !geometry && lookup(dict, 'AP'))
         throw new Error('custom stamp artwork is preserved in the original PDF');
       const a = {
@@ -839,7 +855,7 @@ export function readNativeAnnotations(page, viewport) {
         parent.status = Object.keys(STATUS).find((key) => STATUS[key] === state) || 'none';
         if (state === 'Completed') parent.resolved = true;
       } else {
-        const id = string(reply.dict, 'NM') || `pdf:${reply.refId}`,
+        const id = identity(string(reply.dict, 'NM'), reply.refId),
           parentReply = parent.replies.find((value) => value.sourceAnnotationId === reply.parent);
         parent.replies.push({
           id,

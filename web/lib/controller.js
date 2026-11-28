@@ -15,7 +15,12 @@ import { Processor } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
 import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
-import { paintAnnotations, hasRedactions, annotationBounds } from './annotations.js';
+import {
+  paintAnnotations,
+  hasRedactions,
+  annotationBounds,
+  normalizeReviewIdentities,
+} from './annotations.js';
 import { StorageManager } from './storage-providers/index.js';
 import {
   scanAdjustments,
@@ -24,6 +29,7 @@ import {
   cropRatio,
   reliableSkew,
 } from './scan-workflow.js';
+import { exportXfdf, importXfdf, mergeXfdf } from './xfdf.js';
 
 export class StudioController {
   constructor(runtime) {
@@ -380,6 +386,12 @@ export class StudioController {
   };
   async importFiles(files) {
     files = [...files];
+    if (files.some((file) => /\.xfdf$/i.test(file.name || ''))) {
+      if (files.length !== 1)
+        throw new Error('Import a comment file on its own into the open document.');
+      await this.importComments(files[0]);
+      return;
+    }
     const projects = files.filter((file) => /\.pdfstudio$/i.test(file.name || ''));
     if (projects.length) {
       if (files.length !== 1)
@@ -433,6 +445,7 @@ export class StudioController {
       }
     }
     if (imported.length) {
+      normalizeReviewIdentities(imported, this.document.pages);
       this.change(
         'Import pages',
         (doc) => {
@@ -739,5 +752,27 @@ export class StudioController {
     this.status = document.pages.some(hasRedactions)
       ? 'Saved editable project; original content and redactions remain reversible'
       : 'Saved project with original images and reversible edits';
+  }
+  async importComments(file) {
+    if (!this.document.pages.length)
+      throw new Error('Open the matching PDF or project before importing comments.');
+    if (file.size > 16 * 1024 * 1024) throw new Error('Comment files are limited to 16 MB.');
+    const result = importXfdf(await file.text(), this.document);
+    const candidate = mergeXfdf(this.document, result);
+    const count = result.pages.reduce((total, page) => total + page.annotations.length, 0);
+    this.change('Import review comments', (doc) => {
+      doc.pages = candidate.pages;
+    });
+    this.status = `Imported ${count} annotation${count === 1 ? '' : 's'}${result.warnings.length ? ` · ${result.warnings.join(' ')}` : ''}`;
+    void this.refreshThumbnails();
+  }
+  exportComments() {
+    const xml = exportXfdf(this.document, { filename: `${safeFilename(this.document.title)}.pdf` });
+    download(
+      new Blob([xml], { type: 'application/vnd.adobe.xfdf' }),
+      `${safeFilename(this.document.title)}.xfdf`,
+    );
+    this.status = 'Exported editable comments as XFDF';
+    this.publish();
   }
 }
