@@ -5,7 +5,9 @@
 //! native vision dependencies, or machine-learning model downloads.
 #![forbid(unsafe_code)]
 
+mod analysis;
 mod detection;
+mod enhancement;
 mod filters;
 mod geometry;
 mod image;
@@ -13,7 +15,9 @@ mod mesh;
 mod pipeline;
 mod skew;
 
+pub use analysis::{ScanAnalysis, ScanOptions, ScanQuality, analyze_scan};
 pub use detection::{DetectionOptions, DocumentDetection, detect_document};
+pub use enhancement::{balance_paper, local_contrast};
 pub use filters::{
     Adjustments, FilterMode, SauvolaOptions, adjust, normalize_illumination, sauvola,
 };

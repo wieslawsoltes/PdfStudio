@@ -1,7 +1,7 @@
 use crate::{js_error, parse_json, MAX_SETTINGS_BYTES};
 use pdf_studio_imaging::{
-    detect_document, estimate_skew, process, DetectionOptions, ImageError, PipelineSettings,
-    RgbaImage, MAX_DIMENSION, MAX_PIXELS,
+    analyze_scan, detect_document, estimate_skew, process, DetectionOptions, ImageError,
+    PipelineSettings, RgbaImage, ScanOptions, MAX_DIMENSION, MAX_PIXELS,
 };
 use wasm_bindgen::prelude::*;
 
@@ -40,6 +40,14 @@ pub fn detect(rgba: &[u8], width: u32, height: u32, options: &str) -> Result<Str
 pub fn skew(rgba: &[u8], width: u32, height: u32, max_degrees: f64) -> Result<String, JsValue> {
     let image = rgba_image(rgba, width, height)?;
     let result = estimate_skew(&image, max_degrees).map_err(js_error)?;
+    serde_json::to_string(&result).map_err(js_error)
+}
+
+#[wasm_bindgen]
+pub fn analyze(rgba: &[u8], width: u32, height: u32, options: &str) -> Result<String, JsValue> {
+    let options: ScanOptions = parse_json(options, MAX_SETTINGS_BYTES, "scan analysis options")?;
+    let image = rgba_image(rgba, width, height)?;
+    let result = analyze_scan(&image, &options).map_err(js_error)?;
     serde_json::to_string(&result).map_err(js_error)
 }
 

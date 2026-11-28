@@ -5,7 +5,7 @@ mod composer;
 mod imaging;
 
 pub use composer::PdfComposer;
-pub use imaging::{detect, process_image, skew, ProcessedImage};
+pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
 
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;

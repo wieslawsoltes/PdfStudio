@@ -27,6 +27,10 @@ pub struct Adjustments {
     pub denoise: u8,
     pub illumination: f32,
     pub auto_levels: bool,
+    /// Blend of bounded luminance CLAHE, 0 preserves the existing recipe.
+    pub local_contrast: f32,
+    /// Strength of robust bright-paper white balancing.
+    pub white_balance: f32,
 }
 
 impl Default for Adjustments {
@@ -45,6 +49,8 @@ impl Default for Adjustments {
             denoise: 0,
             illumination: 0.0,
             auto_levels: false,
+            local_contrast: 0.0,
+            white_balance: 0.0,
         }
     }
 }
@@ -63,6 +69,8 @@ impl Adjustments {
             ("highlights", self.highlights, -1.0, 1.0),
             ("sharpness", self.sharpness, 0.0, 3.0),
             ("illumination", self.illumination, 0.0, 1.0),
+            ("local_contrast", self.local_contrast, 0.0, 1.0),
+            ("white_balance", self.white_balance, 0.0, 1.0),
         ] {
             if !v.is_finite() || v < min || v > max {
                 return Err(ImageError::InvalidParameter(name));
@@ -273,8 +281,14 @@ pub fn adjust(
     for _ in 0..settings.denoise {
         result = median3(&result)?;
     }
+    if settings.white_balance > 0.0 {
+        result = crate::enhancement::balance_paper(&result, settings.white_balance)?;
+    }
     if settings.illumination > 0.0 {
         result = normalize_illumination(&result, settings.illumination)?;
+    }
+    if settings.local_contrast > 0.0 {
+        result = crate::enhancement::local_contrast(&result, settings.local_contrast)?;
     }
     let (black, white) = if settings.auto_levels {
         let gray = result.gray();
