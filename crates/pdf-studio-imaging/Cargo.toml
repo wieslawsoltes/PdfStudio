@@ -1,0 +1,13 @@
+[package]
+name = "pdf-studio-imaging"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Portable document boundary detection, perspective correction, and photographic scan processing"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+

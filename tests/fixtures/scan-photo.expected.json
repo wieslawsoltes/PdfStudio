@@ -1,0 +1,49 @@
+{
+  "description": "Authored text document photographed with perspective, lighting gradient, warm cast, desk texture, and a cast shadow.",
+  "width": 1100,
+  "height": 850,
+  "corners": [
+    {
+      "x": 218.0,
+      "y": 67.0
+    },
+    {
+      "x": 881.0,
+      "y": 126.0
+    },
+    {
+      "x": 839.0,
+      "y": 795.0
+    },
+    {
+      "x": 137.0,
+      "y": 715.0
+    }
+  ],
+  "normalized_corners": [
+    {
+      "x": 0.19836214740673339,
+      "y": 0.07891637220259129
+    },
+    {
+      "x": 0.8016378525932666,
+      "y": 0.14840989399293286
+    },
+    {
+      "x": 0.7634212920837125,
+      "y": 0.9363957597173145
+    },
+    {
+      "x": 0.12465878070973613,
+      "y": 0.8421672555948174
+    }
+  ],
+  "expected_text": [
+    "PDF STUDIO",
+    "Quarterly project brief",
+    "Reference PS-2026-011",
+    "Perspective correction"
+  ],
+  "automated_corner_tolerance_pixels": 10,
+  "license": "MIT; all visual content authored for PdfStudio"
+}
