@@ -273,7 +273,7 @@ export class SystemFilesProvider {
       const input = this.document.createElement('input');
       input.type = 'file';
       input.multiple = true;
-      input.accept = '.pdf,.pdfstudio,image/*';
+      input.accept = '.pdf,.pdfstudio,.xfdf,image/*';
       input.hidden = true;
       let settled = false;
       const finish = (error) => {

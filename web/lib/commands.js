@@ -298,6 +298,7 @@ export function installCommands(studio, pickers) {
           if (validQuad(command.points)) studio.draftCrop = command.points;
           return;
         case 'crop-reset':
+          if (!studio.page) return;
           studio.draftCrop = [
             [0, 0],
             [1, 0],
@@ -310,6 +311,7 @@ export function installCommands(studio, pickers) {
           studio.scheduleRender();
           return;
         case 'crop-margin':
+          if (!studio.page) return;
           studio.draftCrop = cropMargin(
             studio.draftCrop ||
               studio.page?.crop || [
@@ -548,6 +550,8 @@ export function installCommands(studio, pickers) {
           return annotationDefaults(studio, key, value);
         case 'remove-annotations':
           edit('Remove annotations', (p) => {
+            if (p.annotations.some((annotation) => annotation.locked))
+              throw new Error('Unlock all annotations before clearing this page.');
             p.annotations = [];
           });
           return;

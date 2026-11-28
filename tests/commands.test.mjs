@@ -326,6 +326,9 @@ test('cross-page review selection, edits, replies, resolution and deletion share
   assert.equal(studio.snapshot().comments[0].replies[0].author, 'Reviewer');
   assert.equal(studio.snapshot().comments[0].resolved, true);
   dispatch({ type: 'annotation-update', id, patch: { locked: true } });
+  dispatch({ type: 'remove-annotations' });
+  assert.match(events.errors.at(-1).message, /Unlock/);
+  assert.equal(studio.page.annotations.length, 1);
   dispatch({ type: 'annotation-delete', id });
   assert.match(events.errors.at(-1).message, /Unlock/);
   assert.equal(studio.page.annotations.length, 1);
