@@ -9,5 +9,5 @@ export class Processor {
     const task=this.serial.then(run,run);this.serial=task.catch(()=>{});return task;
   }
   ready(){return this.call('ready');}
-  close(){this.worker.terminate();for(const item of this.pending.values())item.reject(new Error('Processing cancelled.'));this.pending.clear();}
+  close(){this.failure=new Error('Processing cancelled.');this.worker.terminate();for(const item of this.pending.values())item.reject(this.failure);this.pending.clear();}
 }
