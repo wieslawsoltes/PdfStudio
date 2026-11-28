@@ -4,7 +4,7 @@ import {decodeImage,makeCanvas,canvasBlob,thumbnail,imageDataCanvas} from './ima
 import {Processor} from './processor.js';
 import {Camera} from './camera.js';
 import {OcrEngine} from './ocr.js';
-import {importPdf,assemblePdf} from './pdf.js';
+import {importPdf,assemblePdf,rasterizePdfPage} from './pdf.js';
 import {paintAnnotations,hasRedactions} from './annotations.js';
 
 export class StudioController {
@@ -117,8 +117,21 @@ export class StudioController {
   }
   async exportPdf(selectedOnly=false){
     const document=clone(this.document);if(selectedOnly)document.pages=document.pages.filter(p=>this.selection.has(p.id));
-    const blob=await assemblePdf(document,this.assets,page=>this.processed(page),this.progressUpdate);download(blob,`${safeFilename(document.title)}${selectedOnly?'-selected':''}.pdf`);this.status=`Exported ${document.pages.length} page${document.pages.length===1?'':'s'} · ${(blob.size/1024/1024).toFixed(2)} MB`;
+    const blob=await assemblePdf(document,this.assets,async page=>{
+      const image=page.pdfSourceId?await rasterizePdfPage(page,this.assets,document.export.dpi):await decodeImage(await this.assets.get(page.sourceId));
+      const output=await this.processor.call('process',image,pipelineFor(page,image.width,image.height));
+      const odd=page.rotation%180!==0;
+      if(image.natural){
+        output.physicalWidth=output.width*(odd?image.natural.height/image.height:image.natural.width/image.width);
+        output.physicalHeight=output.height*(odd?image.natural.width/image.width:image.natural.height/image.height);
+      }else{
+        const sourceScale=Math.min(image.originalWidth/image.width,image.originalHeight/image.height);
+        output.physicalWidth=output.width*sourceScale*72/document.export.dpi;
+        output.physicalHeight=output.height*sourceScale*72/document.export.dpi;
+      }
+      return output;
+    },this.progressUpdate);download(blob,`${safeFilename(document.title)}${selectedOnly?'-selected':''}.pdf`);this.status=`Exported ${document.pages.length} page${document.pages.length===1?'':'s'} · ${(blob.size/1024/1024).toFixed(2)} MB`;
   }
-  async exportImage(){if(!this.page)return;const image=paintAnnotations(await this.processed(this.page),this.page.annotations);download(await canvasBlob(imageDataCanvas(image)),`${safeFilename(this.page.name)}.png`);this.status='Exported processed page as PNG';}
-  async saveProject(){download(await this.assets.pack(this.document),`${safeFilename(this.document.title)}.pdfstudio`);this.status='Saved project with original images and reversible edits';}
+  async exportImage(){if(!this.page)return;const page=clone(this.page),image=paintAnnotations(await this.processed(page),page.annotations),canvas=imageDataCanvas(image);try{download(await canvasBlob(canvas),`${safeFilename(page.name)}.png`);}finally{canvas.width=canvas.height=1;}this.status='Exported processed page as PNG';}
+  async saveProject(){const document=clone(this.document);download(await this.assets.pack(document),`${safeFilename(document.title)}.pdfstudio`);this.status=document.pages.some(hasRedactions)?'Saved editable project; original content and redactions remain reversible':'Saved project with original images and reversible edits';}
 }
