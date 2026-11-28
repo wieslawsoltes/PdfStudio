@@ -60,6 +60,8 @@ jobs:
           ferroui: FerroUI
       - run: rustup target add wasm32-unknown-unknown
       - run: scripts/build-web.sh
+      - name: Exercise the compiled processing engine
+        run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
         run: node FerroUI/scripts/apps/smoke-site.mjs dist
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
