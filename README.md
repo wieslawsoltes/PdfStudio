@@ -29,7 +29,7 @@ Pdf Studio is a document creation workspace built with **FerroUI**, its **WinUI 
 - Page selection, multi-selection, reordering, duplication, rotation, deletion, and undo/redo.
 - Text, ink, rectangles, highlights, and pixel redaction for exported documents.
 - Optional OCR, including English, Polish, and combined English/Polish recognition, with a searchable text layer.
-- A3, A4, A5, Letter, Legal, or image-size output; orientation, margins, DPI, JPEG quality, PNG compression, metadata, watermarks, and page numbering.
+- A3, A4, A5, Letter, Legal, or image-size output; orientation, margins, DPI, JPEG quality, lossless PNG encoding, metadata, watermarks, and page numbering.
 - Export the document, selected pages, or the current processed page as PNG.
 - Preserve the vector content of imported PDF pages when image processing is not required.
 - Save a `.pdfstudio` project with original sources and editable recipes; reopen it on another device.

@@ -132,7 +132,14 @@ Images are limited to 40 million pixels, with a maximum dimension of 32,768.
 Output dimensions are checked before allocation. Detection defaults to a
 960-pixel maximum analysis dimension, bounded between 128 and 2048. Deskew uses
 at most a 700-pixel analysis dimension and 40,000 sampled foreground points.
-Original-resolution pixels are retained for the final transformation.
+The editor retains original source blobs. Raster processing uses a 24-million-
+pixel browser budget, reduced to 12 million on constrained devices. Preview
+buffers are smaller still. Geometry is planned before processing so both a
+perspective-corrected intermediate and the expanded fine-rotation output fit
+that budget; a long receipt cannot silently request a much larger destination
+than its decoded source. Final raster pixels can therefore be reduced from the
+original resolution. Imported PDF pages are rendered again from their original
+source at the selected export DPI, subject to these processing limits.
 
 Sauvola runs in linear time with `O(width)` rolling statistics, avoiding two
 full-size 64-bit integral images. Neutral recipes return pixel-identical images.
