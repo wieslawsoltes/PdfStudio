@@ -85,6 +85,60 @@ Merge replaces an annotation with the same identity, appends new identities to t
 
 The parser rejects DTD/entity declarations, malformed XML, unsupported root namespaces, non-finite coordinates, invalid page indices, duplicate incoming identities, broken threads and data beyond the 16 MiB/20,000-record bounds. Linked PDF filenames are retained as informational metadata only; no external URL, file, entity, script or attachment is fetched.
 
+## Reusable Rust review API
+
+`pdf-studio-document::review` provides the complete portable review record contract independently of FerroUI, browser APIs, file storage and network services. `ReviewAnnotation` serializes to the browser record shape: style and geometry fields are flattened into the same JSON object, with camel-case field names and kebab-case tool values. `ReviewLayer` is a versioned sidecar containing pages with stable IDs and their review records. It can be attached to another document model without replacing the existing `Document`/`Annotation` serialization.
+
+The public types include `ReviewKind`, `ReviewGeometry`, `ReviewStyle`, `ReviewReply`, `ReviewStatus`, validated `ReviewId`, `ReviewColor` and `ReviewTimestamp`, page dimensions, bounds, text layouts and explicit line-ending/border/alignment enums. Call `validate()` after deserializing untrusted JSON. Validation bounds record/path counts, coordinates, colors, scalar properties, RFC-3339 calendar dates, convex text quads, reply ancestry, and document-wide identity uniqueness. Multi-stroke ink requires the primary `points` array to equal `paths[0]`.
+
+`ReviewAnnotation` supports translation, affine resizing, page quarter-turns, bounds, shape hit testing, text layout, reply insertion/removal, resolution and duplication with host-supplied fresh identities. `ReviewLayer::apply` accepts serializable `ReviewCommand` operations and applies an entire batch to a detached candidate before validation and commit. Its commands cover create/update, remove, move, resize, page rotation, replies, resolution, review status, locking, duplication and stacking order. `ReviewEditor` adds bounded undo/redo; rejected operations and no-op translations do not consume history.
+
+```rust
+use pdf_studio_document::review::*;
+
+fn review_example() -> ReviewResult<ReviewEditor> {
+    let at = ReviewTimestamp::new("2026-11-28T12:00:00Z")?;
+    let page = ReviewId::new("page:one")?;
+    let annotation_id = ReviewId::new("note:one")?;
+    let mut annotation = ReviewAnnotation::new(
+        annotation_id.clone(),
+        ReviewKind::Note,
+        ReviewGeometry {
+            point: Some([0.2, 0.3]),
+            ..Default::default()
+        },
+        at.clone(),
+    )?;
+    annotation.author = "Reviewer".into();
+    annotation.contents = "Check this dimension".into();
+
+    let mut editor = ReviewEditor::new(ReviewLayer::new([page.clone()])?, 100)?;
+    editor.execute(
+        ReviewCommand::Upsert { page_id: page, annotation: Box::new(annotation) },
+        at.clone(),
+    )?;
+    editor.execute(
+        ReviewCommand::Reply {
+            id: annotation_id.clone(),
+            reply: ReviewReply::new(
+                ReviewId::new("reply:one")?,
+                annotation_id,
+                "Verified against the source drawing",
+                at.clone(),
+            ),
+        },
+        at,
+    )?;
+    Ok(editor)
+}
+```
+
+The core takes timestamps and fresh IDs from the host, making operations deterministic and testable. `ReviewTextMetrics` lets native integrations supply their own shaping/font advances. `DejaVuReviewMetrics` uses deterministic glyph advances from the bundled font and matches the legacy Rust exporter; it does not claim complex-script shaping. Width/height arguments may be pixels or PDF points as long as hit-test tolerances use the same unit.
+
+Full native editable PDF appearances and XFDF encoding are currently implemented in the browser adapter described above. The reusable Rust sidecar retains every review field without silently feeding unsupported records into the older image-PDF exporter. `ReviewAnnotation::to_legacy_overlays` provides a checked, explicit flattened conversion for supported plain text, solid rectangles, axis-aligned highlights, multi-stroke ink, plain lines/polylines, underline and strikeout. It requires the processed image's actual physical placement dimensions. Unsupported appearance properties return `ReviewError::UnsupportedFlattening`; redaction always returns this error because it requires the isolated raster path. Comment bodies/thread state remain in the sidecar and are intentionally not encoded by this flattened bridge.
+
+The browser-generated `tests/fixtures/review-records.json` inside the document crate is shared by Rust and JavaScript tests. It covers all 17 tool kinds, Unicode metadata, multiple strokes and nested replies. Rust tests exercise the same record contract, strict validation, atomic failure behavior, locking, duplication, thread deletion, rotation/physical-size invariants, shape hit testing, undo/redo and a converted PDF reopened by an independent parser. The crate is checked for both the native and `wasm32-unknown-unknown` targets.
+
 ## Primary references
 
 - [PDF Association: ISO 32000-2 annotation clauses and corrections](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html), including appearance requirements and review-state replies.

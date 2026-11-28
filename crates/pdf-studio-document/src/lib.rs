@@ -10,6 +10,7 @@ pub mod export;
 mod history;
 mod layout;
 mod model;
+pub mod review;
 
 pub use annotations::*;
 pub use error::{DocumentError, Result};

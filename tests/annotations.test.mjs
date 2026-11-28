@@ -296,3 +296,20 @@ test('legacy page copies and repeated PDF imports rekey review identities withou
   assert.equal(imported[0].annotations[0].locked, true);
   assert.deepEqual(doc, saved);
 });
+
+test('shared Rust review fixture is accepted unchanged by the browser record validator', async () => {
+  const { validateAnnotations } = await import('../web/lib/annotations.js');
+  const fixture = JSON.parse(
+    await readFile(
+      new URL('../crates/pdf-studio-document/tests/fixtures/review-records.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  assert.equal(fixture.version, 1);
+  assert.equal(fixture.pages[0].annotations.length, 17);
+  for (const page of fixture.pages)
+    assert.doesNotThrow(() => validateAnnotations(page.annotations));
+  const ink = fixture.pages[0].annotations.find((a) => a.kind === 'ink');
+  assert.deepEqual(ink.paths[0], ink.points);
+  assert.equal(fixture.pages[0].annotations[0].replies[1].inReplyTo, 'reply:one');
+});

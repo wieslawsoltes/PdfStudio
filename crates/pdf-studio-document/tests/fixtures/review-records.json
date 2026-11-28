@@ -1,0 +1,608 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "page:one",
+      "annotations": [
+        {
+          "id": "annotation:note",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [
+            {
+              "id": "reply:one",
+              "author": "First reviewer",
+              "contents": "Check dimensions",
+              "createdAt": "2026-11-28T12:00:00.000Z",
+              "modifiedAt": "2026-11-28T12:00:00.000Z",
+              "inReplyTo": "annotation:note"
+            },
+            {
+              "id": "reply:two",
+              "author": "Second reviewer",
+              "contents": "Checked",
+              "createdAt": "2026-11-28T12:00:00.000Z",
+              "modifiedAt": "2026-11-28T12:00:00.000Z",
+              "inReplyTo": "reply:one"
+            }
+          ],
+          "kind": "note",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "point": [
+            0.2,
+            0.3
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:text",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "text",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "point": [
+            0.2,
+            0.3
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:text-box",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "text-box",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text",
+          "fill": "#ffffff"
+        },
+        {
+          "id": "annotation:callout",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "callout",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text",
+          "fill": "#ffffff",
+          "callout": [
+            [
+              0.12000000000000001,
+              0.65
+            ],
+            [
+              0.2,
+              0.44999999999999996
+            ]
+          ]
+        },
+        {
+          "id": "annotation:ink",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "ink",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "paths": [
+            [
+              [
+                0.2,
+                0.3
+              ],
+              [
+                0.7,
+                0.6
+              ]
+            ],
+            [
+              [
+                0.1,
+                0.2
+              ],
+              [
+                0.2,
+                0.1
+              ],
+              [
+                0.3,
+                0.2
+              ]
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:line",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "line",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:arrow",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "arrow",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text",
+          "endEnding": "open-arrow"
+        },
+        {
+          "id": "annotation:rectangle",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "rectangle",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:ellipse",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "ellipse",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:polygon",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "polygon",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.3
+            ],
+            [
+              0.5,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:polyline",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "polyline",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:highlight",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "highlight",
+          "color": "#ffd43b",
+          "opacity": 0.32,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "quads": [
+            [
+              [
+                0.2,
+                0.3
+              ],
+              [
+                0.7,
+                0.32
+              ],
+              [
+                0.7,
+                0.38
+              ],
+              [
+                0.2,
+                0.36
+              ]
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:underline",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "underline",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "quads": [
+            [
+              [
+                0.2,
+                0.3
+              ],
+              [
+                0.7,
+                0.32
+              ],
+              [
+                0.7,
+                0.38
+              ],
+              [
+                0.2,
+                0.36
+              ]
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:strikeout",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "strikeout",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "quads": [
+            [
+              [
+                0.2,
+                0.3
+              ],
+              [
+                0.7,
+                0.32
+              ],
+              [
+                0.7,
+                0.38
+              ],
+              [
+                0.2,
+                0.36
+              ]
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:squiggly",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "squiggly",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "quads": [
+            [
+              [
+                0.2,
+                0.3
+              ],
+              [
+                0.7,
+                0.32
+              ],
+              [
+                0.7,
+                0.38
+              ],
+              [
+                0.2,
+                0.36
+              ]
+            ]
+          ],
+          "text": "Editable text"
+        },
+        {
+          "id": "annotation:stamp",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "stamp",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "point": [
+            0.2,
+            0.3
+          ],
+          "text": "REVIEWED"
+        },
+        {
+          "id": "annotation:redact",
+          "author": "Wiesław",
+          "subject": "Plan review",
+          "contents": "Zażółć gęślą jaźń — review ✓",
+          "createdAt": "2026-11-28T12:00:00.000Z",
+          "modifiedAt": "2026-11-28T12:00:00.000Z",
+          "status": "none",
+          "resolved": false,
+          "locked": false,
+          "replies": [],
+          "kind": "redact",
+          "color": "#1a1a1a",
+          "opacity": 1,
+          "width": 0.003,
+          "size": 0.03,
+          "points": [
+            [
+              0.2,
+              0.3
+            ],
+            [
+              0.7,
+              0.6
+            ]
+          ],
+          "text": "Editable text"
+        }
+      ]
+    }
+  ]
+}
