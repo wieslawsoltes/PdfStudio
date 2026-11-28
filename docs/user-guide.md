@@ -24,7 +24,7 @@ Use **Auto straighten text** for residual skew or adjust fine rotation manually.
 
 Lens correction changes the coordinate system used by crop handles and edge detection. Changing lens settings clears an existing crop so you can review its corners on the corrected image.
 
-Finish crop, perspective aspect, fine rotation, and lens correction before adding annotations. Once overlays are present, changes to these geometric settings are blocked to keep their positions and redaction coverage aligned. **Remove annotations** allows geometry changes; undo can restore earlier states. Quarter-turn rotation remains available and moves annotation coordinates with the page.
+Finish crop, perspective aspect, fine rotation, and lens correction before adding annotations. Once overlays are present, changes to these geometric settings are blocked to keep their positions and redaction coverage aligned. **Remove annotations** allows geometry changes; undo can restore earlier states. Quarter-turn rotation remains available and rotates text, ink, and redactions with the page while preserving their font and stroke proportions.
 
 ## Improve image quality
 

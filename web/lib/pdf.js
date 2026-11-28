@@ -1,10 +1,11 @@
-import {PDFDocument,rgb,degrees,setTextRenderingMode,TextRenderingMode,pushGraphicsState,popGraphicsState,beginText,endText,setFontAndSize,setTextMatrix,showText,BlendMode} from 'pdf-lib';
+import {PDFDocument,rgb,degrees,setTextRenderingMode,TextRenderingMode,pushGraphicsState,popGraphicsState,beginText,endText,setFontAndSize,setTextMatrix,showText,BlendMode,setLineCap,LineCapStyle,setLineJoin,LineJoinStyle,setLineWidth,setStrokingColor,moveTo,lineTo,stroke} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import {newPage,isEdited,clamp} from './model.js';
 import {makeCanvas,canvasBlob,imageDataCanvas} from './images.js';
-import {paintAnnotations,burnRedactions,hasRedactions,validateAnnotations} from './annotations.js';
+import {paintAnnotations,burnRedactions,hasRedactions,validateAnnotations,annotationScale,annotationTextAxes} from './annotations.js';
 import {pageGeometry,exportRasterSize,resizeRaster,MAX_EXPORT_PIXELS} from './pdf-layout.js';
 import {loadVectorSource,visibleBox,nativePageSize,pageNeedsRaster,copyUriLinks} from './pdf-source.js';
+import {browserPixelBudget} from './processing-geometry.js';
 export {pageGeometry,exportRasterSize} from './pdf-layout.js';
 
 let rendererPromise;
@@ -19,7 +20,7 @@ async function openRenderedPdf(blob){
 }
 async function renderSourcePage(source,dpi){
   const natural=source.getViewport({scale:1});
-  const scale=Math.min(dpi/72,Math.sqrt(MAX_EXPORT_PIXELS/(natural.width*natural.height)));
+  const scale=Math.min(dpi/72,Math.sqrt(Math.min(MAX_EXPORT_PIXELS,browserPixelBudget())/(natural.width*natural.height)));
   const viewport=source.getViewport({scale}),canvas=makeCanvas(Math.max(1,Math.floor(viewport.width)),Math.max(1,Math.floor(viewport.height)));
   try{
     await source.render({canvasContext:canvas.getContext('2d'),canvas,viewport,background:'#fff'}).promise;
@@ -56,15 +57,26 @@ export async function rasterizePdfPage(page,assets,dpi){
 function color(hex){const match=/^#([0-9a-f]{6})$/i.exec(hex||'');const value=parseInt(match?.[1]||'1a1a1a',16);return rgb((value>>16)/255,((value>>8)&255)/255,(value&255)/255);}
 function position(g,p){return {x:g.left+p[0]*g.width,y:g.bottom+(1-p[1])*g.height};}
 function drawAnnotations(page,annotations,g,font){
+  page.pushOperators(pushGraphicsState(),setLineCap(LineCapStyle.Round),setLineJoin(LineJoinStyle.Round));
   for(const a of annotations){
-    const c=color(a.color),points=a.points||[];
-    if(a.kind==='text'){const p=position(g,a.point||[.1,.1]),size=(a.size||.03)*g.width;page.drawText(a.text||'',{...p,y:p.y-size,font,size,color:c,lineHeight:size*1.2});}
+    const c=color(a.color),points=a.points||[],basis=annotationScale(a,g.width,g.height);
+    if(a.kind==='text'){
+      const p=position(g,a.point||[.1,.1]),size=(a.size||.03)*basis,[cos,sin]=annotationTextAxes(a);
+      for(const [i,line]of(a.text||'').split(/\r\n|\r|\n/).entries()){
+        const baseline=size*(1+i*1.2);
+        page.drawText(line,{x:p.x-baseline*sin,y:p.y-baseline*cos,font,size,color:c,rotate:degrees(-(a.rotation||0))});
+      }
+    }
     else if(['highlight','rectangle'].includes(a.kind)){
       const start=position(g,points[0]),end=position(g,points.at(-1));const options={x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x),height:Math.abs(start.y-end.y)};
       if(a.kind==='highlight')page.drawRectangle({...options,color:rgb(1,.83,.23),opacity:.32,blendMode:BlendMode.Multiply});
-      else page.drawRectangle({...options,borderColor:c,borderWidth:(a.width||.003)*g.width});
-    }else for(let i=1;i<points.length;i++)page.drawLine({start:position(g,points[i-1]),end:position(g,points[i]),color:c,thickness:(a.width||.003)*g.width});
+      else page.drawRectangle({...options,borderColor:c,borderWidth:(a.width||.003)*basis});
+    }else{
+      const path=points.map(point=>position(g,point));
+      page.pushOperators(pushGraphicsState(),setStrokingColor(c),setLineWidth((a.width||.003)*basis),moveTo(path[0].x,path[0].y),...path.slice(1).map(p=>lineTo(p.x,p.y)),stroke(),popGraphicsState());
+    }
   }
+  page.pushOperators(popGraphicsState());
 }
 function drawOcr(page,words,g,font){
   if(!words?.length)return;

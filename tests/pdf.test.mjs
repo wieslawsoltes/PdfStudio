@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {createCanvas,ImageData,DOMMatrix,Path2D,GlobalFonts} from '@napi-rs/canvas';
 import {PDFDocument,PDFName,PDFDict,PDFRawStream,PDFNumber,PDFString,PDFHexString,decodePDFRawStream,rgb,degrees,StandardFonts} from 'pdf-lib';
 import {assemblePdf,importPdf,pageGeometry,exportRasterSize} from '../web/lib/pdf.js';
-import {newDocument,newPage} from '../web/lib/model.js';
+import {newDocument,newPage,rotatePage} from '../web/lib/model.js';
 import {AssetStore} from '../web/lib/storage.js';
 import {paintAnnotations,burnRedactions} from '../web/lib/annotations.js';
 
@@ -142,4 +142,35 @@ test('a redacted source cannot leak shared PDF resources through another exporte
   const output=await assemblePdf(document,assets,async()=>{calls++;return {width:300,height:400,pixels:new Uint8ClampedArray(300*400*4).fill(255)};});
   assert.equal(calls,2);const parsed=await PDFDocument.load(await output.arrayBuffer());
   assert.ok(![...parsed.context.enumerateIndirectObjects()].some(([,object])=>object instanceof PDFRawStream&&object.dict.get(PDFName.of('Subtype'))?.toString()==='/Form'));
+});
+
+test('quarter-rotated vector overlays preserve text baselines, local axes and stroke dimensions',async()=>{
+  const {source,assets}=await vectorSource({empty:true});source.annotations=[
+    {kind:'text',point:[.2,.3],text:'FIRST\nSECOND',size:.06},
+    {kind:'ink',points:[[.1,.1],[.4,.15],[.6,.1]],width:.004}
+  ];rotatePage(source,90);
+  const output=await assemblePdf(documentFor(source,{dpi:72}),assets,noRaster),pdf=await inspect(output);
+  try{
+    const page=await pdf.getPage(1),text=await page.getTextContent(),lines=text.items.filter(item=>['FIRST','SECOND'].includes(item.str));
+    assert.equal(lines.length,2);
+    const expected=[[0,-18,18,0,262,240],[0,-18,18,0,240.4,240]];
+    for(let i=0;i<2;i++)for(let j=0;j<6;j++)assert.ok(Math.abs(lines[i].transform[j]-expected[i][j])<1e-7,`${lines[i].str} transform[${j}] = ${lines[i].transform[j]}`);
+    const operators=await page.getOperatorList(),widths=operators.fnArray.flatMap((op,index)=>op===pdfjs.OPS.setLineWidth?[operators.argsArray[index][0]]:[]);
+    assert.ok(widths.some(width=>Math.abs(width-1.2)<1e-8));
+  }finally{await pdf.loadingTask.destroy();}
+});
+
+test('redacted raster export paints the same rotated text frame and stroke sizing as preview',async()=>{
+  const {source,assets}=await vectorSource({empty:true});source.annotations=[
+    {kind:'text',point:[.2,.3],text:'VISIBLE\nROTATED',size:.06},
+    {kind:'ink',points:[[.1,.1],[.4,.15]],width:.004},
+    {kind:'redact',points:[[.7,.7],[.9,.9]]}
+  ];rotatePage(source,90);
+  const prepared={width:400,height:300,pixels:new Uint8ClampedArray(400*300*4).fill(255)},expected=paintAnnotations(prepared,source.annotations);
+  const output=await assemblePdf(documentFor(source,{dpi:72}),assets,async()=>prepared),pdf=await PDFDocument.load(await output.arrayBuffer());
+  const image=[...pdf.context.enumerateIndirectObjects()].map(([,object])=>object).find(object=>object instanceof PDFRawStream&&object.dict.get(PDFName.of('Subtype'))?.toString()==='/Image');
+  assert.equal(image.dict.lookup(PDFName.of('Width'),PDFNumber).asNumber(),400);assert.equal(image.dict.lookup(PDFName.of('Height'),PDFNumber).asNumber(),300);
+  const rgb=decodePDFRawStream(image).decode();assert.equal(rgb.length,400*300*3);
+  for(let i=0,j=0;i<expected.pixels.length;i+=4,j+=3)assert.deepEqual([...rgb.subarray(j,j+3)],[...expected.pixels.subarray(i,i+3)]);
+  assert.equal(await textOf(output),'');
 });

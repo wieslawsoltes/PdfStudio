@@ -58,6 +58,13 @@ test('comparison view cannot record redaction coordinates in the wrong image geo
   dispatch({type:'tool',tool:'redact'});assert.equal(studio.compare,false);dispatch({type:'annotate',kind:'redact',points:[[.1,.1],[.3,.3]]});assert.equal(studio.page.annotations.length,1);
 });
 
+test('annotation inspector edits publish accepted values once without echo loops',()=>{
+  const {studio,dispatch,events}=editor();
+  for(const [key,value]of [['text','Published text'],['size',24],['color','#123456']]){dispatch({type:'text-option',key,value});dispatch({type:'text-option',key,value});}
+  assert.equal(events.publish,3);const state=studio.snapshot();assert.equal(state.annotationText,'Published text');assert.equal(state.annotationSize,24);assert.equal(state.annotationColor,'#123456');
+  dispatch({type:'text-option',key:'color',value:'bad'});assert.equal(events.publish,3);
+});
+
 test('batch auto deskew measures every selected page and commits all results together',async()=>{
   const {studio,dispatch}=editor(2);studio.selection=new Set(studio.document.pages.map(p=>p.id));const ids=studio.document.pages.map(p=>p.id),visited=[];
   studio.processed=async page=>{assert.equal(page.adjustments.deskew,0);visited.push(page.id);return {id:page.id};};studio.processor={call:async(_,image)=>({degrees:image.id===ids[0]?1.25:-2.5})};

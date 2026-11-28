@@ -7,6 +7,8 @@ export function validateAnnotations(annotations){
   for(const a of annotations){
     if(!a||!KINDS.has(a.kind))throw new Error('Unsupported annotation type.');
     if(a.color!=null&&!/^#[0-9a-f]{6}$/i.test(a.color))throw new Error('Invalid annotation color.');
+    if(a.sizeAxis!=null&&!['width','height'].includes(a.sizeAxis))throw new Error('Invalid annotation sizing axis.');
+    if(a.rotation!=null&&(![0,90,180,270].includes(a.rotation)||a.kind!=='text'))throw new Error('Invalid annotation text rotation.');
     if(a.width!=null&&(!Number.isFinite(a.width)||a.width<=0||a.width>1))throw new Error('Invalid annotation width.');
     if(a.kind==='text'){
       if(!normalized(a.point||[.1,.1])||typeof(a.text??'')!=='string'||(a.text?.length||0)>100000)throw new Error('Invalid text annotation.');
@@ -21,6 +23,12 @@ export function validateAnnotations(annotations){
   }
   return annotations;
 }
+
+/** Legacy overlays use width. Swapping the basis on odd turns preserves lengths. */
+export function annotationScale(annotation,width,height){return annotation.sizeAxis==='height'?height:width;}
+
+/** Clockwise text axes in a coordinate system with downward-positive y. */
+export function annotationTextAxes(annotation){return [[1,0],[0,1],[-1,0],[0,-1]][(annotation.rotation||0)/90];}
 
 /** Overwrite whole pixels without antialiasing, expanding fractional edges outwards. */
 export function burnRedactions(image,annotations){
@@ -52,11 +60,16 @@ export function paintAnnotations(image,annotations){
   try{
     const ctx=canvas.getContext('2d');ctx.putImageData(new ImageData(new Uint8ClampedArray(image.pixels),image.width,image.height),0,0);
     for(const a of visible){
-      ctx.save();ctx.strokeStyle=a.color||'#1a1a1a';ctx.fillStyle=a.color||'#1a1a1a';ctx.lineWidth=(a.width||.003)*image.width;ctx.lineJoin='round';ctx.lineCap='round';
+      const basis=annotationScale(a,image.width,image.height);
+      ctx.save();ctx.strokeStyle=a.color||'#1a1a1a';ctx.fillStyle=a.color||'#1a1a1a';ctx.lineWidth=(a.width||.003)*basis;ctx.lineJoin='round';ctx.lineCap='round';
       const points=(a.points||[]).map(([x,y])=>[x*image.width,y*image.height]);
       if(a.kind==='text'){
-        ctx.font=`${(a.size||.03)*image.width}px 'DejaVu Sans', sans-serif`;ctx.textBaseline='top';
-        const [x,y]=a.point||[.1,.1];for(const [i,line]of(a.text||'').split('\n').entries())ctx.fillText(line,x*image.width,y*image.height+i*(a.size||.03)*image.width*1.2);
+        const size=(a.size||.03)*basis,[cos,sin]=annotationTextAxes(a),[x,y]=a.point||[.1,.1];
+        ctx.font=`${size}px 'DejaVu Sans', sans-serif`;ctx.textBaseline='alphabetic';
+        // The same local alphabetic baseline (one em below the anchor) is used
+        // in PDF output. Transform the whole local frame, including line advance.
+        ctx.transform(cos,sin,-sin,cos,x*image.width,y*image.height);
+        for(const [i,line]of(a.text||'').split(/\r\n|\r|\n/).entries())ctx.fillText(line,0,size*(1+i*1.2));
       }else if(['highlight','rectangle'].includes(a.kind)){
         const x=Math.min(points[0][0],points.at(-1)[0]),y=Math.min(points[0][1],points.at(-1)[1]),w=Math.abs(points[0][0]-points.at(-1)[0]),h=Math.abs(points[0][1]-points.at(-1)[1]);
         if(a.kind==='highlight'){ctx.globalAlpha=.32;ctx.fillStyle='#ffd43b';ctx.globalCompositeOperation='multiply';ctx.fillRect(x,y,w,h);}else ctx.strokeRect(x,y,w,h);

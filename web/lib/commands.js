@@ -67,7 +67,10 @@ export function installCommands(studio,pickers){
           const choices={paper:['A3','A4','A5','Letter','Legal','original'],orientation:['portrait','landscape','auto'],format:['jpeg','png']};if(choices[key]&&!choices[key].includes(value))throw new Error('Unsupported export setting.');
           const ranges={quality:[25,100],dpi:[72,600],margins:[0,80]};const next=ranges[key]?clamp(value,...ranges[key]):key==='pageNumbers'?!!value:String(value).slice(0,500);
           studio.change('Export settings',doc=>{doc.export[key]=next;},{render:false,coalesce:true});return;}
-        case 'text-option':if(key==='text')studio.annotationText=String(value).slice(0,10000);else if(key==='size')studio.annotationSize=clamp(value,6,96);else if(key==='color'&&/^#[\da-f]{6}$/i.test(value))studio.annotationColor=value;return;
+        case 'text-option':{
+          let field,next;
+          if(key==='text'){field='annotationText';next=String(value??'').slice(0,10000);}else if(key==='size'){field='annotationSize';next=clamp(value,6,96);}else if(key==='color'&&/^#[\da-f]{6}$/i.test(value)){field='annotationColor';next=value;}else return;
+          if(studio[field]!==next){studio[field]=next;studio.publish();}return;}
         case 'annotate':{
           if(!studio.page||studio.compare||!['text','ink','highlight','rectangle','redact'].includes(command.kind))return;const id=studio.page.id;
           const annotation={id:crypto.randomUUID(),kind:command.kind,color:studio.annotationColor,width:.003};
@@ -78,7 +81,7 @@ export function installCommands(studio,pickers){
         case 'ocr-language':case 'ocr-option':if(!validOcrLanguage(value))throw new Error('Unsupported OCR language.');studio.ocrLanguage=value;studio.publish();return;
         case 'ocr':return studio.run('Starting text recognition…',()=>studio.recognize());
         case 'copy-text':if(studio.page?.ocrText)return navigator.clipboard.writeText(studio.page.ocrText).then(()=>{studio.status='Recognized text copied';studio.publish();}).catch(error=>studio.fail(error));return;
-        case 'add-text':studio.tool='text';studio.publish();return;
+        case 'add-text':invalidate();studio.tool='text';studio.compare=false;studio.publish();studio.scheduleRender();return;
         default:console.warn('Unknown Pdf Studio command',type);
       }
     }catch(error){studio.fail(error);}
