@@ -25,7 +25,7 @@ The command receiver is `globalThis.pdfStudioHost.dispatch(serializedJson)`.
 
 All commands carry `type`. These have no additional fields: `import`, `camera`, `camera-capture`,
 `camera-switch`, `camera-close`, `undo`, `redo`, `duplicate`, `delete`, `auto-crop`, `auto-enhance`,
-`reset`, `add-blank`, `crop-cancel`, `select-all`, `apply-to-all`, `remove-annotations`, `ocr`,
+`reset`, `add-blank`, `sample`, `auto-deskew`, `crop-cancel`, `select-all`, `apply-to-all`, `remove-annotations`, `ocr`,
 `export`, `export-selected`, `export-png`, `save-project`, and `open-project`.
 
 | Type | Additional fields |
@@ -39,8 +39,9 @@ All commands carry `type`. These have no additional fields: `import`, `camera`, 
 | `zoom` | `value`: fit-relative factor, 0.25–8 |
 | `compare` | `value`: show unprocessed original |
 | `crop-change`, `apply-crop` | `points`: four normalized clockwise points, TL/TR/BR/BL |
-| `preset` | `value`: `original`, `document`, `grayscale`, `bw`, or `photo` |
-| `adjust` | `key`, `value`: brightness/contrast/saturation -100–100; shadow/denoise/sharpen 0–100; deskew -15–15 degrees |
+| `crop-aspect` | `value`: auto, a4, a4-landscape, letter, or letter-landscape |
+| `preset` | `value`: `original`, `auto`, `grayscale`, `bw`, or `color` |
+| `adjust` | `key`, `value`: brightness/contrast/saturation/temperature/tint/highlights/shadows -100–100; shadow/denoise/sharpen 0–100; deskew -15–15 degrees; exposure -200–200 (hundredths of EV); gamma 50–200 (%); lens -10–10 (coefficient × 100) |
 | `export-option` | `key`, `value`: `paper` (A4, A3, A5, Letter, Legal, original), `orientation` (auto, portrait, landscape), `dpi` (72–600), `quality` (40–100), `margins` (0–30 mm), `pageNumbers` (boolean) |
 | `text-option` | `key`, `value`: `text`, `color` (CSS hex), or `size` (6–72 pt) |
 | `ocr-option` | `key`: language; `value`: eng, pol, or eng+pol |

@@ -18,7 +18,11 @@ ferroui-base.workspace = true
 ferroui-controls.workspace = true
 ferroui-fonts-inter.workspace = true
 ferroui-themes-winui.workspace = true
+ferroui-markup-xaml.workspace = true
 serde_json = "1"
+
+[build-dependencies]
+ferroui-build.workspace = true
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 ferroui-browser.workspace = true

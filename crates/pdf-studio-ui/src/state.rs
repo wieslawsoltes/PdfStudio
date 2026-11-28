@@ -24,7 +24,7 @@ impl Default for PageSummary {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Adjustments {
     pub preset: String,
@@ -35,6 +35,35 @@ pub struct Adjustments {
     pub denoise: f64,
     pub shadow: f64,
     pub deskew: f64,
+    pub exposure: f64,
+    pub gamma: f64,
+    pub temperature: f64,
+    pub tint: f64,
+    pub highlights: f64,
+    pub shadows: f64,
+    pub lens: f64,
+}
+
+impl Default for Adjustments {
+    fn default() -> Self {
+        Self {
+            preset: "original".into(),
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            sharpen: 0.0,
+            denoise: 0.0,
+            shadow: 0.0,
+            deskew: 0.0,
+            exposure: 0.0,
+            gamma: 100.0,
+            temperature: 0.0,
+            tint: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            lens: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -73,6 +102,7 @@ pub struct UiSnapshot {
     pub tool: String,
     pub zoom: f64,
     pub crop: Option<[[f64; 2]; 4]>,
+    pub crop_aspect: String,
     pub adjustments: Adjustments,
     pub export: ExportOptions,
     pub can_undo: bool,
@@ -101,6 +131,7 @@ impl Default for UiSnapshot {
             tool: "select".into(),
             zoom: 1.0,
             crop: None,
+            crop_aspect: "auto".into(),
             adjustments: Adjustments::default(),
             export: ExportOptions::default(),
             can_undo: false,

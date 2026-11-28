@@ -193,19 +193,21 @@ fn adjust_panel(state: &UiSnapshot) -> Element {
         StackPanel { spacing: 10.0, is_enabled: has_page && !state.busy,
             {heading("Scan & straighten")}
             {caption("Find the page edges, then drag the four corners to refine the crop.")}
+            {choice("Perspective aspect","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
             Grid { column_definitions: "*,*",
                 Button { name: "auto-crop", margin: (0.0,0.0,4.0,0.0), on_click: |_| command("auto-crop"), "Find edges" }
                 Button { Grid.column: 1, name: "auto-enhance", on_click: |_| command("auto-enhance"), "Auto clean" }
             }
             {adjustment("Straighten (degrees)","deskew",state.adjustments.deskew,-15.0,15.0)}
+            {action("Auto straighten text", "auto-deskew", has_page)}
             {rule()}
             {heading("Document appearance")}
             WrapPanel { orientation: Orientation::Horizontal,
                 {preset("Original","original")}
-                {preset("Document","document")}
+                {preset("Document","auto")}
                 {preset("Grayscale","grayscale")}
                 {preset("Black & white","bw")}
-                {preset("Photo","photo")}
+                {preset("Photo","color")}
             }
             {adjustment("Brightness","brightness",state.adjustments.brightness,-100.0,100.0)}
             {adjustment("Contrast","contrast",state.adjustments.contrast,-100.0,100.0)}
@@ -213,6 +215,17 @@ fn adjust_panel(state: &UiSnapshot) -> Element {
             {adjustment("Shadow removal","shadow",state.adjustments.shadow,0.0,100.0)}
             {adjustment("Reduce noise","denoise",state.adjustments.denoise,0.0,100.0)}
             {adjustment("Sharpen","sharpen",state.adjustments.sharpen,0.0,100.0)}
+            Expander { header: "Advanced image correction", is_expanded: false,
+                StackPanel { spacing: 10.0, margin: (0.0,10.0),
+                    {adjustment("Exposure (× 0.01 EV)","exposure",state.adjustments.exposure,-200.0,200.0)}
+                    {adjustment("Gamma (%)","gamma",state.adjustments.gamma,50.0,200.0)}
+                    {adjustment("Temperature","temperature",state.adjustments.temperature,-100.0,100.0)}
+                    {adjustment("Tint","tint",state.adjustments.tint,-100.0,100.0)}
+                    {adjustment("Highlights","highlights",state.adjustments.highlights,-100.0,100.0)}
+                    {adjustment("Shadows","shadows",state.adjustments.shadows,-100.0,100.0)}
+                    {adjustment("Lens correction","lens",state.adjustments.lens,-10.0,10.0)}
+                }
+            }
             {rule()}
             {action("Apply adjustments to selected / all", "apply-to-all", has_page)}
             {action("Reset this page", "reset", has_page)}
@@ -453,6 +466,7 @@ pub fn Workspace() -> Element {
                                         Button { name: "empty-blank", margin: (0.0,0.0,8.0,8.0), on_click: |_| command("add-blank"), "Blank page" }
                                     }
                                     {caption("Drag files anywhere to import · Paste images with Ctrl+V")}
+                                    {action("Try a sample scan", "sample", !state.busy)}
                                     {action("Open an existing project", "open-project", true)}
                                 }
                             }

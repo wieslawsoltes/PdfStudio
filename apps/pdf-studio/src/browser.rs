@@ -39,7 +39,10 @@ impl ApplicationImpl for StudioApplication {
         Self::parent_initialize(this);
         this.set_name(Some("Pdf Studio".into()));
         this.set_requested_theme_variant(Some(ThemeVariant::light()));
-        let theme = WinUITheme::new();
+        let theme = WinUITheme::with_parts(
+            None,
+            crate::compiled_markup::THEME_PARTS_FERROUI_THEMES_WINUI_WINUITHEME,
+        );
         theme.set_density_style(DensityStyle::Compact);
         this.styles().add(theme.as_style());
     }
