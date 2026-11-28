@@ -38,9 +38,12 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
         .iter()
         .find(|p| p.id == storage.active_provider);
     let connected = provider.is_some_and(|p| p.connected);
+    let picker_mode = provider.is_some_and(|p| p.mode == "picker");
     let available = !storage.busy && !state.busy;
     let can_list = provider.is_some_and(|p| p.capabilities.list) && connected;
-    let can_write = provider.is_some_and(|p| p.capabilities.write) && connected && available;
+    let show_items = can_list || (picker_mode && connected);
+    let can_write =
+        provider.is_some_and(|p| p.capabilities.write) && (connected || picker_mode) && available;
     let picked = storage
         .items
         .iter()
@@ -248,22 +251,27 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
                 {caption(storage.error.clone().unwrap_or_else(||storage.status.clone()))}
                 ProgressBar{is_visible:storage.busy,minimum:0.0,maximum:100.0,value:storage.progress*100.0,is_indeterminate:storage.progress<=0.0}
                 {named_button("storage-cancel","Cancel transfer","close",storage.busy,false,||dispatch(json!({"type":"storage-cancel"})))}
-                StackPanel{spacing:12.0,is_visible:can_list,
-                    WrapPanel{{crumbs}}
-                    WrapPanel{
+                StackPanel{spacing:12.0,is_visible:show_items,
+                    {if picker_mode {heading("Chosen system files")}else{Element::Empty}}
+                    WrapPanel{is_visible:can_list,{crumbs}}
+                    WrapPanel{is_visible:can_list,
                         {named_button("storage-up","Parent folder","up",available&&storage.breadcrumbs.len()>1,false,||dispatch(json!({"type":"storage-up"})))}
                         {named_button("storage-refresh","Refresh","refresh",available,false,||dispatch(json!({"type":"storage-refresh"})))}
                     }
-                    {field("Search files","storage-query",inputs.search.get(),move |value|inputs.search.set_if_changed(value.to_string()))}
-                    {named_button("storage-search","Search","search",available&&provider.is_some_and(|p|p.capabilities.search),false,move ||dispatch(json!({"type":"storage-search","value":inputs.search.get()})))}
+                    StackPanel{spacing:12.0,is_visible:can_list&&provider.is_some_and(|p|p.capabilities.search),
+                        {field("Search files","storage-query",inputs.search.get(),move |value|inputs.search.set_if_changed(value.to_string()))}
+                        {named_button("storage-search","Search","search",available,false,move ||dispatch(json!({"type":"storage-search","value":inputs.search.get()})))}
+                    }
                     {move_confirmation}
-                    {caption(if storage.items.is_empty(){"This folder is empty.".into()}else{format!("{} items",storage.items.len())})}
+                    {caption(if storage.items.is_empty(){if picker_mode{"No files chosen yet.".into()}else{"This folder is empty.".into()}}else{format!("{} items",storage.items.len())})}
                     StackPanel{spacing:4.0,{rows}}
-                    {named_button("storage-more","Load more","down",available&&storage.can_load_more,false,||dispatch(json!({"type":"storage-more"})))}
+                    Border{is_visible:can_list&&storage.can_load_more,
+                        {named_button("storage-more","Load more","down",available,false,||dispatch(json!({"type":"storage-more"})))}
+                    }
                     {selection_actions}
                     {deletion}
                     {replacement}
-                    Expander{header:"New folder",is_expanded:false,is_enabled:available&&provider.is_some_and(|p|p.capabilities.create_folder),
+                    Expander{header:"New folder",is_expanded:false,is_visible:can_list&&provider.is_some_and(|p|p.capabilities.create_folder),is_enabled:available,
                         StackPanel{spacing:8.0,margin:(0.0,12.0),
                             {field("Folder name","storage-new-folder-name",inputs.folder.get(),move |value|inputs.folder.set_if_changed(value.to_string()))}
                             {named_button("storage-create-folder","Create folder","files",!inputs.folder.get().trim().is_empty(),false,move ||{
