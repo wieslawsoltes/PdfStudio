@@ -1,0 +1,23 @@
+# Third-party components
+
+Pdf Studio source is MIT licensed. Dependencies retain their own licenses. The web build copies available license/notice files to `vendor/licenses/` and retains bundled JavaScript license comments.
+
+| Component | Purpose | License / source |
+| --- | --- | --- |
+| FerroUI | UI, theme, browser platform | [License and notices](https://github.com/wieslawsoltes/FerroUI) |
+| Skia | Raster/GPU rendering | [BSD-style](https://skia.googlesource.com/skia/+/main/LICENSE) |
+| Inter | Framework UI font | [SIL OFL](https://github.com/rsms/inter/blob/master/LICENSE.txt) |
+| pdf-writer | Rust PDF serialization | [MIT OR Apache-2.0](https://github.com/typst/pdf-writer) |
+| ttf-parser | Font parsing | [MIT OR Apache-2.0](https://github.com/harfbuzz/ttf-parser) |
+| DejaVu Sans | PDF and annotation text | [Bundled license](crates/pdf-studio-document/assets/FONT-LICENSE.txt) |
+| PDF-lib | Browser PDF assembly | [MIT](https://github.com/Hopding/pdf-lib) |
+| @pdf-lib/fontkit | Browser font embedding | [MIT](https://github.com/Hopding/fontkit) |
+| PDF.js | PDF parsing/rendering | [Apache-2.0](https://github.com/mozilla/pdf.js) |
+| Tesseract.js / core | OCR WebAssembly | [Apache-2.0](https://github.com/naptha/tesseract.js) |
+| Tesseract | OCR engine | [Apache-2.0](https://github.com/tesseract-ocr/tesseract) |
+| fflate | Project archives | [MIT](https://github.com/101arrowz/fflate) |
+| Serde | Serialization | [MIT OR Apache-2.0](https://github.com/serde-rs/serde) |
+| wasm-bindgen | WebAssembly bindings | [MIT OR Apache-2.0](https://github.com/wasm-bindgen/wasm-bindgen) |
+| miniz_oxide | Deflate compression | [MIT OR Zlib OR Apache-2.0](https://github.com/Frommi/miniz_oxide) |
+
+Pinned/transitive dependencies are recorded in `Cargo.lock` and `package-lock.json`. Algorithms in `pdf-studio-imaging` are project implementations; research references and distinctions from upstream implementations are recorded in [the scanning design](docs/scanning.md).
