@@ -7,7 +7,7 @@ use crate::{
 };
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::TextWrapping;
-use ferroui_controls::TextBox;
+use ferroui_controls::{primitives::ToggleButton, TextBox};
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
 
@@ -51,6 +51,46 @@ fn selected(state: &UiSnapshot) -> Option<&Annotation> {
         .annotations
         .iter()
         .find(|a| Some(&a.id) == state.selected_annotation_id.as_ref())
+}
+
+/// TextBox retains an incomplete local draft. Only complete colors cross the
+/// document boundary, so typing '#12' never raises a model-validation banner.
+fn color_field(
+    label: &'static str,
+    name: &'static str,
+    value: String,
+    id: Option<String>,
+    fill: bool,
+) -> Element {
+    let key = format!("{name}-{}", id.as_deref().unwrap_or("draft"));
+    stack_panel()
+        .spacing(5.0)
+        .children([
+            caption(label),
+            text_box()
+                .name(name)
+                .key(key)
+                .automation_properties_name(Some(label.into()))
+                .text(value)
+                .placeholder_text(if fill { "#RRGGBB or none" } else { "#RRGGBB" })
+                .on_changed(TextBox::text_property(), move |value| {
+                    let value = value.as_deref().unwrap_or_default().trim();
+                    let valid = value.len() == 7
+                        && value.starts_with('#')
+                        && value[1..].bytes().all(|b| b.is_ascii_hexdigit());
+                    if valid {
+                        update(
+                            id.clone(),
+                            if fill { "fill" } else { "color" },
+                            json!(value),
+                        );
+                    } else if fill && value.eq_ignore_ascii_case("none") {
+                        update(id.clone(), "fill", Value::Null);
+                    }
+                })
+                .into_element(),
+        ])
+        .into_element()
 }
 
 pub fn tools_panel(state: &UiSnapshot) -> Element {
@@ -109,14 +149,18 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         let delete = annotation.id.clone();
         let lock = annotation.id.clone();
         let locked = annotation.locked;
+        let hidden_id = annotation.id.clone();
         rsx! {
             StackPanel { spacing:8.0,
-                {heading(format!("Selected {}",label(&annotation.kind).to_lowercase()))}
+                {heading(format!("Selected {}{}",label(&annotation.kind).to_lowercase(),if annotation.hidden{" · hidden"}else{""}))}
                 WrapPanel {
                     {named_button("annotation-duplicate","Duplicate","duplicate",!locked,false,move ||dispatch(json!({"type":"annotation-duplicate","id":duplicate})))}
                     {named_button("annotation-delete","Delete","delete",!locked,false,move ||dispatch(json!({"type":"annotation-delete","id":delete})))}
                     {named_button("annotation-lock",if locked {"Unlock"} else {"Lock"},"redact",true,false,move ||dispatch(json!({"type":"annotation-update","id":lock,"patch":{"locked":!locked}})))}
                 }
+                {check_box().name("annotation-hidden").is_checked(Some(annotation.hidden)).is_enabled(!locked)
+                    .on_changed(ToggleButton::is_checked_property(),move |value|update(Some(hidden_id.clone()),"hidden",json!(value.unwrap_or(false))))
+                    .child("Hide annotation").into_element()}
                 {caption("Drag inside the selection to move. Drag a handle to resize. Delete removes it; arrow keys nudge it.")}
             }
         }
@@ -160,8 +204,8 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                     move |value|update(size_id.clone(),"size",json!(if size_id.is_some(){value/595.0}else{value})))}
                 {caption("Stroke and text color")}
                 WrapPanel { {color_buttons} }
-                {field("Custom color","annotation-color",color,move |value|update(color_id.clone(),"color",json!(value)))}
-                {field("Fill color or none","annotation-fill",fill,move |value|update(fill_id.clone(),"fill",if value=="none"||value.is_empty(){Value::Null}else{json!(value)}))}
+                {color_field("Custom color","annotation-color",color,color_id,false)}
+                {color_field("Fill color or none","annotation-fill",fill,fill_id,true)}
                 {value_slider("Stroke width (pt)","annotation-width",picked.map_or(state.annotation_width,|a|a.width*595.0),0.5,12.0,
                     move |value|update(width_id.clone(),"width",json!(if width_id.is_some(){value/595.0}else{value})))}
                 {value_slider("Opacity (%)","annotation-opacity",picked.map_or(state.annotation_opacity,|a|a.opacity)*100.0,5.0,100.0,

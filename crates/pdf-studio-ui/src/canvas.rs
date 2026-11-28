@@ -350,7 +350,7 @@ impl DocumentCanvas {
         self.annotations
             .borrow()
             .iter()
-            .find(|a| a.id == id)
+            .find(|a| a.id == id && !a.hidden)
             .cloned()
     }
     fn handles(bounds: Bounds) -> [[f64; 2]; 8] {
@@ -371,6 +371,7 @@ impl DocumentCanvas {
             .borrow()
             .iter()
             .rev()
+            .filter(|a| !a.hidden)
             .find(|a| {
                 if matches!(a.kind.as_str(), "ink" | "line" | "arrow" | "polyline") {
                     let paths = if a.paths.is_empty() {
