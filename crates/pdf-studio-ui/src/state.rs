@@ -79,6 +79,7 @@ pub struct ExportOptions {
     pub subject: String,
     pub watermark: String,
     pub format: String,
+    pub flatten_annotations: bool,
 }
 
 impl Default for ExportOptions {
@@ -94,8 +95,154 @@ impl Default for ExportOptions {
             subject: String::new(),
             watermark: String::new(),
             format: "jpeg".into(),
+            flatten_annotations: false,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnnotationReply {
+    pub id: String,
+    pub author: String,
+    pub contents: String,
+    pub created_at: String,
+    pub modified_at: String,
+}
+
+/// Geometry is normalized in the displayed, processed page coordinate system.
+/// Bounds are supplied by the document core so rotated text and native PDF
+/// annotations use the same selection frame as their export representation.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Annotation {
+    pub id: String,
+    pub kind: String,
+    pub point: Option<[f64; 2]>,
+    pub points: Vec<[f64; 2]>,
+    pub bounds: [f64; 4],
+    pub text: String,
+    pub color: String,
+    pub fill: Option<String>,
+    pub opacity: f64,
+    pub width: f64,
+    pub size: f64,
+    pub size_axis: String,
+    pub rotation: f64,
+    pub author: String,
+    pub subject: String,
+    pub contents: String,
+    pub status: String,
+    pub resolved: bool,
+    pub locked: bool,
+    pub created_at: String,
+    pub modified_at: String,
+    pub start_ending: String,
+    pub end_ending: String,
+    pub replies: Vec<AnnotationReply>,
+    pub page_id: String,
+    pub page_name: String,
+    pub page_index: usize,
+}
+
+impl Default for Annotation {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: "note".into(),
+            point: None,
+            points: Vec::new(),
+            bounds: [0.0; 4],
+            text: String::new(),
+            color: "#1a1a1a".into(),
+            fill: None,
+            opacity: 1.0,
+            width: 0.003,
+            size: 0.03,
+            size_axis: "width".into(),
+            rotation: 0.0,
+            author: String::new(),
+            subject: String::new(),
+            contents: String::new(),
+            status: "none".into(),
+            resolved: false,
+            locked: false,
+            created_at: String::new(),
+            modified_at: String::new(),
+            start_ending: "none".into(),
+            end_ending: "none".into(),
+            replies: Vec::new(),
+            page_id: String::new(),
+            page_name: String::new(),
+            page_index: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StorageCapabilities {
+    pub list: bool,
+    pub search: bool,
+    pub read: bool,
+    pub write: bool,
+    pub create_folder: bool,
+    pub rename: bool,
+    pub r#move: bool,
+    pub delete: bool,
+    pub conditional_write: bool,
+    pub resumable_upload: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StorageProvider {
+    pub id: String,
+    pub label: String,
+    pub configured: bool,
+    pub connected: bool,
+    pub mode: String,
+    pub capabilities: StorageCapabilities,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StorageItem {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub mime_type: String,
+    pub size: Option<u64>,
+    pub modified_time: Option<String>,
+    pub revision: Option<String>,
+    pub parent_id: Option<String>,
+    pub provider_id: String,
+    pub web_url: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StorageFolder {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StorageSnapshot {
+    pub providers: Vec<StorageProvider>,
+    pub active_provider: String,
+    pub folder: StorageFolder,
+    pub breadcrumbs: Vec<StorageFolder>,
+    pub items: Vec<StorageItem>,
+    pub selected_id: Option<String>,
+    pub query: String,
+    pub can_load_more: bool,
+    pub busy: bool,
+    pub progress: f64,
+    pub status: String,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -121,6 +268,16 @@ pub struct UiSnapshot {
     pub annotation_text: String,
     pub annotation_size: f64,
     pub annotation_color: String,
+    pub annotation_opacity: f64,
+    pub annotation_width: f64,
+    pub annotation_fill: String,
+    pub annotation_author: String,
+    pub annotation_stamp: String,
+    pub annotations: Vec<Annotation>,
+    pub comments: Vec<Annotation>,
+    pub selected_annotation_id: Option<String>,
+    pub workspace_mode: String,
+    pub storage: StorageSnapshot,
     pub ocr_language: String,
     pub ocr_text: String,
     pub selection_count: usize,
@@ -150,6 +307,16 @@ impl Default for UiSnapshot {
             annotation_text: "Text".into(),
             annotation_size: 16.0,
             annotation_color: "#1a1a1a".into(),
+            annotation_opacity: 1.0,
+            annotation_width: 2.0,
+            annotation_fill: "none".into(),
+            annotation_author: "You".into(),
+            annotation_stamp: "APPROVED".into(),
+            annotations: Vec::new(),
+            comments: Vec::new(),
+            selected_annotation_id: None,
+            workspace_mode: "guided".into(),
+            storage: StorageSnapshot::default(),
             ocr_language: "eng".into(),
             ocr_text: String::new(),
             selection_count: 0,
