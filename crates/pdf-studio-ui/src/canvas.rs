@@ -168,6 +168,10 @@ impl DocumentCanvas {
     }
 
     pub fn set_scene(&self, state: &UiSnapshot) {
+        let can_edit = state.selected_id.is_some()
+            && !state.busy
+            && !state.camera_open
+            && !state.compare_original;
         let was_camera = self.tool.borrow().as_str() == "camera";
         if was_camera != state.camera_open {
             self.image.borrow_mut().take();
@@ -190,8 +194,34 @@ impl DocumentCanvas {
         if *self.tool.borrow() != tool {
             *self.gesture.borrow_mut() = Gesture::None;
             self.polygon.borrow_mut().take();
+            self.contacts.borrow_mut().clear();
         }
         *self.tool.borrow_mut() = tool;
+        let keep_capture = match &*self.gesture.borrow() {
+            Gesture::MoveAnnotation { original, .. }
+            | Gesture::ResizeAnnotation { original, .. } => {
+                can_edit
+                    && geometry::selection_keeps_capture(
+                        &original.id,
+                        original,
+                        state.selected_annotation_id.as_deref(),
+                        state.annotations.iter().find(|a| a.id == original.id),
+                    )
+            }
+            Gesture::Corner(_)
+            | Gesture::Edge { .. }
+            | Gesture::CropMove { .. }
+            | Gesture::Tap { .. }
+            | Gesture::Drawing { .. } => can_edit,
+            Gesture::None | Gesture::Pan { .. } | Gesture::Pinch { .. } => true,
+        };
+        if !keep_capture {
+            // The pointer-press selection echo has the same target and model
+            // record, so it survives. An external selection or record change
+            // must not allow pointer-up to write a stale manipulation back.
+            *self.gesture.borrow_mut() = Gesture::None;
+            self.contacts.borrow_mut().clear();
+        }
         if !matches!(
             *self.gesture.borrow(),
             Gesture::Corner(_)
@@ -223,12 +253,7 @@ impl DocumentCanvas {
         *self.annotations.borrow_mut() = state.annotations.clone();
         *self.selected_annotation.borrow_mut() = state.selected_annotation_id.clone();
         self.compare.set(state.compare_original);
-        self.can_edit.set(
-            state.selected_id.is_some()
-                && !state.busy
-                && !state.camera_open
-                && !state.compare_original,
-        );
+        self.can_edit.set(can_edit);
         if let Ok(color) = Color::parse(&state.annotation_color) {
             self.ink_color.set(color);
         }
@@ -1203,8 +1228,16 @@ impl InputElementImpl for DocumentCanvas {
             return;
         }
         this.contacts.borrow_mut().remove(&event.pointer().id());
-        *this.gesture.borrow_mut() = Gesture::None;
+        let canceled = std::mem::take(&mut *this.gesture.borrow_mut());
         this.space_pan.set(false);
+        if matches!(
+            canceled,
+            Gesture::Corner(_) | Gesture::Edge { .. } | Gesture::CropMove { .. }
+        ) {
+            let crop = this.crop_before.get();
+            this.crop.set(crop);
+            crate::dispatch(json!({"type":"crop-change","points":crop}));
+        }
         this.invalidate_visual();
     }
     fn on_pointer_wheel_changed(this: &Self, event: &PointerWheelEventArgs) {
