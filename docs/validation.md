@@ -28,8 +28,10 @@ requires the Wasm checks after building it.
 FerroUI harness. It uses real pointer input against the retained controls' actual
 bounds. It imports the authored photograph, detects and applies a perspective crop,
 applies the document preset, duplicates a page, exercises undo/redo and comparison,
-downloads a PDF, independently parses its page count and geometry, and checks the
-page and inspector panes at a 390-pixel viewport. Unexpected request failures or
+downloads a PDF, independently parses its page count and geometry, saves and reopens
+an actual editable project through its file chooser, and checks the page and inspector
+panes at a 390-pixel viewport. The project check compares page identities, dimensions,
+the Document preset, crop aspect, and all four crop coordinates. Unexpected request failures or
 browser errors fail the check. It does not use the user's browser profile or camera.
 
 ## Engines and document correctness
@@ -94,6 +96,38 @@ and a changed `TextBox` placeholder API. The complete UI crate and the complete
 Emscripten application then passed compilation checks with the Skia renderer enabled.
 Full browser build and deployed interactive checks are recorded by the linked
 [GitHub Actions runs](https://github.com/wieslawsoltes/PdfStudio/actions).
+
+The first public release was deployed successfully by
+[run 46155089487](https://github.com/wieslawsoltes/PdfStudio/actions/runs/46155089487).
+Its clean optimized browser build completed in 13 minutes 26 seconds. All three
+jobs passed, including the actual scan/edit/download/mobile workflow. The browser
+test made 15 requests without a reported load failure or browser error.
+
+The published site was then inspected in the connected Chrome browser. The actual
+FerroUI interface loaded, imported the sample photograph, found its page with a
+94% boundary confidence, accepted a portrait paper constraint, applied perspective
+correction and the Document preset, and completed English OCR. That live OCR run
+reported 116 word boxes; the text remained imperfect and reviewable. Saving an
+editable project reported completion. No camera was opened during this inspection.
+
+At a 390 × 844 viewport, the corrected page remained readable with the side panels
+closed. The Pages button opened the thumbnail pane, and Tools opened a full-width
+inspector with the export and project controls accessible by scrolling. The panels
+closed correctly, the desktop viewport was restored, and Chrome reported no errors.
+
+The visual check also identified stale accessibility enabled-state attributes in
+the pinned framework. The application bridges effective-enabled notifications
+through its public automation property API so existing semantic nodes update
+without rebuilding the accessibility tree. CI now checks disabled/enabled
+transitions and stable node identities, and page thumbnails have explicit names.
+
+### Published editor captures
+
+![Detected document boundary with editable crop handles](screenshots/perspective-crop.jpg)
+
+![Perspective-corrected document in the FerroUI editor](screenshots/scan-editor.jpg)
+
+![The corrected document at a 390-pixel mobile viewport](screenshots/mobile-editor.jpg)
 
 ## Device and format coverage still required
 

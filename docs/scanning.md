@@ -54,19 +54,19 @@ use pdf_studio_imaging::{
 };
 
 fn example(width: u32, height: u32, rgba: Vec<u8>) -> Result<RgbaImage, Box<dyn std::error::Error>> {
-let original = RgbaImage::new(width, height, rgba)?;
-let detection = detect_document(&original, &DetectionOptions::default())?;
-let recipe = PipelineSettings {
-    quad: detection.quad,
-    adjustments: Adjustments {
-        illumination: 0.8,
-        sharpness: 0.35,
+    let original = RgbaImage::new(width, height, rgba)?;
+    let detection = detect_document(&original, &DetectionOptions::default())?;
+    let recipe = PipelineSettings {
+        quad: detection.quad,
+        adjustments: Adjustments {
+            illumination: 0.8,
+            sharpness: 0.35,
+            ..Default::default()
+        },
+        filter: FilterMode::Color,
         ..Default::default()
-    },
-    filter: FilterMode::Color,
-    ..Default::default()
-};
-Ok(process(&original, &recipe)?)
+    };
+    Ok(process(&original, &recipe)?)
 }
 ```
 
