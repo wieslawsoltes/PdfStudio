@@ -48,6 +48,12 @@ same control instance. Hidden destinations do not reserve layout space. Navigati
 mount-time invocation handler reads current viewport values when invoked instead of
 retaining the initial layout policy.
 
+The pinned FerroUI revision also synchronizes its compact navigation-list state when a
+closed phone drawer becomes a compact rail. This keeps the native item bounds inside
+the 56-pixel rail and hides its pane title, without remounting the control or synthesizing
+pane-open events. Control and WinUI theme regressions cover this transition; the browser
+matrix checks rail bounds before activating the actual center of each navigation item.
+
 ## Exact adaptive policy
 
 All dimensions are logical CSS pixels measured after browser safe-area padding.
@@ -248,7 +254,7 @@ browser pointer coordinates should include `#out.getBoundingClientRect()` offset
 particularly with safe-area padding or visual viewport panning. JSON-returning runtime
 exports require `JSON.parse`; the host's `snapshot()` already returns an object.
 
-## Verification and pending rendered checks
+## Verification
 
 `workspace.rs` contains eight isolated policy tests:
 
@@ -267,9 +273,10 @@ invalid/missing geometry, measured stage sizes after insets, event coalescing, d
 suppression, legacy fallback, visibility/BFCache lifecycle, cancellation, and startup-failure
 cleanup. The viewport adapter tests passed locally during implementation.
 
-**Rendered CI validation for this responsive revision is pending at this documentation
-update.** `tests/browser-smoke.mjs` defines this matrix; listing a case does not claim its
-rendered run has passed:
+`tests/browser-smoke.mjs` runs this matrix against the compiled application. The
+[publication workflow](../.github/workflows/pages.yml) deploys only when both core
+verification and rendered browser checks succeed. The deployed `build-info.json`
+identifies the exact application and FerroUI commits used by that release.
 
 | Viewport    | Expected size class | Open Scan panel presentation |
 | ----------- | ------------------- | ---------------------------- |
