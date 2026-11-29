@@ -617,6 +617,22 @@ try {
   await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
   await documentUnchanged('explicit selected-page reveal');
 
+  // Reading can move far from the editing selection. Clicking that same
+  // selected page in the virtual list must still navigate to it explicitly.
+  await openPages();
+  await page.waitFor(`${pagesExpression}.lastRealizedIndex===499`, 15_000);
+  await click(`page-${document.pages[499].id}`);
+  await page.waitFor(`${canvasExpression}.visible.some(item=>item.index===499)`, 15_000);
+  assert(
+    (await state()).selectedId === document.pages[499].id,
+    'Revealing the selected page from Pages changed the editing selection',
+  );
+  await closePages();
+  await focusCanvas();
+  await page.press('Home');
+  await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+  await documentUnchanged('selected-page thumbnail navigation');
+
   async function flick(owner = 'document-canvas') {
     const rect = await bounds(owner);
     const x = rect.x + rect.width * 0.55;

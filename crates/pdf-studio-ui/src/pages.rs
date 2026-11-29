@@ -347,7 +347,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
                         .map(|page| page.id.clone())
                 });
                 if let Some(id) = id {
-                    dispatch(json!({"type":"select-page","id":id}));
+                    crate::toolbars::navigate_to_page(&id);
                 }
             },
         )
@@ -495,7 +495,7 @@ fn page_row(item: PageItem, metrics: Rc<ListMetrics>) -> Element {
                 .is_enabled(!busy)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .horizontal_content_alignment(HorizontalAlignment::Stretch)
-                .on_click(move |_| dispatch(json!({"type":"select-page","id":select_id})))
+                .on_click(move |_| crate::toolbars::navigate_to_page(&select_id))
                 .child(rsx! {Grid{column_definitions:"56,*",column_spacing:12.0,
                     Border{background:"White",width:56.0,height:72.0,corner_radius:3.0,
                         Grid{
