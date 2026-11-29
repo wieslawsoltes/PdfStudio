@@ -140,6 +140,7 @@ pub(crate) fn replace(
     node.set("Count", count as i64);
     doc.catalog_mut()?.set("Outlines", root);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(root.into()),
         warnings: vec![],
     })
@@ -236,6 +237,7 @@ pub(crate) fn append(
     node.set("Count", (existing_visible + added_visible) as i64);
     doc.catalog_mut()?.set("Outlines", root);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: vec![],
     })

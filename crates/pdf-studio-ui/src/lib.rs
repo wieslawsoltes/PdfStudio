@@ -12,6 +12,8 @@ mod inspector;
 mod interaction_geometry;
 pub mod page_layout;
 mod pages;
+mod pdf_object_geometry;
+mod pdf_objects;
 mod projects;
 mod review;
 mod settings;

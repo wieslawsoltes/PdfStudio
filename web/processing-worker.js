@@ -86,21 +86,70 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
-    if (operation === 'pdf-inspect' || operation === 'pdf-edit') {
+    if (operation === 'pdf-inspect' || operation === 'pdf-edit' || operation === 'pdf-font') {
       const editor = new PdfEditorSession(new Uint8Array(data.bytes), asJson(data.options || {}));
       try {
         if (data.font) editor.setFont(new Uint8Array(data.font));
+        if (operation === 'pdf-font') {
+          self.postMessage({ id, result: true });
+          return;
+        }
         const outcomes =
           operation === 'pdf-edit' ? JSON.parse(editor.apply(asJson(data.commands || []))) : [];
         if (operation === 'pdf-edit' && data.imageBytes) {
-          const output = data.imageResource
-            ? editor.replaceJpeg(data.page, data.imageResource, new Uint8Array(data.imageBytes))
-            : editor.addJpeg(data.page, asJson(data.imageRect), new Uint8Array(data.imageBytes));
-          outcomes.push(JSON.parse(output));
+          const bytes = new Uint8Array(data.imageBytes);
+          const output =
+            data.imageFormat === 'rgba'
+              ? data.imageTarget
+                ? editor.replaceObjectRgba(
+                    data.page,
+                    asJson(data.imageTarget),
+                    data.imageWidth,
+                    data.imageHeight,
+                    bytes,
+                  )
+                : editor.addRgba(
+                    data.page,
+                    asJson(data.imageRect),
+                    data.imageWidth,
+                    data.imageHeight,
+                    bytes,
+                  )
+              : data.imageTarget
+                ? editor.replaceObjectJpeg(data.page, asJson(data.imageTarget), bytes)
+                : data.imageResource
+                  ? editor.replaceJpeg(data.page, data.imageResource, bytes)
+                  : editor.addJpeg(data.page, asJson(data.imageRect), bytes);
+          const imageOutcome = JSON.parse(output);
+          if (data.imageTransform) {
+            const ids = new Set(imageOutcome.object_ids || []);
+            const targets = JSON.parse(editor.objects(data.page))
+              .filter((object) => ids.has(object.id))
+              .map(({ id, fingerprint }) => ({ id, fingerprint }));
+            if (targets.length !== 1)
+              throw new Error('The inserted image could not be located for placement.');
+            imageOutcome.object_ids = [];
+            outcomes.push(
+              imageOutcome,
+              ...JSON.parse(
+                editor.apply(
+                  asJson([
+                    {
+                      type: 'edit_objects',
+                      page: data.page,
+                      targets,
+                      edit: { type: 'transform', matrix: data.imageTransform },
+                    },
+                  ]),
+                ),
+              ),
+            );
+          } else outcomes.push(imageOutcome);
         }
         const info = JSON.parse(editor.inspect());
         let runs = [],
-          images = [];
+          images = [],
+          objects = [];
         if (Number.isInteger(data.page) && data.page < info.pages.length) {
           try {
             runs = JSON.parse(editor.textRuns(data.page));
@@ -112,11 +161,18 @@ self.onmessage = async ({ data }) => {
           } catch (error) {
             info.warnings.push(`Image inspection: ${error.message || error}`);
           }
+          try {
+            objects = JSON.parse(editor.objects(data.page));
+          } catch (error) {
+            info.warnings.push(`Object inspection: ${error.message || error}`);
+          }
         }
         if (operation === 'pdf-edit') {
           const bytes = editor.save();
-          self.postMessage({ id, result: { info, runs, images, outcomes, bytes } }, [bytes.buffer]);
-        } else self.postMessage({ id, result: { info, runs, images } });
+          self.postMessage({ id, result: { info, runs, images, objects, outcomes, bytes } }, [
+            bytes.buffer,
+          ]);
+        } else self.postMessage({ id, result: { info, runs, images, objects } });
       } finally {
         editor.free();
       }

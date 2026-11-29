@@ -52,6 +52,8 @@ jobs:
           /tmp/pdf-studio-interaction-tests
           rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-studio-page-layout-tests
           /tmp/pdf-studio-page-layout-tests
+          rustc --edition 2021 --test crates/pdf-studio-ui/src/pdf_object_geometry.rs -o /tmp/pdf-studio-object-geometry-tests
+          /tmp/pdf-studio-object-geometry-tests
       - name: Verify adaptive workspace presentation
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
@@ -98,6 +100,8 @@ jobs:
           cp tmp/scroll-performance.json dist/screenshots/
           cp tmp/project-storage.json dist/screenshots/
           cp tmp/storage-access.json dist/screenshots/
+          cp tmp/object-editing.json dist/screenshots/
+          cp tmp/object-edited.pdf dist/screenshots/
       - name: Save browser verification screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -109,6 +113,8 @@ jobs:
             tmp/scroll-performance.json
             tmp/project-storage.json
             tmp/storage-access.json
+            tmp/object-editing.json
+            tmp/object-edited.pdf
           if-no-files-found: ignore
       - name: Save browser failure screenshot
         if: failure()
@@ -120,6 +126,7 @@ jobs:
             tmp/browser-failure-layout.json
             tmp/scroll-failure.png
             tmp/scroll-performance.json
+            tmp/object-editing.json
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:

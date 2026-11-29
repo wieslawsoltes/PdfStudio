@@ -247,6 +247,49 @@ keyboard and browser-chrome validation.
 
 ## Native editing, signing and multipage release checks
 
+### Original PDF object editing
+
+`crates/pdf-studio-pdf/tests/objects.rs` exercises occurrence inspection, graphics
+and text-state preservation, per-occurrence shared-resource replacement, nested
+Form isolation, clipping, ordering, duplication after earlier edits, copy/cut,
+style changes, Unicode replacement, and atomic failures. The object interpreter
+rejects unsupported state dependencies without committing partial changes.
+
+`tests/pdf-objects-roundtrip.test.mjs` requires the compiled Wasm engine in browser
+CI. Its authored fixture combines embedded and standard fonts, repeated images,
+paths, Bézier curves, clipping, shared nested Forms, a rotated/cropped page with
+UserUnit, an attachment, and an unknown catalog marker. PDF.js independently
+checks extracted text and paint transforms; PDF-lib checks graph preservation
+and every RGBA soft-mask sample. Inspection-only saves are byte exact.
+
+`tests/pdf-object-host.test.mjs`, `tests/pdf-object-history.test.mjs`, and
+`tests/pdf-editing-workspace.test.mjs` cover PDF/display transforms, ancestor
+selection, source/selection/revision guards, atomic alignment/distribution,
+history-mode preservation, actual PNG alpha decoding, and affected-page refresh.
+The native object geometry and workspace gate also run as standalone Rust tests.
+
+`tests/browser-objects.mjs` drives the actual FerroUI UI with mouse and touch:
+open, inspect, select, drag, resize, undo/redo, rotate, flip, replace a transparent
+image, replace text, duplicate/delete, and copy to the rotated second page. It
+reopens the saved PDF independently and asserts preserved catalog/attachment
+data and image transparency. Controls must reach stable rendered bounds before
+input; properties are reached through the native inspector ScrollViewer.
+
+CI publishes these authored-fixture artifacts:
+
+- [Object workflow report](https://wieslawsoltes.github.io/PdfStudio/screenshots/object-editing.json)
+- [Desktop object selection](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-pdf-objects-editor.png)
+- [Desktop text properties](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-pdf-text-editor.png)
+- [Phone object properties](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-pdf-objects-editor.png)
+- [Phone cross-page paste](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-pdf-object-paste-editor.png)
+- [Saved edited PDF](https://wieslawsoltes.github.io/PdfStudio/screenshots/object-edited.pdf)
+
+These checks establish the listed behavior on the authored fixtures, not
+exhaustive Acrobat compatibility or physical-device coverage. See the
+[object editing boundaries](pdf-object-editing.md#verification-and-boundaries).
+
+### Related engine and integration checks
+
 The reusable PDF editor adds transactional tests for native text, images, forms,
 annotations, outlines and structural page changes. Independent PDF.js/pdf-lib readers
 verify original-source saves, Unicode reply edits, retained annotation appearances and
@@ -357,7 +400,7 @@ capture. Curved-page mesh processing is a reusable engine primitive; automatic
 neural book reconstruction is not exposed as a finished editor feature.
 
 The exported PDF is not certified PDF/A or PDF/UA. Incremental detached-CMS preparation
-and supported native text-run editing are implemented; certificate-trust/PAdES/LTV
+and supported native object/text editing are implemented; certificate-trust/PAdES/LTV
 validation and arbitrary font/layout reconstruction are not. Native scanner drivers
 and installer packages remain outside this browser implementation. See
 [editing-workspace.md](editing-workspace.md#precise-capability-boundaries) for the

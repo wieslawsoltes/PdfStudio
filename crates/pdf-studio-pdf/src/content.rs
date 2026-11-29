@@ -10,7 +10,7 @@ use lopdf::{
 
 /// Decode every content stream against one cumulative budget. Unlike convenience
 /// extractors, this never treats failed decompression as raw PDF operators.
-fn decode(doc: &Document, page: ObjectId, limit: usize) -> Result<Content> {
+pub(crate) fn decode(doc: &Document, page: ObjectId, limit: usize) -> Result<Content> {
     fn collect(
         doc: &Document,
         object: &Object,
@@ -262,10 +262,14 @@ pub(crate) fn replace(
     // shared stream on another page must not change as a side effect of this edit.
     let stream = doc.add_object(Stream::new(Dictionary::new(), data));
     doc.get_dictionary_mut(page)?.set("Contents", stream);
-    Ok(EditOutcome{object_id:Some(stream.into()),warnings:vec!["Text replacement preserves the existing text position and kerning operators. It does not reflow paragraphs; changed glyph advances can move subsequent text.".into()]})
+    Ok(EditOutcome{object_ids:vec![],object_id:Some(stream.into()),warnings:vec!["Text replacement preserves the existing text position and kerning operators. It does not reflow paragraphs; changed glyph advances can move subsequent text.".into()]})
 }
 
-fn append_isolated(doc: &mut Document, page: ObjectId, data: Vec<u8>) -> Result<ObjectId> {
+pub(crate) fn append_isolated(
+    doc: &mut Document,
+    page: ObjectId,
+    data: Vec<u8>,
+) -> Result<ObjectId> {
     let original = doc.get_dictionary(page)?.get(b"Contents").ok().cloned();
     let mut contents = vec![];
     if let Some(original) = original {
@@ -332,6 +336,7 @@ pub(crate) fn add_text(
     operations.push(Operation::new("Q", vec![]));
     let id = append_isolated(doc, page, Content { operations }.encode()?)?;
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: vec![],
     })
@@ -492,6 +497,7 @@ pub(crate) fn edit_image_placement(
     let id = doc.add_object(Stream::new(Dictionary::new(), data));
     doc.get_dictionary_mut(page)?.set("Contents", id);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: if new_matrix.is_none() {
             vec!["Removing an image-paint operator is not secure redaction; the image bytes can remain elsewhere in the PDF.".into()]
@@ -540,7 +546,7 @@ pub(crate) fn images(doc: &Document, page: ObjectId) -> Result<Vec<ImageInfo>> {
     Ok(images)
 }
 
-fn jpeg_object(doc: &mut Document, data: &[u8], limit: usize) -> Result<ObjectId> {
+pub(crate) fn jpeg_object(doc: &mut Document, data: &[u8], limit: usize) -> Result<ObjectId> {
     if data.len() > limit {
         return Err(PdfError::Limit("JPEG bytes".into()));
     }
@@ -629,6 +635,7 @@ pub(crate) fn add_jpeg(
     ];
     append_isolated(doc, page, Content { operations }.encode()?)?;
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: vec![],
     })
@@ -653,6 +660,7 @@ pub(crate) fn replace_jpeg(
     resources.set("XObject", xobjects);
     doc.get_dictionary_mut(page)?.set("Resources", resources);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: if had_mask {
             vec![

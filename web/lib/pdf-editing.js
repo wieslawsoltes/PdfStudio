@@ -1,8 +1,11 @@
-import { importPdf } from './pdf.js';
+import { revisePdf } from './pdf.js';
 import { isEdited, clone } from './model.js';
 import { decodeImage, imageDataCanvas, canvasBlob } from './images.js';
+import { PdfObjectWorkspace, OBJECT_DRAFT } from './pdf-objects.js';
+import { fittedImagePlacement } from './pdf-objects-geometry.js';
 
 const DEFAULT_DRAFT = Object.freeze({
+  ...OBJECT_DRAFT,
   text: '',
   size: '12',
   x: '72',
@@ -51,20 +54,36 @@ export class PdfEditingWorkspace {
     this.draft = { ...DEFAULT_DRAFT };
     this.font = null;
     this.epoch = 0;
+    this.documentId = null;
+    this.pageId = null;
+    this.objectEditing = new PdfObjectWorkspace(this);
+  }
+  loaded() {
+    const page = this.studio.page;
+    return (
+      !!page?.pdfSourceId &&
+      !!this.info &&
+      this.sourceId === page.pdfSourceId &&
+      this.pageIndex === page.pdfPage &&
+      this.pageId === page.id &&
+      this.documentId === this.studio.document.id
+    );
   }
   snapshot() {
     const page = this.studio.page;
-    const loaded =
-      !!page?.pdfSourceId && this.sourceId === page.pdfSourceId && this.pageIndex === page.pdfPage;
+    const loaded = this.loaded();
     return {
       available: !!page?.pdfSourceId,
       loaded,
       editable: loaded && !this.info.has_signatures && !isEdited(page),
+      documentId: this.studio.document.id,
+      modelPageId: page?.id || '',
       sourceId: page?.pdfSourceId || '',
       pageIndex: page?.pdfPage ?? 0,
       info: loaded ? this.info : null,
       runs: loaded ? this.runs : [],
       images: loaded ? this.images : [],
+      ...this.objectEditing.snapshot(loaded),
       draft: { ...this.draft },
     };
   }
@@ -78,25 +97,32 @@ export class PdfEditingWorkspace {
     if (!page?.pdfSourceId) throw new Error('Open an existing PDF to use its text and form tools.');
     const epoch = ++this.epoch,
       sourceId = page.pdfSourceId,
-      index = page.pdfPage;
+      index = page.pdfPage,
+      documentId = this.studio.document.id,
+      pageId = page.id;
     const result = await this.studio.processor.request('pdf-inspect', {
       bytes: new Uint8Array(await (await this.studio.assets.get(sourceId)).arrayBuffer()),
       page: index,
     });
     if (
       epoch !== this.epoch ||
+      this.studio.document.id !== documentId ||
+      this.studio.page?.id !== pageId ||
       this.studio.page?.pdfSourceId !== sourceId ||
       this.studio.page?.pdfPage !== index
     )
       return;
     this.sourceId = sourceId;
     this.pageIndex = index;
+    this.documentId = documentId;
+    this.pageId = pageId;
     this.info = result.info;
     this.info.warnings = [
       ...new Set([...(this.info.warnings || []), ...(page.pdfEditWarnings || [])]),
     ];
     this.runs = result.runs;
     this.images = result.images || [];
+    this.objectEditing.inspect(result.objects || [], epoch);
     const run =
       this.runs.find((item) => String(item.index) === this.draft.selectedRun) ||
       this.runs.find((item) => item.editable) ||
@@ -137,6 +163,11 @@ export class PdfEditingWorkspace {
       throw new Error('Use an original PDF page without scan effects for native content editing.');
     const sourceId = page.pdfSourceId;
     const before = studio.document;
+    const unchanged = () =>
+      studio.document === before &&
+      studio.page?.id === page.id &&
+      studio.page?.pdfSourceId === sourceId &&
+      studio.page?.pdfPage === page.pdfPage;
     const supported = new Set([
       'add_text',
       'replace_text_run',
@@ -151,6 +182,9 @@ export class PdfEditingWorkspace {
       'add_field',
       'set_bookmarks',
       'add_bookmark',
+      'edit_objects',
+      'set_image_transform',
+      'delete_image',
     ]);
     if (!Array.isArray(commands) || commands.some((command) => !supported.has(command.type)))
       throw new Error(
@@ -190,23 +224,27 @@ export class PdfEditingWorkspace {
       commands,
       ...image,
     });
-    const imported = await importPdf(
-      new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
-      studio.assets,
-      studio.progressUpdate,
-    );
-    if (studio.document !== before)
-      throw new Error('The document changed while editing. Try again.');
-    // This app path edits existing pages. Structural batch APIs are exposed by
-    // the reusable engine; the Organize pages workspace owns app page ordering.
-    if (imported.length !== result.info.pages.length)
-      throw new Error('The edited PDF page count is inconsistent.');
+    if (!unchanged()) throw new Error('The selected document changed while editing. Try again.');
     const contentPages = new Set([
       ...geometric,
       ...commands
-        .filter((command) => ['add_text', 'replace_text_run', 'add_field'].includes(command.type))
+        .filter((command) =>
+          [
+            'add_text',
+            'replace_text_run',
+            'add_field',
+            'set_image_transform',
+            'delete_image',
+          ].includes(command.type),
+        )
         .map((command) => command.page),
     ]);
+    for (const command of commands.filter((item) => item.type === 'edit_objects')) {
+      if (command.edit.type === 'copy_to_page') {
+        contentPages.add(command.edit.page);
+        if (command.edit.remove_original) contentPages.add(command.page);
+      } else contentPages.add(command.page);
+    }
     if (image.imageBytes) contentPages.add(page.pdfPage);
     for (const command of commands.filter((item) => item.type === 'set_field_value')) {
       const field = result.info.fields.find((item) => item.name === command.name);
@@ -216,6 +254,22 @@ export class PdfEditingWorkspace {
           .forEach((item) => contentPages.add(item.pdfPage));
       else field.widgets.forEach((widget) => contentPages.add(widget.page));
     }
+    const revisedSource = await revisePdf(
+      new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
+      studio.assets,
+      [...new Set([...contentPages, ...annotationPages])],
+      studio.progressUpdate,
+    );
+    if (!unchanged()) throw new Error('The selected document changed while editing. Try again.');
+    // Native content edits preserve page identity; render only changed pages.
+    if (
+      revisedSource.pageCount !== result.info.pages.length ||
+      before.pages.some(
+        (old) => old.pdfSourceId === sourceId && old.pdfPage >= revisedSource.pageCount,
+      )
+    )
+      throw new Error('The edited PDF page count is inconsistent.');
+    const imported = new Map(revisedSource.pages.map((revised) => [revised.pdfPage, revised]));
     const warnings = [
       ...new Set([
         ...(result.info.warnings || []),
@@ -232,8 +286,9 @@ export class PdfEditingWorkspace {
         }
         document.pages = document.pages.map((old) => {
           if (old.pdfSourceId !== sourceId) return old;
-          const revised = imported[old.pdfPage];
-          if (!revised) throw new Error('Use Organize pages to remove or reorder pages.');
+          const revised = imported.get(old.pdfPage);
+          if (!revised)
+            return { ...old, pdfSourceId: revisedSource.pdfSourceId, pdfEditWarnings: warnings };
           return {
             ...revised,
             id: old.id,
@@ -261,14 +316,100 @@ export class PdfEditingWorkspace {
     studio.publish();
     return result;
   }
-  async image(file, replace = false) {
+  imageRequest(replace = false) {
+    const page = this.studio.page;
+    if (!page?.pdfSourceId) throw new Error('Open an existing PDF first.');
+    let objectTarget = null;
+    if (replace && this.studio.tool === 'pdf-object') {
+      const objects = this.objectEditing.requireSelection('replace_image');
+      if (objects.length !== 1) throw new Error('Select one image object to replace.');
+      objectTarget = { id: objects[0].id, fingerprint: objects[0].fingerprint };
+    }
+    return {
+      documentId: this.studio.document.id,
+      pageId: page.id,
+      sourceId: page.pdfSourceId,
+      pageIndex: page.pdfPage,
+      replace,
+      objectTarget,
+      objectRevision: this.objectEditing.revision,
+      imageResource: replace && !objectTarget ? this.draft.selectedImage : '',
+      objectMode: this.studio.tool === 'pdf-object',
+      draft: { ...this.draft },
+    };
+  }
+  async image(file, replace = false, request = this.imageRequest(replace)) {
     if (!file || file.size > 64 * 1024 * 1024)
       throw new Error('Choose an image smaller than 64 MB.');
     if (!this.snapshot().loaded) await this.refresh();
-    const resource = replace ? this.draft.selectedImage : '';
-    if (replace && !this.images.some((item) => item.resource_name === resource))
+    const resource = request.imageResource;
+    const valid = () =>
+      request.documentId === this.studio.document.id &&
+      request.pageId === this.studio.page?.id &&
+      request.sourceId === this.studio.page?.pdfSourceId &&
+      request.pageIndex === this.studio.page?.pdfPage;
+    if (!valid())
+      throw new Error('The selected PDF changed while choosing an image. Choose it again.');
+    if (
+      replace &&
+      !request.objectTarget &&
+      !this.images.some((item) => item.resource_name === resource)
+    )
       throw new Error('Select an image resource on this page to replace.');
-    const decoded = await decodeImage(file, 8000);
+    const decoded = await decodeImage(file, 8000, undefined, {
+      preserveAlpha: !!request.objectTarget || !replace,
+    });
+    if (!valid())
+      throw new Error('The selected PDF changed while decoding the image. Choose it again.');
+    if (request.objectTarget) {
+      const objects = this.objectEditing.requireSelection('replace_image');
+      if (
+        objects.length !== 1 ||
+        objects[0].id !== request.objectTarget.id ||
+        objects[0].fingerprint !== request.objectTarget.fingerprint ||
+        this.objectEditing.revision !== request.objectRevision
+      )
+        throw new Error(
+          'The image selection changed while choosing its replacement. Choose it again.',
+        );
+    }
+    const d = request.draft;
+    if (request.objectTarget || !replace) {
+      let placement = {};
+      if (!request.objectTarget) {
+        if (request.objectMode)
+          placement = fittedImagePlacement(
+            this.objectEditing.geometry(),
+            decoded.width,
+            decoded.height,
+          );
+        else {
+          const x = numeric(d.x, 'X'),
+            y = numeric(d.y, 'Y');
+          placement.rect = [
+            x,
+            y,
+            x + numeric(d.imageWidth, 'Image width', 1, 20000),
+            y + numeric(d.imageHeight, 'Image height', 1, 20000),
+          ];
+        }
+      }
+      const result = await this.apply([], replace ? 'Replace PDF image' : 'Add PDF image', {
+        imageBytes: new Uint8Array(decoded.pixels),
+        imageWidth: decoded.width,
+        imageHeight: decoded.height,
+        imageFormat: 'rgba',
+        imageTarget: request.objectTarget,
+        imageRect: placement.rect,
+        imageTransform: placement.transform,
+      });
+      this.objectEditing.select(
+        (result.outcomes || []).flatMap((outcome) => outcome.object_ids || []),
+      );
+      return result;
+    }
+    // Retain the legacy resource-wide replacement API. Object editing above is
+    // per occurrence and preserves alpha through the RGBA engine path.
     const canvas = imageDataCanvas(decoded);
     try {
       const context = canvas.getContext('2d');
@@ -278,25 +419,47 @@ export class PdfEditingWorkspace {
       const bytes = new Uint8Array(
         await (await canvasBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer(),
       );
-      const x = numeric(this.draft.x, 'X'),
-        y = numeric(this.draft.y, 'Y');
-      return this.apply([], replace ? 'Replace PDF image' : 'Add PDF image', {
+      return this.apply([], 'Replace PDF image', {
         imageBytes: bytes,
         imageResource: resource,
-        imageRect: [
-          x,
-          y,
-          x + numeric(this.draft.imageWidth, 'Image width', 1, 20000),
-          y + numeric(this.draft.imageHeight, 'Image height', 1, 20000),
-        ],
       });
     } finally {
       canvas.width = canvas.height = 1;
     }
   }
+  async setFont(file, request) {
+    if (!file || file.size <= 0 || file.size > 32 * 1024 * 1024)
+      throw new Error('Choose a TrueType font smaller than 32 MB.');
+    const before = this.studio.document,
+      page = this.studio.page;
+    if (
+      !page?.pdfSourceId ||
+      (request &&
+        (request.documentId !== before.id ||
+          request.sourceId !== page.pdfSourceId ||
+          request.pageId !== page.id))
+    )
+      throw new Error('The selected PDF changed. Choose the font again.');
+    const font = new Uint8Array(await file.arrayBuffer());
+    await this.studio.processor.request('pdf-font', {
+      bytes: new Uint8Array(await (await this.studio.assets.get(page.pdfSourceId)).arrayBuffer()),
+      font,
+    });
+    if (this.studio.document !== before || this.studio.page?.id !== page.id)
+      throw new Error('The document changed while loading the font. Choose it again.');
+    this.font = font;
+    this.objectEditing.fontName =
+      file.name.replace(/\.(ttf|otf)$/i, '') || 'Selected TrueType font';
+    this.studio.status = 'Font selected for new and replacement PDF text';
+    this.studio.publish();
+  }
   async action(type, command = {}) {
+    if (type === 'pdf-object-properties') return;
     if (type === 'pdf-inspect') return this.refresh();
+    if (type === 'pdf-object-mode' && command.value === false)
+      return this.objectEditing.action(type, command);
     if (!this.snapshot().loaded) await this.refresh();
+    if (type.startsWith('pdf-object-')) return this.objectEditing.action(type, command);
     const page = this.studio.page.pdfPage,
       d = this.draft;
     switch (type) {
@@ -441,8 +604,19 @@ export class PdfEditingWorkspace {
 }
 
 export function dispatchPdfEditing(studio, command) {
+  if (command.type === 'pdf-object-properties') return;
   if (command.type === 'pdf-option') return studio.pdfEditing.option(command.key, command.value);
-  if (command.type.startsWith('pdf-select-'))
+  if (
+    command.type.startsWith('pdf-select-') ||
+    [
+      'pdf-object-select',
+      'pdf-object-select-all',
+      'pdf-object-clear',
+      'pdf-object-copy',
+      'pdf-object-cut',
+      'pdf-object-reset-font',
+    ].includes(command.type)
+  )
     return studio.pdfEditing.action(command.type, command).catch((error) => studio.fail(error));
   return studio.run('Editing PDF…', () => studio.pdfEditing.action(command.type, command));
 }

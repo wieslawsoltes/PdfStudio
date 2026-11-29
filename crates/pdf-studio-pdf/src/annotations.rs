@@ -159,6 +159,7 @@ pub(crate) fn add(
     let id = doc.add_object(node);
     util::add_annotation_ref(doc, page, id)?;
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: vec![],
     })
@@ -344,6 +345,7 @@ fn store(
     entries[index] = id.into();
     doc.get_dictionary_mut(page)?.set("Annots", entries);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: vec![],
     })

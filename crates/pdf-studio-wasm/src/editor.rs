@@ -32,6 +32,61 @@ impl PdfEditorSession {
     pub fn images(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.images(page).map_err(js_error)?).map_err(js_error)
     }
+    pub fn objects(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.objects(page).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = addRgba)]
+    pub fn add_rgba(
+        &mut self,
+        page: usize,
+        rect: &str,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        let rect: pdf_studio_pdf::Rect = parse_json(rect, 1024, "image rectangle")?;
+        serde_json::to_string(
+            &self
+                .editor
+                .add_rgba(page, rect, width, height, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = replaceObjectJpeg)]
+    pub fn replace_object_jpeg(
+        &mut self,
+        page: usize,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        let target: pdf_studio_pdf::ObjectTarget = parse_json(target, 8192, "image occurrence")?;
+        serde_json::to_string(
+            &self
+                .editor
+                .replace_object_jpeg(page, &target, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = replaceObjectRgba)]
+    pub fn replace_object_rgba(
+        &mut self,
+        page: usize,
+        target: &str,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        let target: pdf_studio_pdf::ObjectTarget = parse_json(target, 8192, "image occurrence")?;
+        serde_json::to_string(
+            &self
+                .editor
+                .replace_object_rgba(page, &target, width, height, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = imagePlacements)]
     pub fn image_placements(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.image_placements(page).map_err(js_error)?)

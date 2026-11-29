@@ -6,6 +6,7 @@ import {
   rotatePage,
   MAX_PAGES,
   newDocument,
+  isEdited,
 } from './model.js';
 import { ANNOTATION_KINDS, duplicateAnnotation } from './annotations.js';
 import { annotationTool, annotationDefaults, dispatchAnnotation } from './annotation-actions.js';
@@ -42,6 +43,10 @@ export function installCommands(studio, pickers) {
     studio.interactionEpoch = (studio.interactionEpoch || 0) + 1;
     studio.lastEdit = null;
   };
+  const resetToolForPage = () => {
+    if (studio.tool !== 'pdf-object' || !studio.page?.pdfSourceId || isEdited(studio.page))
+      studio.tool = 'select';
+  };
   return function dispatch(command) {
     try {
       if (typeof command === 'string') command = JSON.parse(command);
@@ -69,13 +74,18 @@ export function installCommands(studio, pickers) {
       if (type.startsWith('project-')) return dispatchProject(studio, command);
       if (type === 'pdf-add-image' || type === 'pdf-replace-image') {
         if (!studio.page?.pdfSourceId) throw new Error('Open an existing PDF first.');
-        studio.pdfImageRequest = {
+        studio.pdfImageRequest = studio.pdfEditing.imageRequest(type === 'pdf-replace-image');
+        pickers.pdfImage.click();
+        return;
+      }
+      if (type === 'pdf-object-font') {
+        if (!studio.page?.pdfSourceId) throw new Error('Open an existing PDF first.');
+        studio.pdfFontRequest = {
           documentId: studio.document.id,
           pageId: studio.page.id,
           sourceId: studio.page.pdfSourceId,
-          replace: type === 'pdf-replace-image',
         };
-        pickers.pdfImage.click();
+        pickers.pdfFont.click();
         return;
       }
       if (type.startsWith('pdf-')) return dispatchPdfEditing(studio, command);
@@ -199,7 +209,7 @@ export function installCommands(studio, pickers) {
           studio.history[type]();
           studio.ensureSelection();
           studio.draftCrop = null;
-          studio.tool = 'select';
+          resetToolForPage();
           studio.scheduleSave();
           studio.publish();
           studio.scheduleRender();
@@ -211,7 +221,7 @@ export function installCommands(studio, pickers) {
           studio.selectedId = command.id;
           studio.selectedAnnotationId = null;
           studio.selection = new Set([command.id]);
-          studio.tool = 'select';
+          resetToolForPage();
           studio.compare = false;
           // Keep magnification while moving through a document.
           studio.publish();
@@ -325,7 +335,7 @@ export function installCommands(studio, pickers) {
         case 'tool': {
           if (
             !studio.page ||
-            !['select', 'pan', 'crop', ...ANNOTATION_KINDS].includes(command.tool)
+            !['select', 'pan', 'crop', 'pdf-object', ...ANNOTATION_KINDS].includes(command.tool)
           )
             return;
           invalidate();

@@ -40,7 +40,12 @@ export function canvasBlob(canvas, type = 'image/png', quality = 0.92) {
     ),
   );
 }
-export async function decodeImage(blob, maxSide = 0, maxPixels = browserPixelBudget()) {
+export async function decodeImage(
+  blob,
+  maxSide = 0,
+  maxPixels = browserPixelBudget(),
+  { preserveAlpha = false } = {},
+) {
   if (!Number.isFinite(maxSide) || maxSide < 0 || !Number.isFinite(maxPixels) || maxPixels < 1)
     throw new Error('Invalid image processing budget.');
   let bitmap;
@@ -78,9 +83,11 @@ export async function decodeImage(blob, maxSide = 0, maxPixels = browserPixelBud
       height = Math.max(1, Math.floor(originalHeight * scale));
     canvas = makeCanvas(width, height);
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, width, height);
-    context.imageSmoothingEnabled = true;
+    if (!preserveAlpha) {
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, width, height);
+    }
+    context.imageSmoothingEnabled = width !== originalWidth || height !== originalHeight;
     context.imageSmoothingQuality = 'high';
     context.drawImage(bitmap, 0, 0, width, height);
     return {

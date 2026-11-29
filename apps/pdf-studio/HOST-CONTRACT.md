@@ -116,8 +116,52 @@ Entering a visible Edit PDF or Forms drawer lazily requests `pdf-inspect` when a
 PDF source is available and the host is idle. The request is guarded by immutable source
 identity and page index. A failed request does not repeat on render or merely reopening the
 drawer; the visible Refresh action explicitly retries. A new source revision, page selection,
-or history transition can initiate a new request. Hidden drawers and global destinations do
-not initiate inspection, and late results remain subject to the host's source/epoch checks.
+or history transition can initiate a new request. Active original-object selection also
+requests inspection when the phone properties sheet is closed. Global destinations do
+not initiate inspection, and late results remain subject to the host's document/page/source/epoch checks.
+
+### Original PDF object editing
+
+`tool: "pdf-object"` selects original page content. `pdfEditing.objects` contains
+engine occurrence records plus `viewBounds: [x, y, width, height]` normalized to
+the displayed page. `selectedObjectIds`, `objectSelectionBounds`, `objectRevision`,
+`sourceId`, and `pageIndex` identify the current selection. `documentId` and
+`modelPageId` distinguish project references to the same original PDF page.
+`fontName` describes
+the replacement font; `canPaste`, `clipboardPage`, and `clipboardCut` describe the
+same-PDF object clipboard. These values are ephemeral UI state, not project history.
+
+The native canvas emits a single `pdf-object-transform` on gesture completion:
+
+```js
+{
+  type: "pdf-object-transform",
+  sourceId, pageIndex, objectRevision,
+  ids: [object.id],
+  expected: [{ id: object.id, fingerprint: object.fingerprint }],
+  fromBounds: [x, y, width, height],
+  bounds: [newX, newY, newWidth, newHeight]
+}
+```
+
+The host checks identities, selection, fingerprints, and starting bounds before
+mapping a displayed delta through CropBox, Rotate, UserUnit, and project rotation.
+The engine `edit_objects` command accepts absolute unrotated PDF page-space deltas.
+`transform_each` uses `transforms: [{id, matrix}]` matching all targets exactly;
+alignment/distribution therefore commits atomically. Outcomes return `object_ids`
+for exact post-edit selection, rather than guessing by bounds or resource name.
+
+`pdf-object-select`, clear/select-all, mode, geometry, nudge, rotate, flip, style,
+text, crop, duplicate, delete, arrange, align, distribute, copy/cut/paste, and font
+actions are routed by `web/lib/pdf-objects.js`. Native capability checks and host
+validation both remain required. The complete native snapshot supplies all
+occurrences, while the object list mounts at most 128 records per list page.
+
+After `pdf-edit`, `revisePdf` rerenders affected source pages and reuses untouched
+preview assets while rebinding all project references to the new immutable PDF.
+Content edits invalidate affected OCR; unrelated pending review edits remain.
+See [PDF object editing](../../docs/pdf-object-editing.md) for binary image APIs,
+resource isolation, font behavior, save semantics, and unsupported cases.
 
 ### Viewport and coordinate ownership
 

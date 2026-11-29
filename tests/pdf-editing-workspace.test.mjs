@@ -4,13 +4,14 @@ import { mkdtemp, mkdir, copyFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { createCanvas, ImageData, DOMMatrix, Path2D } from '@napi-rs/canvas';
+import { createCanvas, ImageData, DOMMatrix, Path2D, loadImage } from '@napi-rs/canvas';
 import { PDFDocument, PDFName, PDFHexString } from 'pdf-lib';
 import { PdfEditingWorkspace } from '../web/lib/pdf-editing.js';
 import { AssetStore } from '../web/lib/storage.js';
 import { importPdf } from '../web/lib/pdf.js';
 import { newDocument, clone } from '../web/lib/model.js';
 import { createAnnotation, addReply } from '../web/lib/annotations.js';
+import { decodeImage } from '../web/lib/images.js';
 
 const temporary = await mkdtemp(join(tmpdir(), 'pdf-studio-workspace-editing-'));
 await mkdir(join(temporary, 'vendor'));
@@ -232,4 +233,163 @@ test('metadata-only native revisions retain every searchable OCR layer and trans
   await editing.refresh();
   assert.ok(editing.snapshot().info.warnings.includes('Source revision advisory'));
   assert.ok(editing.snapshot().info.warnings.includes('Review the edited appearance'));
+  assert.deepEqual(
+    studio.document.pages.map((page) => page.sourceId),
+    before.pages.map((page) => page.sourceId),
+    'metadata changes reuse every existing raster preview',
+  );
+});
+
+test('native object edits rerender only affected source pages and preserve duplicate project page identities', async () => {
+  const { studio, editing, history } = await workspace('metadata');
+  const duplicate = clone(studio.document.pages[0]);
+  duplicate.id = crypto.randomUUID();
+  studio.document.pages.push(duplicate);
+  for (const [index, page] of studio.document.pages.entries()) recognized(page, `OCR ${index}`);
+  const review = createAnnotation('note', {
+    point: [0.2, 0.3],
+    contents: 'Review remains editable',
+  });
+  studio.document.pages[0].annotations.push(review);
+  const before = clone(studio.document),
+    assetsBefore = studio.assets.memory.size;
+  await editing.apply([
+    {
+      type: 'edit_objects',
+      page: 0,
+      targets: [{ id: 'fixture', fingerprint: 'fixture-hash' }],
+      edit: { type: 'transform', matrix: [1, 0, 0, 1, 5, 0] },
+    },
+  ]);
+  assert.deepEqual(
+    studio.document.pages.map((page) => page.id),
+    before.pages.map((page) => page.id),
+  );
+  assert.notEqual(studio.document.pages[0].sourceId, before.pages[0].sourceId);
+  assert.equal(
+    studio.document.pages[2].sourceId,
+    studio.document.pages[0].sourceId,
+    'duplicate views share the single refreshed page preview',
+  );
+  assert.equal(
+    studio.document.pages[1].sourceId,
+    before.pages[1].sourceId,
+    'unaffected page preview bytes are reused',
+  );
+  assert.equal(
+    studio.assets.memory.size - assetsBefore,
+    2,
+    'one revised PDF and one affected preview, regardless of source page count',
+  );
+  assert.ok(
+    studio.document.pages.every(
+      (page) => page.pdfSourceId === studio.document.pages[0].pdfSourceId,
+    ),
+  );
+  assert.deepEqual(studio.document.pages[0].annotations, [review]);
+  assert.deepEqual(studio.document.pages[0].ocr, []);
+  assert.deepEqual(studio.document.pages[2].ocr, []);
+  assert.deepEqual(studio.document.pages[1].ocr, before.pages[1].ocr);
+  assert.equal(history.length, 1);
+  studio.document = history.pop();
+  assert.deepEqual(studio.document, before);
+});
+
+test('cross-page object copy invalidates only its destination OCR while cut invalidates both pages', async () => {
+  for (const removeOriginal of [false, true]) {
+    const { studio, editing } = await workspace('metadata');
+    recognized(studio.document.pages[0], 'Source OCR');
+    recognized(studio.document.pages[1], 'Destination OCR');
+    const before = clone(studio.document);
+    await editing.apply([
+      {
+        type: 'edit_objects',
+        page: 0,
+        targets: [{ id: 'fixture', fingerprint: 'fixture-hash' }],
+        edit: {
+          type: 'copy_to_page',
+          page: 1,
+          matrix: [1, 0, 0, 1, 12, 12],
+          remove_original: removeOriginal,
+        },
+      },
+    ]);
+    assert.deepEqual(studio.document.pages[1].ocr, []);
+    assert.deepEqual(studio.document.pages[0].ocr, removeOriginal ? [] : before.pages[0].ocr);
+    assert.equal(studio.document.pages[0].sourceId === before.pages[0].sourceId, !removeOriginal);
+  }
+});
+
+test('a late native PDF edit cannot commit after the active page or document changes', async () => {
+  for (const change of ['page', 'document']) {
+    const { studio, editing, history } = await workspace('metadata');
+    const request = studio.processor.request,
+      before = studio.document,
+      assetsBefore = studio.assets.memory.size;
+    studio.processor.request = async (...args) => {
+      const result = await request(...args);
+      if (change === 'page') studio.selectedId = studio.document.pages[1].id;
+      else studio.document = clone(studio.document);
+      return result;
+    };
+    await assert.rejects(
+      editing.apply([{ type: 'set_metadata', metadata: { title: 'Late edit' } }]),
+      /selected document changed/,
+    );
+    assert.equal(history.length, 0);
+    assert.equal(
+      studio.assets.memory.size,
+      assetsBefore,
+      'stale response is rejected before importing new source assets',
+    );
+    if (change === 'page') assert.equal(studio.document, before);
+  }
+});
+
+test('native image replacement preserves PNG alpha while scan decoding retains its white background', async () => {
+  const originalBitmapDecoder = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async (blob) => loadImage(Buffer.from(await blob.arrayBuffer()));
+  try {
+    const canvas = createCanvas(2, 1);
+    canvas
+      .getContext('2d')
+      .putImageData(new ImageData(new Uint8ClampedArray([255, 0, 0, 128, 0, 0, 0, 0]), 2, 1), 0, 0);
+    const file = new File([canvas.toBuffer('image/png')], 'Transparent.png', { type: 'image/png' });
+    const scan = await decodeImage(file);
+    assert.deepEqual([scan.pixels[3], scan.pixels[7]], [255, 255]);
+    const { studio, editing } = await workspace();
+    await editing.refresh();
+    studio.tool = 'pdf-object';
+    editing.objectEditing.inspect(
+      [
+        {
+          id: 'image',
+          fingerprint: 'image-fingerprint',
+          kind: 'image',
+          bounds: [10, 20, 30, 40],
+          editable: true,
+          capabilities: { replace_image: true },
+        },
+      ],
+      ++editing.epoch,
+    );
+    editing.objectEditing.select(['image']);
+    // Object replacement does not depend on unused legacy placement fields.
+    editing.draft.x = '';
+    editing.draft.imageWidth = '';
+    let captured;
+    editing.apply = async (_commands, _label, payload) => {
+      captured = payload;
+      return { outcomes: [{ object_ids: ['image'] }] };
+    };
+    await editing.image(file, true, editing.imageRequest(true));
+    assert.equal(captured.imageFormat, 'rgba');
+    assert.deepEqual(captured.imageTarget, { id: 'image', fingerprint: 'image-fingerprint' });
+    assert.deepEqual([captured.imageWidth, captured.imageHeight], [2, 1]);
+    assert.deepEqual([captured.imageBytes[3], captured.imageBytes[7]], [128, 0]);
+    assert.equal(captured.imageRect, undefined);
+  } finally {
+    if (originalBitmapDecoder) globalThis.createImageBitmap = originalBitmapDecoder;
+    else delete globalThis.createImageBitmap;
+  }
 });

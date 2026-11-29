@@ -1690,6 +1690,9 @@ try {
   );
   await click('pdf-inspect-edit');
   await settled('s.pdfEditing.loaded && s.pdfEditing.runs.length>0');
+  await scrollInspectorTo('pdf-text-segments-section');
+  await click('pdf-text-segments-section');
+  await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 15_000);
   await chooseFirst('pdf-text-run');
   await settled("s.pdfEditing.draft.selectedRun!==''");
   await editText('pdf-replacement', 'Reviewed invoice text');
@@ -1914,6 +1917,14 @@ try {
     ]) {
       await navigate(destination, viewport.touch);
       await expectPanel(destination);
+      if (
+        destination === 'edit' &&
+        !(await page.evaluate(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`))
+      ) {
+        await scrollInspectorTo('pdf-text-segments-section');
+        await (viewport.touch ? tap : click)('pdf-text-segments-section');
+        await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 15_000);
+      }
       await scrollInspectorTo(target);
       const control = await controlBounds(target),
         panel = await controlBounds('inspector-pane');

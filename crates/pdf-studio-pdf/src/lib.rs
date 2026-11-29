@@ -9,8 +9,10 @@ mod error;
 mod font;
 mod forms;
 mod model;
+mod objects;
 mod outlines;
 mod pages;
+mod standard_metrics;
 mod util;
 
 pub use error::{PdfError, Result};
@@ -149,6 +151,100 @@ impl PdfEditor {
             pages::at(&self.document, page, self.options.max_pages)?,
             self.options.max_stream_bytes,
         )
+    }
+
+    /// Inspect actual page-content paint occurrences, including nested Forms.
+    pub fn objects(&self, page: usize) -> Result<Vec<PageObject>> {
+        objects::inspect(
+            &self.document,
+            pages::at(&self.document, page, self.options.max_pages)?,
+            self.options.max_stream_bytes,
+        )
+    }
+
+    pub fn add_rgba(
+        &mut self,
+        page: usize,
+        rect: Rect,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+    ) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let mut document = self.document.clone();
+        let id = pages::at(&document, page, self.options.max_pages)?;
+        let outcome = objects::add_rgba(
+            &mut document,
+            id,
+            width,
+            height,
+            bytes,
+            rect,
+            self.options.max_stream_bytes,
+        )?;
+        self.commit_binary_edit(document, &outcome)?;
+        Ok(outcome)
+    }
+
+    /// Replace only the selected paint occurrence, including inside a shared Form.
+    pub fn replace_object_jpeg(
+        &mut self,
+        page: usize,
+        target: &ObjectTarget,
+        bytes: &[u8],
+    ) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let mut document = self.document.clone();
+        let id = pages::at(&document, page, self.options.max_pages)?;
+        let image = content::jpeg_object(&mut document, bytes, self.options.max_stream_bytes)?;
+        let outcome = objects::edit(
+            &mut document,
+            &mut self.fonts.clone(),
+            id,
+            std::slice::from_ref(target),
+            &ObjectEdit::Transform {
+                matrix: [1., 0., 0., 1., 0., 0.],
+            },
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+            Some(image),
+        )?;
+        self.commit_binary_edit(document, &outcome)?;
+        Ok(outcome)
+    }
+
+    pub fn replace_object_rgba(
+        &mut self,
+        page: usize,
+        target: &ObjectTarget,
+        width: u32,
+        height: u32,
+        bytes: &[u8],
+    ) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let mut document = self.document.clone();
+        let id = pages::at(&document, page, self.options.max_pages)?;
+        let image = objects::rgba_image(
+            &mut document,
+            width,
+            height,
+            bytes,
+            self.options.max_stream_bytes,
+        )?;
+        let outcome = objects::edit(
+            &mut document,
+            &mut self.fonts.clone(),
+            id,
+            std::slice::from_ref(target),
+            &ObjectEdit::Transform {
+                matrix: [1., 0., 0., 1., 0., 0.],
+            },
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+            Some(image),
+        )?;
+        self.commit_binary_edit(document, &outcome)?;
+        Ok(outcome)
     }
 
     /// Add a JPEG at a PDF user-space rectangle. Original JPEG bytes are embedded
@@ -315,6 +411,23 @@ fn execute(
 ) -> Result<EditOutcome> {
     let page = |doc: &Document, index| pages::at(doc, index, options.max_pages);
     match command {
+        Command::EditObjects {
+            page: index,
+            targets,
+            edit,
+        } => {
+            let id = page(doc, *index)?;
+            return objects::edit(
+                doc,
+                fonts,
+                id,
+                targets,
+                edit,
+                options.max_stream_bytes,
+                options.max_pages,
+                None,
+            );
+        }
         Command::SetRotation {
             page: index,
             degrees,
@@ -472,6 +585,7 @@ fn set_metadata(doc: &mut Document, patch: &MetadataPatch) -> Result<EditOutcome
     };
     doc.trailer.set("Info", id);
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(id.into()),
         warnings: if doc.catalog()?.has(b"Metadata") {
             vec!["The document information dictionary was updated. Existing XMP metadata is retained and is not synchronized automatically.".into()]

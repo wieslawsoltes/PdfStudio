@@ -25,8 +25,9 @@ export async function setupHost(runtime, { appearance } = {}) {
   const files = picker('image/*,application/pdf,.pdfstudio,.xfdf', true),
     project = picker('.pdfstudio,application/zip', false),
     comments = picker('.xfdf,application/vnd.adobe.xfdf', false),
-    pdfImage = picker('image/*', false);
-  const dispatch = installCommands(studio, { files, project, comments, pdfImage });
+    pdfImage = picker('image/*', false),
+    pdfFont = picker('.ttf,.otf,font/ttf,font/otf', false);
+  const dispatch = installCommands(studio, { files, project, comments, pdfImage, pdfFont });
   pdfImage.addEventListener('change', () => {
     const file = pdfImage.files[0],
       request = studio.pdfImageRequest;
@@ -42,8 +43,16 @@ export async function setupHost(runtime, { appearance } = {}) {
           throw new Error(
             'The selected document changed. Choose the image again for the current PDF page.',
           );
-        await studio.pdfEditing.image(file, request.replace);
+        await studio.pdfEditing.image(file, request.replace, request);
       });
+  });
+  pdfFont.addEventListener('change', () => {
+    const file = pdfFont.files[0],
+      request = studio.pdfFontRequest;
+    pdfFont.value = '';
+    studio.pdfFontRequest = null;
+    if (file && request)
+      void studio.run('Loading PDF font…', () => studio.pdfEditing.setFont(file, request));
   });
   comments.addEventListener('change', () => {
     const picked = comments.files[0];
@@ -94,6 +103,12 @@ export async function setupHost(runtime, { appearance } = {}) {
       .filter(Boolean);
     if (images.length && !studio.busy) {
       event.preventDefault();
+      if (studio.tool === 'pdf-object' && studio.page?.pdfSourceId) {
+        void studio.run('Pasting PDF image…', async () => {
+          for (const file of images) await studio.pdfEditing.image(file, false);
+        });
+        return;
+      }
       void studio.run('Importing clipboard image…', () => studio.importFiles(images));
     }
   });
@@ -103,6 +118,49 @@ export async function setupHost(runtime, { appearance } = {}) {
     if (event.defaultPrevented) return;
     const modifier = event.ctrlKey || event.metaKey;
     const editing = event.target?.closest?.('input,textarea,[contenteditable="true"]');
+    if (!editing && studio.tool === 'pdf-object') {
+      const objects = studio.pdfEditing.snapshot(),
+        selectedIds = new Set(objects.selectedObjectIds),
+        selectedObjects = objects.objects.filter((object) => selectedIds.has(object.id)),
+        selected = selectedObjects.length > 0,
+        can = (capability) =>
+          objects.editable &&
+          selected &&
+          selectedObjects.every((object) => object.capabilities?.[capability]);
+      let objectCommand = null;
+      if (can('delete') && ['Delete', 'Backspace'].includes(event.key))
+        objectCommand = { type: 'pdf-object-delete' };
+      else if (selected && event.key === 'Escape') objectCommand = { type: 'pdf-object-clear' };
+      else if (
+        can('transform') &&
+        !modifier &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
+      ) {
+        const distance = event.shiftKey ? 10 : 1;
+        objectCommand = {
+          type: 'pdf-object-nudge',
+          dx: event.key === 'ArrowLeft' ? -distance : event.key === 'ArrowRight' ? distance : 0,
+          dy: event.key === 'ArrowUp' ? -distance : event.key === 'ArrowDown' ? distance : 0,
+        };
+      } else if (modifier) {
+        const key = event.key.toLowerCase();
+        if (key === 'a') objectCommand = { type: 'pdf-object-select-all' };
+        else if (
+          (key === 'c' && can('copy')) ||
+          (key === 'x' && can('copy') && can('delete')) ||
+          (key === 'd' && can('duplicate'))
+        )
+          objectCommand = {
+            type: `pdf-object-${key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'duplicate'}`,
+          };
+        else if (key === 'v' && objects.canPaste) objectCommand = { type: 'pdf-object-paste' };
+      }
+      if (objectCommand) {
+        event.preventDefault();
+        dispatch(objectCommand);
+        return;
+      }
+    }
     if (!editing && ['Delete', 'Backspace'].includes(event.key) && studio.selectedAnnotationId) {
       event.preventDefault();
       dispatch({ type: 'annotation-delete', id: studio.selectedAnnotationId });

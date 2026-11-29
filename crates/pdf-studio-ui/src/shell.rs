@@ -132,6 +132,16 @@ pub fn Workspace() -> Element {
     use_effect_with(
         (
             pane,
+            state.tool.clone(),
+            destination,
+            state.pdf_editing["documentId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            state.pdf_editing["modelPageId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             state.pdf_editing["sourceId"]
                 .as_str()
                 .unwrap_or_default()
@@ -163,9 +173,15 @@ pub fn Workspace() -> Element {
             );
             let editing = &latest.pdf_editing;
             let request = inspection_gate.borrow_mut().should_request(
-                editing["sourceId"].as_str().unwrap_or_default(),
-                editing["pageIndex"].as_u64().unwrap_or(0),
-                matches!(visible, Some(Pane::Edit | Pane::Forms))
+                (
+                    editing["documentId"].as_str().unwrap_or_default(),
+                    editing["modelPageId"].as_str().unwrap_or_default(),
+                    editing["sourceId"].as_str().unwrap_or_default(),
+                    editing["pageIndex"].as_u64().unwrap_or(0),
+                ),
+                (matches!(visible, Some(Pane::Edit | Pane::Forms))
+                    || (current.destination == Destination::Document
+                        && latest.tool == "pdf-object"))
                     && editing["available"].as_bool().unwrap_or(false),
                 editing["loaded"].as_bool().unwrap_or(false),
                 latest.busy || latest.storage.busy,
@@ -208,10 +224,17 @@ pub fn Workspace() -> Element {
                     file_inputs.show_projects.set_if_changed(true);
                 }
                 next.before_command(kind, temporary);
+                if kind == "pdf-object-properties" {
+                    next.open(Pane::Edit);
+                }
                 if matches!(kind, "project-open" | "project-new") {
                     next.show_document(true);
                 }
-                if kind == "auto-crop"
+                if kind == "pdf-object-mode"
+                    || (kind == "tool" && command["tool"].as_str() == Some("pdf-object"))
+                {
+                    next.task = Pane::Edit;
+                } else if kind == "auto-crop"
                     || (kind == "tool" && command["tool"].as_str() == Some("crop"))
                 {
                     next.task = Pane::Scan;

@@ -610,6 +610,7 @@ pub(crate) fn set_value(
         warnings.push("Form actions and calculation-order entries are preserved; document JavaScript is not executed.".into());
     }
     Ok(EditOutcome {
+        object_ids: vec![],
         object_id: Some(field.id.into()),
         warnings,
     })

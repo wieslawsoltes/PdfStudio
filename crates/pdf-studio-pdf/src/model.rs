@@ -341,9 +341,118 @@ pub struct ImagePlacement {
     pub matrix: [f32; 6],
 }
 
+/// A paint occurrence, rather than an indirect resource shared by many pages.
+/// Geometry is in unrotated default PDF user space; the host applies CropBox,
+/// Rotate and UserUnit when mapping to a displayed page.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PageObject {
+    pub id: String,
+    pub fingerprint: String,
+    pub kind: String,
+    pub bounds: Rect,
+    pub matrix: [f32; 6],
+    pub text: Option<String>,
+    pub font_size: Option<f32>,
+    pub fill: Option<Color>,
+    pub stroke: Option<Color>,
+    pub stroke_width: f32,
+    pub opacity: f32,
+    pub depth: usize,
+    pub parent_id: Option<String>,
+    pub resource_name: Option<String>,
+    pub editable: bool,
+    pub visible: bool,
+    pub capabilities: ObjectCapabilities,
+    pub unsupported_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ObjectCapabilities {
+    pub transform: bool,
+    pub delete: bool,
+    pub duplicate: bool,
+    pub arrange: bool,
+    pub style: bool,
+    pub replace_text: bool,
+    pub replace_image: bool,
+    pub clip: bool,
+    pub copy: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectTarget {
+    pub id: String,
+    pub fingerprint: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObjectOrder {
+    Front,
+    Back,
+    Forward,
+    Backward,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ObjectEdit {
+    /// A delta in page space, not a replacement of an object's local CTM.
+    Transform {
+        matrix: [f32; 6],
+    },
+    TransformEach {
+        transforms: Vec<ObjectTransform>,
+    },
+    Delete,
+    Duplicate {
+        matrix: [f32; 6],
+    },
+    Arrange {
+        position: ObjectOrder,
+    },
+    Style {
+        #[serde(default)]
+        fill: Option<Color>,
+        #[serde(default)]
+        stroke: Option<Color>,
+        #[serde(default)]
+        stroke_width: Option<f32>,
+        #[serde(default)]
+        opacity: Option<f32>,
+    },
+    ReplaceText {
+        text: String,
+        size: f32,
+        color: Color,
+    },
+    Clip {
+        rect: Rect,
+    },
+    CopyToPage {
+        page: usize,
+        matrix: [f32; 6],
+        #[serde(default)]
+        remove_original: bool,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectTransform {
+    pub id: String,
+    pub matrix: [f32; 6],
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    EditObjects {
+        page: usize,
+        targets: Vec<ObjectTarget>,
+        edit: ObjectEdit,
+    },
     SetRotation {
         page: usize,
         degrees: i32,
@@ -440,4 +549,7 @@ pub enum Command {
 pub struct EditOutcome {
     pub object_id: Option<ObjectId>,
     pub warnings: Vec<String>,
+    /// Exact selected paint occurrences after the transaction, including copies.
+    #[serde(default)]
+    pub object_ids: Vec<String>,
 }

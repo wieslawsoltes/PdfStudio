@@ -257,7 +257,7 @@ pub(crate) fn win_ansi_decode(byte: u8) -> Option<char> {
 
 // Core-font advances in em units for ASCII; Latin accents inherit the base
 // letter's width. Exact metrics for caller-supplied fonts come from hmtx above.
-fn helvetica_width(c: char) -> f32 {
+pub(crate) fn helvetica_width(c: char) -> f32 {
     let widths = [
         278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556,
         556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722,

@@ -104,6 +104,26 @@ async function renderSourcePage(source, dpi) {
   }
 }
 export async function importPdf(file, assets, onProgress = () => {}, remaining = 500) {
+  return (await readPdf(file, assets, onProgress, remaining)).pages;
+}
+
+/** Import a new immutable source revision, rasterizing only the changed source pages. */
+export async function revisePdf(file, assets, pageIndices, onProgress = () => {}) {
+  if (
+    !Array.isArray(pageIndices) ||
+    pageIndices.some((index) => !Number.isInteger(index) || index < 0)
+  )
+    throw new Error('PDF revision page indices must be nonnegative integers.');
+  return readPdf(
+    file,
+    assets,
+    onProgress,
+    500,
+    [...new Set(pageIndices)].sort((a, b) => a - b),
+  );
+}
+
+async function readPdf(file, assets, onProgress, remaining, selected = null) {
   const original = await openRenderedPdf(file);
   let renderedPdf = original;
   const pages = [];
@@ -114,15 +134,20 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
       throw new Error(
         `This PDF contains ${original.numPages} pages. A project supports up to 500 pages.`,
       );
+    const indices = selected || Array.from({ length: original.numPages }, (_, index) => index);
+    if (indices.some((index) => index >= original.numPages))
+      throw new Error('A changed PDF page is missing from the source revision.');
+    if (!indices.length)
+      return { pdfSourceId: await assets.put(file), pages: [], pageCount: original.numPages };
     const sourceDocument = await PDFDocument.load(await file.arrayBuffer());
     const reviews = [];
-    for (let index = 0; index < original.numPages; index++) {
+    for (const index of indices) {
       const source = await original.getPage(index + 1);
       const review = readNativeAnnotations(
         sourceDocument.getPage(index),
         source.getViewport({ scale: 1 }),
       );
-      reviews.push(review);
+      reviews[index] = review;
       stripManagedAnnotations(sourceDocument.getPage(index), review.importedIds);
       source.cleanup();
     }
@@ -133,10 +158,10 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
         }),
       );
     const pdfSourceId = await assets.put(file);
-    for (let index = 0; index < renderedPdf.numPages; index++) {
+    for (const [position, index] of indices.entries()) {
       onProgress(
         `Importing ${file.name || 'PDF'}: page ${index + 1} of ${renderedPdf.numPages}`,
-        index / renderedPdf.numPages,
+        position / indices.length,
       );
       const source = await renderedPdf.getPage(index + 1),
         rotation = source.rotate,
@@ -174,7 +199,7 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
         canvas.width = canvas.height = 1;
       }
     }
-    return pages;
+    return { pdfSourceId, pages, pageCount: original.numPages };
   } finally {
     if (renderedPdf !== original) await renderedPdf.loadingTask.destroy();
     await original.loadingTask.destroy();

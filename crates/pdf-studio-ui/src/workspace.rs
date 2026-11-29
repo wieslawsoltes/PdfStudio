@@ -255,7 +255,7 @@ impl Workspace {
             "sample" | "import" | "open-project" | "add-blank" => {
                 self.show_document(true);
             }
-            "tool" | "auto-crop" | "page-layout" | "view-cover" => {
+            "tool" | "pdf-object-mode" | "auto-crop" | "page-layout" | "view-cover" => {
                 self.show_document(temporary_panes)
             }
             "select-page" if temporary_panes && self.pane == Some(Pane::Pages) => {
@@ -279,20 +279,27 @@ pub enum NavigationPresentation {
 /// when the source/page identity has actually changed in between.
 #[derive(Debug, Default)]
 pub struct InspectionGate {
-    identity: Option<(String, u64)>,
+    identity: Option<(String, String, String, u64)>,
     requested: bool,
 }
 
 impl InspectionGate {
     pub fn should_request(
         &mut self,
-        source: &str,
-        page: u64,
+        binding: (&str, &str, &str, u64),
         active: bool,
         loaded: bool,
         busy: bool,
     ) -> bool {
-        let identity = (!source.is_empty()).then(|| (source.to_owned(), page));
+        let (document, model_page, source, page) = binding;
+        let identity = (!source.is_empty()).then(|| {
+            (
+                document.to_owned(),
+                model_page.to_owned(),
+                source.to_owned(),
+                page,
+            )
+        });
         if identity != self.identity {
             self.identity = identity;
             self.requested = false;
@@ -729,6 +736,20 @@ mod tests {
     }
 
     #[test]
+    fn pdf_object_selection_reveals_the_phone_canvas_and_retains_desktop_properties() {
+        for temporary in [false, true] {
+            let mut workspace = Workspace::default();
+            workspace.open(Pane::Edit);
+            workspace.before_command("pdf-object-mode", temporary);
+            assert_eq!(workspace.destination, Destination::Document);
+            assert_eq!(
+                workspace.pane,
+                if temporary { None } else { Some(Pane::Edit) }
+            );
+        }
+    }
+
+    #[test]
     fn opening_content_starts_with_the_document_and_all_drawers_share_one_side() {
         for command in ["sample", "import", "open-project", "add-blank"] {
             for temporary in [false, true] {
@@ -761,17 +782,45 @@ mod tests {
     #[test]
     fn inspection_waits_for_visible_idle_work_and_does_not_retry_failed_reads() {
         let mut gate = InspectionGate::default();
-        assert!(!gate.should_request("source-a", 0, false, false, false));
-        assert!(!gate.should_request("source-a", 0, true, false, true));
-        assert!(gate.should_request("source-a", 0, true, false, false));
-        assert!(!gate.should_request("source-a", 0, true, false, false));
-        assert!(!gate.should_request("source-a", 0, false, false, false));
-        assert!(!gate.should_request("source-a", 0, true, false, false));
+        let original = ("document-a", "model-page-a", "source-a", 0);
+        assert!(!gate.should_request(original, false, false, false));
+        assert!(!gate.should_request(original, true, false, true));
+        assert!(gate.should_request(original, true, false, false));
+        assert!(!gate.should_request(original, true, false, false));
+        assert!(!gate.should_request(original, false, false, false));
+        assert!(!gate.should_request(original, true, false, false));
         // Applying an edit can populate a new revision while the host is busy.
         // Undo must inspect the original revision again even if it was seen before.
-        assert!(!gate.should_request("source-b", 0, true, true, true));
-        assert!(gate.should_request("source-a", 0, true, false, false));
-        assert!(gate.should_request("source-a", 1, true, false, false));
-        assert!(!gate.should_request("", 0, true, false, false));
+        assert!(!gate.should_request(
+            ("document-a", "model-page-a", "source-b", 0),
+            true,
+            true,
+            true
+        ));
+        assert!(gate.should_request(original, true, false, false));
+        assert!(gate.should_request(
+            ("document-a", "model-page-a", "source-a", 1),
+            true,
+            false,
+            false
+        ));
+        assert!(!gate.should_request(("document-a", "model-page-a", "", 0), true, false, false));
+    }
+
+    #[test]
+    fn inspection_follows_duplicate_page_and_project_identity() {
+        let mut gate = InspectionGate::default();
+        let original = ("document-a", "page-a", "same-source", 0);
+        assert!(gate.should_request(original, true, false, false));
+        assert!(!gate.should_request(original, true, true, false));
+        // Two project pages can reference the same page in an immutable PDF.
+        let duplicate = ("document-a", "page-b", "same-source", 0);
+        assert!(gate.should_request(duplicate, true, false, false));
+        assert!(!gate.should_request(duplicate, true, false, false));
+        assert!(gate.should_request(original, true, false, false));
+        // Imported/copied projects may retain their model page IDs too.
+        let project_copy = ("document-b", "page-a", "same-source", 0);
+        assert!(gate.should_request(project_copy, true, false, false));
+        assert!(!gate.should_request(project_copy, true, false, false));
     }
 }

@@ -15,6 +15,7 @@ Pdf Studio source is MIT licensed. Dependencies retain their own licenses. The w
 | DocuSign eSignature OpenAPI | Pinned REST operation and schema catalog | [Bundled MIT notice](crates/pdf-studio-docusign/api/LICENSE-DOCUSIGN) |
 | RustCrypto sha2 | SHA-256 signing digests and PKCE challenges | [MIT OR Apache-2.0](https://github.com/RustCrypto/hashes) |
 | @pdf-lib/fontkit | Browser font embedding | [MIT](https://github.com/Hopding/fontkit) |
+| @pdf-lib/standard-fonts | Standard 14 PDF font advance metrics | [Bundled MIT notice](crates/pdf-studio-pdf/assets/standard-fonts-LICENSE.md) |
 | PDF.js | PDF parsing/rendering | [Apache-2.0](https://github.com/mozilla/pdf.js) |
 | Tesseract.js / core | OCR WebAssembly | [Apache-2.0](https://github.com/naptha/tesseract.js) |
 | Tesseract | OCR engine | [Apache-2.0](https://github.com/tesseract-ocr/tesseract) |

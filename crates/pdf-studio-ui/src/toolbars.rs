@@ -169,8 +169,33 @@ pub fn context(
             0.0
         };
     let scan = current.task == Pane::Scan;
-    let drawing = !matches!(state.tool.as_str(), "select" | "pan" | "crop");
-    let secondary_tool = if drawing {
+    let object_mode = state.tool == "pdf-object";
+    let drawing = !matches!(
+        state.tool.as_str(),
+        "select" | "pan" | "crop" | "pdf-object"
+    );
+    let primary_tool = if object_mode {
+        compact_button(
+            "object-select",
+            "Select PDF objects",
+            "select",
+            !state.busy,
+            true,
+            || command("pdf-object-mode"),
+        )
+    } else {
+        tool_button("select", "Select annotations", state)
+    };
+    let secondary_tool = if object_mode {
+        compact_button(
+            "object-properties",
+            "Object properties",
+            "edit",
+            true,
+            current.pane == Some(Pane::Edit),
+            move || workspace.update(|w| w.toggle(Pane::Edit)),
+        )
+    } else if drawing {
         compact_button(
             "active-tool",
             format!(
@@ -207,7 +232,7 @@ pub fn context(
     );
     rsx! {Grid{name:"document-context",height:48.0,column_definitions:"Auto,*,Auto",margin:(6.0,0.0),
         Grid{column_definitions:if scan{"44,44,44"}else{"44,44"},vertical_alignment:VerticalAlignment::Center,
-            {tool_button("select","Select annotations",state)}
+            {primary_tool}
             Border{Grid.column:1,{secondary_tool}}
             {if scan {border().grid_column(2).child(tool_button("crop","Crop page",state)).into_element()} else {Element::Empty}}
         }

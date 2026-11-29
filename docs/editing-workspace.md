@@ -27,8 +27,9 @@ Supported APIs include:
 - Hierarchical AcroForm inspection and text/checkbox/radio/choice filling, with new text, checkbox and choice fields.
 - Existing editable text-run replacement with expected-text checks; Unicode text insertion using a supplied embeddable TrueType font.
 - Page image-resource inspection and JPEG insertion/replacement; page-local resource replacement preserves other pages sharing the original image.
+- Occurrence-based text/image/path/Form inspection with revision fingerprints, native transforms, duplicate/delete/order, appearance, clipping, and same-PDF copy/cut/paste. Nested Form edits isolate the selected occurrence; RGBA replacement preserves alpha and other placements of the same image.
 
-`PdfEditorSession` exposes typed byte buffers to the worker. `pdf-inspect` and `pdf-edit` keep parsing and content changes off the UI thread. The browser `PdfEditingWorkspace` stores each result as an immutable asset and maps revised source previews back onto existing project page identities. The project history therefore owns both native edits and review edits.
+`PdfEditorSession` exposes typed byte buffers to the worker. `pdf-inspect` and `pdf-edit` keep parsing and content changes off the UI thread. The browser `PdfEditingWorkspace` stores each result as an immutable asset, rasterizes affected source pages, and maps revised previews back onto existing project page identities. Untouched previews and unrelated review work remain intact. The project history therefore owns both native edits and review edits. See [PDF object editing](pdf-object-editing.md) for the occurrence model and complete command/coordinate contract.
 
 ```js
 const inspection = await pdfStudioHost.pdf.inspect();
@@ -61,8 +62,9 @@ The [Fluent workspace](fluent-workspace.md) describes the shared navigation and 
 
 | Area | Implemented | Remaining boundary |
 | --- | --- | --- |
-| Existing text | Restricted native run replacement, new Unicode text, unchanged content preservation | No arbitrary CID/subset-font rewrite, paragraph reflow, complex-script shaping, or general layout reconstruction |
-| Images | Page-local resource listing, add and replace JPEG, source decoding in browser | No nested Form-XObject editing or transparency-preserving replacement; browser converts added images to opaque JPEG |
+| Existing text | Whole-object transforms and replacement with an explicit TrueType font; restricted native run replacement; new Unicode text | No arbitrary CMap/subset-font reconstruction, mixed-format paragraph reflow, complex-script shaping, or general layout reconstruction |
+| Images | Per-occurrence transforms, clipping, duplication, ordering, JPEG/RGBA insertion and replacement; alpha soft masks and nested resource isolation | Inline image editing and arbitrary cross-document object paste are not exposed |
+| Paths and Forms | Native vector transforms, path appearance, clipping, nested occurrence editing, stacking, alignment/distribution, same-PDF clipboard | No Bézier node editor; unsupported text-clip/state dependencies reject unsafe operations |
 | Forms | Common AcroForm values and new fields with appearances | XFA, JavaScript calculations/actions and signature-widget form editing are not implemented |
 | Review | Rich native annotations, replies/states, geometry/property editing, clipboard/layer ordering, XFDF | Unsupported imported appearance types remain intact in original saves |
 | Page editing | Native boxes and reusable structural APIs; app organize/extract workflows | Scan perspective processing and composed export have separate raster/layout semantics |

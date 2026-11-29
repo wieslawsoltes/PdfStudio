@@ -108,6 +108,10 @@ await copyFile(
   join(root, 'crates/pdf-studio-document/assets/FONT-LICENSE.txt'),
   join(licenses, 'DejaVuSans.txt'),
 );
+await copyFile(
+  join(root, 'crates/pdf-studio-pdf/assets/standard-fonts-LICENSE.md'),
+  join(licenses, 'pdf-standard-font-metrics.txt'),
+);
 for (const packageName of [
   'pdf-lib',
   '@pdf-lib/fontkit',

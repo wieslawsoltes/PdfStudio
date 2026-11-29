@@ -246,6 +246,7 @@ impl LayoutableImpl for DocumentCanvas {
             .flatten();
         let changed = this.scroll_viewport.replace(final_size) != final_size;
         if changed {
+            this.cancel_object_gesture();
             if let (Some(before), Some(after)) = (old_single, this.single_page_layout()) {
                 let pan = this.pan.get();
                 this.pan.set(Point::new(

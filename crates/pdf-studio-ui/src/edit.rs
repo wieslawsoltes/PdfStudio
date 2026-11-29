@@ -59,7 +59,7 @@ fn position(draft: &Value) -> Element {
 fn open_pdf() -> Element {
     rsx! {StackPanel{spacing:14.0,
         {icon_heading("Work with an existing PDF","edit")}
-        {caption("Open a PDF to edit its text, fill form fields, update document properties, and adjust page boundaries.")}
+        {caption("Open a PDF to edit text, images and graphics, fill form fields, and adjust page properties.")}
         {panel_button("pdf-open","Open PDF","import",true,true,||command("import"))}
     }}
 }
@@ -79,7 +79,7 @@ fn inspection_header(state: &UiSnapshot, name: &'static str) -> Element {
         {caption(if loaded {
             format!("Original PDF · page {current} of {}",items(&info["pages"]).len())
         } else {
-            "Inspect this PDF to load its editable text and form fields.".to_string()
+            "Inspect this PDF to load its page objects, text and form fields.".to_string()
         })}
         {panel_button(name,if loaded{"Refresh PDF details"}else{"Inspect PDF"},"refresh",!state.busy,!loaded,||command("pdf-inspect"))}
         Border{is_visible:loaded&&!flag(editing,"editable"),
@@ -163,6 +163,14 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
 }
 
 fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
+    if state.tool == "pdf-object" {
+        return rsx! {Expander{name:"pdf-images-section",header:"Add image",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            StackPanel{spacing:10.0,margin:(0.0,10.0),
+                {caption("Choose an image to place in the center of this page. Its proportions are preserved; drag it or use Position & size to adjust its placement.")}
+                {panel_button("pdf-add-image","Choose image to add…","image",enabled,true,||command("pdf-add-image"))}
+            }
+        }};
+    }
     let editing = &state.pdf_editing;
     let draft = &editing["draft"];
     let images = items(&editing["images"]);
@@ -214,7 +222,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
             }
             Border{is_visible:!reason.is_empty(),{caption(reason)}}
             Border{is_visible:selected.is_some_and(|image|flag(image,"has_soft_mask")),
-                {caption("This image has transparency. Replacing it uses an opaque image.")}
+                {caption("Transparency is preserved when the replacement image includes it.")}
             }
             Border{is_visible:!images.is_empty(),
                 {panel_button("pdf-replace-image","Replace selected image…","image",can_replace,false,||command("pdf-replace-image"))}
@@ -259,7 +267,10 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
         {inspection_header(state,"pdf-inspect-edit")}
         Border{is_visible:loaded,
             StackPanel{spacing:14.0,
-                {text_runs(state,enabled)}
+                {crate::pdf_objects::panel(state)}
+                Expander{name:"pdf-text-segments-section",header:"Text segments",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),{text_runs(state,enabled)}}
+                }
                 {rule()}
                 Expander{name:"pdf-add-text-section",header:"Add text",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
