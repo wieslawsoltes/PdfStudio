@@ -72,8 +72,14 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
             )
             .on_changed(SelectingItemsControl::selected_index_property(), {
                 let providers = storage.providers.clone();
+                let active_provider = storage.active_provider.clone();
                 move |index| {
-                    if let Some(p) = providers.get(*index as usize) {
+                    // Initialization can raise this event as the selected item
+                    // arrives. Reflecting host state must not reset its folder.
+                    if let Some(p) = providers
+                        .get(*index as usize)
+                        .filter(|p| p.id != active_provider)
+                    {
                         inputs.delete_id.set(None);
                         inputs.replace_id.set(None);
                         inputs.move_id.set(None);
