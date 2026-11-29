@@ -30,6 +30,7 @@ const report = {
 const failures = [];
 const requests = new Map();
 let page;
+let failure;
 
 // Install before navigation, including on reload. Future public deployment IDs
 // must not change this fixture's deliberately unconfigured sign-in state.
@@ -82,7 +83,11 @@ async function ready() {
     `(()=>{const splash=document.querySelector('.ferroui-splash');return !splash || (splash.classList.contains('splash-close') && getComputedStyle(splash).display==='none');})()`,
     30_000,
   );
-  await settled();
+  // The native default snapshot is already idle. Require the host's real
+  // IndexedDB-backed services before exercising the first Files navigation.
+  await settled(
+    "s.storage.providers.length > 0 && s.storage.providers.some(provider=>provider.id==='workspace'&&provider.connected) && s.projectLibrary?.available === true",
+  );
   assert(
     await page.evaluate('globalThis.__storageAccessFixture.configRequests > 0'),
     'Deployment configuration fixture was not read',
@@ -100,18 +105,53 @@ async function settled(predicate = 'true') {
   return state;
 }
 
+function boundsExpression(name) {
+  return `${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0&&x.x>=-1&&x.y>=-1&&x.x+x.width<=innerWidth+1&&x.y+x.height<=innerHeight+1)||null`;
+}
+
 async function bounds(name) {
-  await page.waitFor(
-    `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0&&x.x>=-1&&x.y>=-1&&x.x+x.width<=innerWidth+1&&x.y+x.height<=innerHeight+1)`,
-    15_000,
-  );
-  return page.evaluate(
-    `${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0)`,
-  );
+  const expression = boundsExpression(name);
+  await page.waitFor(expression, 15_000);
+  return page.evaluate(expression);
+}
+
+async function activationBounds(name) {
+  // Arrangement can precede the composition hit tree's commit. Let two actual
+  // animation frames render, then use freshly measured stable bounds. This is
+  // a readiness gate for one input gesture, never a retry of the action itself.
+  return page.evaluate(`new Promise((resolve,reject)=>{
+    const measure=()=>${boundsExpression(name)};
+    let previous=measure(),frame,finished=false;
+    const finish=(error,rect)=>{
+      if(finished)return;
+      finished=true;
+      clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+      error?reject(error):resolve(rect);
+    };
+    const timeout=setTimeout(()=>finish(new Error(${JSON.stringify(`Control ${name} did not reach stable rendered bounds within 15 seconds`)})),15000);
+    const sample=()=>{
+      frame=requestAnimationFrame(()=>{
+        frame=requestAnimationFrame(()=>{
+          if(finished)return;
+          try{
+            const current=measure();
+            if(current&&previous&&['x','y','width','height'].every(key=>Math.abs(current[key]-previous[key])<=0.01)){
+              finish(null,current);
+            }else{
+              previous=current;
+              sample();
+            }
+          }catch(error){finish(error);}
+        });
+      });
+    };
+    sample();
+  })`);
 }
 
 async function activate(name, touch = false) {
-  const rect = await bounds(name);
+  const rect = await activationBounds(name);
   assert(rect.width >= 44 && rect.height >= 44, `${name}: target is smaller than 44 CSS pixels`);
   const x = rect.x + rect.width / 2,
     // An expanded Expander's arranged bounds include its content. Activate its
@@ -294,6 +334,40 @@ async function capture(file) {
   return { file, width: shot.width, height: shot.height };
 }
 
+function diagnosticError(label, error) {
+  (report.diagnosticErrors ||= []).push({ label, error: String(error.stack || error) });
+}
+
+async function captureFailure() {
+  report.failure = {};
+  for (const [name, expression] of [
+    ['state', stateExpression],
+    ['workspace', workspaceExpression],
+    ['elements', layoutExpression],
+  ]) {
+    try {
+      report.failure[name] = await page.evaluate(expression);
+    } catch (error) {
+      diagnosticError(`Read failure ${name}`, error);
+    }
+  }
+  try {
+    await mkdir('tmp', { recursive: true });
+    await writeFile(
+      'tmp/browser-failure-layout.json',
+      `${JSON.stringify(report.failure, null, 2)}\n`,
+    );
+  } catch (error) {
+    diagnosticError('Write failure layout', error);
+  }
+  try {
+    await page.screenshot('tmp/browser-failure.png');
+    report.failure.screenshot = 'tmp/browser-failure.png';
+  } catch (error) {
+    diagnosticError('Capture failure screenshot', error);
+  }
+}
+
 try {
   page = await open(site, { width: 1280, height: 900, network: true, navigate: false, initScript });
   page.on('Network.requestWillBeSent', (p) => requests.set(p.requestId, p.request.url));
@@ -449,14 +523,30 @@ try {
   assert(page.errors.length === 0, `Browser errors: ${page.errors.join('\n')}`);
   report.passed = true;
 } catch (error) {
+  failure = error;
   report.error = String(error.stack || error);
-  throw error;
+  if (page) await captureFailure();
 } finally {
   if (page) {
     report.browserErrors = [...page.errors];
     report.networkFailures = failures;
-    await page.close();
+    try {
+      await page.close();
+    } catch (error) {
+      diagnosticError('Close isolated browser', error);
+      failure ||= error;
+    }
   }
-  await mkdir('tmp', { recursive: true });
-  await writeFile('tmp/storage-access.json', `${JSON.stringify(report, null, 2)}\n`);
+  if (failure) {
+    report.passed = false;
+    report.error ||= String(failure.stack || failure);
+  }
+  try {
+    await mkdir('tmp', { recursive: true });
+    await writeFile('tmp/storage-access.json', `${JSON.stringify(report, null, 2)}\n`);
+  } catch (error) {
+    console.error('Could not write storage verification report:', error);
+    failure ||= error;
+  }
 }
+if (failure) throw failure;
