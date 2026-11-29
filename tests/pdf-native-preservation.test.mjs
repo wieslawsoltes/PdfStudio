@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFDict, PDFString } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFString, PDFHexString } from 'pdf-lib';
 import { saveOriginalPdf } from '../web/lib/pdf-native-save.js';
 import { newDocument, newPage } from '../web/lib/model.js';
 
@@ -69,5 +69,99 @@ test('original PDF page reordering preserves inherited geometry, rotation and co
       `retained-${originalIndex}`,
     );
     assert.ok(page.node.Resources().lookup(PDFName.of('Font'), PDFDict).keys().length > 0);
+  }
+});
+
+async function metadataFixture({ signed = false } = {}) {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([300, 400]);
+  pdf.setTitle('Original title');
+  pdf.setAuthor('Original author');
+  pdf.setSubject('Original subject');
+  pdf.setKeywords(['original', 'keywords']);
+  pdf.setCreator('Original creator');
+  if (signed)
+    pdf.catalog.set(
+      PDFName.of('SignatureFixture'),
+      pdf.context.register(
+        pdf.context.obj({
+          Type: 'Sig',
+          ByteRange: [0, 1, 2, 3],
+          Contents: PDFHexString.of('00'),
+        }),
+      ),
+    );
+  const bytes = await pdf.save({ updateFieldAppearances: false });
+  return { bytes, ...modelFor(bytes, [0]) };
+}
+
+test('original saves preserve source metadata and exact bytes unless a real override was requested', async () => {
+  const { bytes, document, assets } = await metadataFixture();
+  // Project title starts as a file name; it must not implicitly replace an
+  // existing embedded PDF title just because the document was imported.
+  document.title = 'Imported file name';
+  let output = await saveOriginalPdf(document, assets);
+  assert.deepEqual(new Uint8Array(await output.arrayBuffer()), bytes);
+  document.pdfMetadata = {
+    title: 'Original title',
+    author: 'Original author',
+    keywords: 'original keywords',
+  };
+  document.export.subject = 'Original subject';
+  output = await saveOriginalPdf(document, assets);
+  assert.deepEqual(new Uint8Array(await output.arrayBuffer()), bytes);
+});
+
+test('explicit metadata and export overrides save without loading annotation fonts', async () => {
+  const { document, assets } = await metadataFixture();
+  document.pdfMetadata = { title: 'Renamed PDF', author: 'Property author', keywords: '' };
+  document.export.author = 'Export author';
+  document.export.subject = 'Export subject';
+  const output = await saveOriginalPdf(document, assets, {
+    loadFont: () => {
+      throw new Error('Metadata-only changes must not require a font');
+    },
+  });
+  const actual = await PDFDocument.load(await output.arrayBuffer());
+  assert.equal(actual.getTitle(), 'Renamed PDF');
+  assert.equal(actual.getAuthor(), 'Export author');
+  assert.equal(actual.getSubject(), 'Export subject');
+  assert.equal(actual.getKeywords(), '');
+  assert.equal(actual.getCreator(), 'Original creator');
+});
+
+test('explicit empty metadata clears source values and signed metadata changes are gated', async () => {
+  const { document, assets } = await metadataFixture();
+  document.pdfMetadata = { title: '', author: '', subject: '', keywords: '' };
+  const actual = await PDFDocument.load(
+    await (await saveOriginalPdf(document, assets)).arrayBuffer(),
+  );
+  for (const value of [
+    actual.getTitle(),
+    actual.getAuthor(),
+    actual.getSubject(),
+    actual.getKeywords(),
+  ])
+    assert.equal(value, '');
+  const signed = await metadataFixture({ signed: true });
+  signed.document.pdfMetadata = { title: 'Original title' };
+  assert.deepEqual(
+    new Uint8Array(await (await saveOriginalPdf(signed.document, signed.assets)).arrayBuffer()),
+    signed.bytes,
+  );
+  signed.document.export.author = 'Changed author';
+  await assert.rejects(saveOriginalPdf(signed.document, signed.assets), /digital signature/);
+});
+
+test('invalid native metadata patches are rejected before serialization', async () => {
+  const { document, assets } = await metadataFixture();
+  for (const patch of [
+    [],
+    { title: 42 },
+    { unrecognized: 'value' },
+    { title: 'x'.repeat(100001) },
+  ]) {
+    document.pdfMetadata = patch;
+    await assert.rejects(saveOriginalPdf(document, assets), /metadata patch/);
   }
 });

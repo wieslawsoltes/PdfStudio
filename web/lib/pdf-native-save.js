@@ -32,6 +32,43 @@ export function hasDigitalSignatures(pdf) {
   return false;
 }
 
+const METADATA_KEYS = Object.freeze(['title', 'author', 'subject', 'keywords']);
+
+function requestedMetadata(document) {
+  const patch = document.pdfMetadata;
+  if (
+    patch != null &&
+    (typeof patch !== 'object' ||
+      Array.isArray(patch) ||
+      Object.entries(patch).some(
+        ([key, value]) =>
+          !METADATA_KEYS.includes(key) || typeof value !== 'string' || value.length > 100000,
+      ))
+  )
+    throw new Error('Invalid PDF metadata patch.');
+  const metadata = { ...patch };
+  // Export fields historically default to empty. Preserve original information
+  // unless the user supplies an override, while pdfMetadata supports explicit
+  // empty values for clearing existing information.
+  for (const key of ['author', 'subject']) {
+    const value = document.export?.[key];
+    if (typeof value === 'string' && value.length) metadata[key] = value;
+  }
+  return metadata;
+}
+
+function metadataChanges(pdf, document) {
+  const getters = {
+    title: () => pdf.getTitle(),
+    author: () => pdf.getAuthor(),
+    subject: () => pdf.getSubject(),
+    keywords: () => pdf.getKeywords(),
+  };
+  return Object.entries(requestedMetadata(document)).filter(
+    ([key, value]) => value !== (getters[key]() || ''),
+  );
+}
+
 /**
  * Save the existing catalog, page dictionaries, forms, outlines, attachments and
  * unknown annotations intact. Managed review annotations are the only replaced
@@ -52,17 +89,26 @@ export async function saveOriginalPdf(
   // Never claim to retain a complete form/catalog for a partial page set.
   if (pages.length !== document.pages.length || document.pages.some((p) => !pages[p.pdfPage]))
     return null;
-  const changed = document.pages.some(
-    (page, index) =>
-      page.rotation !== 0 ||
-      page.pdfPage !== index ||
-      JSON.stringify(page.annotations) !== page.pdfAnnotationBaseline,
-  );
+  const metadata = metadataChanges(pdf, document);
+  const changed =
+    metadata.length > 0 ||
+    document.pages.some(
+      (page, index) =>
+        page.rotation !== 0 ||
+        page.pdfPage !== index ||
+        JSON.stringify(page.annotations) !== page.pdfAnnotationBaseline,
+    );
   if (!changed) return new Blob([bytes], { type: 'application/pdf' });
   if (hasDigitalSignatures(pdf) && !allowSignatureInvalidation)
     throw new Error(
       'This PDF contains a digital signature. Editing its signed contents would invalidate that signature; open an unsigned original to make content changes.',
     );
+  for (const [key, value] of metadata) {
+    if (key === 'title') pdf.setTitle(value);
+    else if (key === 'author') pdf.setAuthor(value);
+    else if (key === 'subject') pdf.setSubject(value);
+    else pdf.setKeywords([value]);
+  }
   let font;
   const ensureFont = async () => {
     if (!font) {
