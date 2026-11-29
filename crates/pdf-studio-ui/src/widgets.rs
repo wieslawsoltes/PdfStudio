@@ -95,7 +95,7 @@ pub fn named_button(
         .automation_properties_name(Some(label.clone()))
         .tool_tip_tip(Some(Rc::new(label.clone()) as BoxedValue))
         .class(if selected { "accent" } else { "" })
-        .min_height(40.0)
+        .min_height(44.0)
         .is_enabled(enabled)
         .on_click(move |_| on_click())
         .child(button_content(label, icon))
@@ -116,8 +116,8 @@ pub fn compact_button(
         .automation_properties_name(Some(label.clone()))
         .tool_tip_tip(Some(Rc::new(label) as BoxedValue))
         .class(if selected { "accent" } else { "" })
-        .width(40.0)
-        .height(40.0)
+        .width(44.0)
+        .height(44.0)
         .is_enabled(enabled)
         .on_click(move |_| on_click())
         .child(icons::icon(icon, 18.0))
@@ -153,7 +153,7 @@ pub fn field(
                 .name(name.into())
                 .automation_properties_name(Some(label.into()))
                 .text(value.into())
-                .min_height(36.0)
+                .min_height(44.0)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .on_changed(TextBox::text_property(), move |value| {
                     on_change(value.as_deref().unwrap_or_default())
@@ -180,6 +180,7 @@ pub fn select_field(
             caption(label),
             combo_box()
                 .name(name.into())
+                .min_height(44.0)
                 .automation_properties_name(Some(label.into()))
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .selected_index(index)
@@ -217,7 +218,7 @@ pub fn value_slider(
                 TextBlock { text:label,font_size:12.0 }
                 TextBlock { Grid.column:1,text:format!("{value:.1}"),font_size:11.0 }
             }
-            Slider { name:name,minimum:min,maximum:max,value:value,
+            Slider { name:name,minimum:min,maximum:max,value:value,min_height:44.0,
                 AutomationProperties.name:Some(label.to_string()),
                 on_value_changed:move |e|on_change(e.new_value()) }
         }

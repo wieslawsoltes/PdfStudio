@@ -137,6 +137,21 @@ pub fn resize(width: f64) {
     pdf_studio_ui::resize(width);
 }
 
+#[wasm_bindgen(js_name = studioSetViewport)]
+pub fn set_viewport(width: f64, height: f64) {
+    pdf_studio_ui::set_viewport(width, height);
+}
+
+#[wasm_bindgen(js_name = studioDismiss)]
+pub fn dismiss() -> bool {
+    pdf_studio_ui::dismiss()
+}
+
+#[wasm_bindgen(js_name = studioWorkspaceState)]
+pub fn workspace_state() -> String {
+    pdf_studio_ui::workspace_state().to_string()
+}
+
 #[wasm_bindgen(js_name = studioState)]
 pub fn state() -> String {
     serde_json::to_string(&pdf_studio_ui::snapshot()).unwrap_or_else(|_| "null".into())

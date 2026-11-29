@@ -1,7 +1,9 @@
 //! The Pdf Studio presentation layer: standard WinUI controls and an image-space canvas.
 
 mod canvas;
+mod catalog;
 mod files;
+mod home;
 mod icons;
 mod inspector;
 mod interaction_geometry;
@@ -9,7 +11,9 @@ mod pages;
 mod review;
 mod shell;
 pub mod state;
+mod toolbars;
 mod widgets;
+mod workspace;
 
 use ferroui_base::media::imaging::Bitmap;
 use ferroui_base::media::IImage;
@@ -25,14 +29,21 @@ use std::rc::Rc;
 pub use state::UiSnapshot;
 
 type CommandHandler = Rc<dyn Fn(Value)>;
+type IntentHandler = Rc<dyn Fn(&Value)>;
+type DismissHandler = Rc<dyn Fn() -> bool>;
 
 ferroui_base::ferro_thread_local! {
     static SNAPSHOT: RefCell<UiSnapshot> = RefCell::new(UiSnapshot::default());
     static STATE_SIGNAL: Cell<Option<Signal<UiSnapshot>>> = const { Cell::new(None) };
     static WIDTH_SIGNAL: Cell<Option<Signal<f64>>> = const { Cell::new(None) };
+    static HEIGHT_SIGNAL: Cell<Option<Signal<f64>>> = const { Cell::new(None) };
     static REVISION: Cell<Option<Signal<u64>>> = const { Cell::new(None) };
     static WIDTH: Cell<f64> = const { Cell::new(1280.0) };
+    static HEIGHT: Cell<f64> = const { Cell::new(900.0) };
     static COMMANDS: RefCell<Option<CommandHandler>> = const { RefCell::new(None) };
+    static UI_INTENT: RefCell<Option<IntentHandler>> = const { RefCell::new(None) };
+    static UI_DISMISS: RefCell<Option<DismissHandler>> = const { RefCell::new(None) };
+    static WORKSPACE_STATE: RefCell<Value> = const { RefCell::new(Value::Null) };
     static CANVAS: RefCell<Option<WeakRef<canvas::DocumentCanvas>>> = const { RefCell::new(None) };
     static THUMBNAILS: RefCell<HashMap<String, Rc<dyn IImage>>> = RefCell::new(HashMap::new());
 }
@@ -42,6 +53,12 @@ pub fn install_command_handler(handler: impl Fn(Value) + 'static) {
 }
 
 pub(crate) fn dispatch(command: Value) {
+    // Release both borrows before invoking callbacks: a synchronous host update
+    // can rerender the view and replace these handlers on the same stack.
+    let intent = UI_INTENT.with(|slot| slot.borrow().clone());
+    if let Some(intent) = intent {
+        intent(&command);
+    }
     let handler = COMMANDS.with(|slot| slot.borrow().clone());
     if let Some(handler) = handler {
         handler(command);
@@ -98,13 +115,41 @@ pub fn set_state(state: UiSnapshot) {
 }
 
 pub fn resize(width: f64) {
-    let width = width.max(280.0);
+    set_viewport(width, HEIGHT.with(Cell::get));
+}
+
+/// CSS pixels available to the native surface after browser chrome and safe
+/// areas. Width and height both participate in adaptive presentation.
+pub fn set_viewport(width: f64, height: f64) {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return;
+    }
+    let width = width.min(16384.0);
+    let height = height.min(16384.0);
     WIDTH.with(|slot| slot.set(width));
+    HEIGHT.with(|slot| slot.set(height));
     WIDTH_SIGNAL.with(|slot| {
         if let Some(signal) = slot.get() {
             signal.set_if_changed(width);
         }
     });
+    HEIGHT_SIGNAL.with(|slot| {
+        if let Some(signal) = slot.get() {
+            signal.set_if_changed(height);
+        }
+    });
+}
+
+/// Dismiss one native presentation layer before the host cancels a document
+/// operation. A false result lets Escape reach crop/camera/selection handling.
+pub fn dismiss() -> bool {
+    let handler = UI_DISMISS.with(|slot| slot.borrow().clone());
+    handler.is_some_and(|handler| handler())
+}
+
+/// Read-only diagnostics for embedding and real-input acceptance tests.
+pub fn workspace_state() -> Value {
+    WORKSPACE_STATE.with(|slot| slot.borrow().clone())
 }
 
 fn bitmap(pixels: &[u8], width: u32, height: u32) -> Result<Bitmap, String> {

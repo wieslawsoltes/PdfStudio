@@ -57,6 +57,9 @@ export async function setupHost(runtime) {
     }
   });
   window.addEventListener('keydown', (event) => {
+    // Native controls handle keys synchronously. In particular, NavigationView
+    // may already have closed its drawer; do not also dismiss the task pane.
+    if (event.defaultPrevented) return;
     const modifier = event.ctrlKey || event.metaKey;
     const editing = event.target?.closest?.('input,textarea,[contenteditable="true"]');
     if (!editing && ['Delete', 'Backspace'].includes(event.key) && studio.selectedAnnotationId) {
