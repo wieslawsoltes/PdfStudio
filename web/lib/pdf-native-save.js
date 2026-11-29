@@ -3,7 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { isEdited } from './model.js';
 import { hasRedactions, rotateAnnotation } from './annotations.js';
 import { visibleBox } from './pdf-source.js';
-import { stripManagedAnnotations, writeNativeAnnotations } from './pdf-annotations.js';
+import { reconcileNativeAnnotations } from './pdf-review-save.js';
 
 /** Whether pages can be saved in their original object graph, without re-layout. */
 export function originalSaveCandidate(document) {
@@ -135,8 +135,6 @@ export async function saveOriginalPdf(
     if (source.rotation) page.setRotation(degrees(rotation));
     if (JSON.stringify(source.annotations) === source.pdfAnnotationBaseline && !source.rotation)
       continue;
-    stripManagedAnnotations(page, source.pdfImportedAnnotationIds);
-    if (!source.annotations.length) continue;
     const box = visibleBox(page);
     const geometry = {
       left: box.left,
@@ -148,10 +146,18 @@ export async function saveOriginalPdf(
     };
     // Review geometry is normalized in the rotated PDF.js viewport. Convert
     // it back to unrotated PDF user space before writing native annotations.
-    const annotations = source.annotations.map((annotation) =>
-      rotateAnnotation(annotation, -rotation / 90),
-    );
-    await writeNativeAnnotations(page, annotations, geometry, await ensureFont());
+    let baseline;
+    try {
+      baseline = JSON.parse(source.pdfAnnotationBaseline || '[]');
+    } catch {
+      throw new Error('The imported PDF review baseline is invalid. Reopen the source PDF.');
+    }
+    await reconcileNativeAnnotations(page, source.annotations, geometry, ensureFont, {
+      baseline,
+      importedIds: source.pdfImportedAnnotationIds,
+      transform: (annotation) => rotateAnnotation(annotation, -rotation / 90),
+      toBaseline: (annotation) => rotateAnnotation(annotation, -source.rotation / 90),
+    });
   }
   if (document.pages.some((page, index) => page.pdfPage !== index)) {
     // Moving leaves out of nested /Pages nodes also changes their inheritance

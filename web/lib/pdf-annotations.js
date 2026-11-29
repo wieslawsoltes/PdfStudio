@@ -520,7 +520,19 @@ export async function writeNativeAnnotations(page, annotations, g, font) {
   // Existing pages may already use /DejaVu (or any other friendly font name)
   // in their content streams. A unique resource key avoids replacing that
   // font while still giving FreeText default appearances a resolvable font.
-  const fontKey = page.node.newFontDictionary('PdfStudioReviewFont', font.ref);
+  let fontKey;
+  if (annotations.some((annotation) => SUBTYPES[annotation.kind] === 'FreeText')) {
+    if (!font) throw new Error('A Unicode font is required for PDF text annotations.');
+    // Resource dictionaries can be inherited or shared by several pages. Add a
+    // page-local font entry without normalizing (and wrapping) source Contents.
+    const resources = page.node.Resources()?.clone(pdf.context) || pdf.context.obj({});
+    const fonts =
+      resources.lookupMaybe(PDFName.of('Font'), PDFDict)?.clone(pdf.context) || pdf.context.obj({});
+    fontKey = fonts.uniqueKey('PdfStudioReviewFont');
+    fonts.set(fontKey, font.ref);
+    resources.set(PDFName.of('Font'), fonts);
+    page.node.set(PDFName.of('Resources'), resources);
+  }
   for (const source of annotations) {
     if (source.kind === 'redact')
       throw new Error('Redactions must be applied to pixels before PDF annotation export.');
@@ -869,6 +881,9 @@ export function readNativeAnnotations(page, viewport) {
       }
       const state = string(reply.dict, 'State');
       if (state) {
+        const stateModel = string(reply.dict, 'StateModel');
+        if ((stateModel && stateModel !== 'Review') || !Object.values(STATUS).includes(state))
+          continue;
         parent.status = Object.keys(STATUS).find((key) => STATUS[key] === state) || 'none';
         if (state === 'Completed') parent.resolved = true;
       } else {
