@@ -134,6 +134,8 @@ try {
       `${label}: the browser host overflows its viewport: ${JSON.stringify(host)}`,
     );
     const names = ['document-header', 'workspace-navigation'];
+    const compactNavigation = !snapshot.phone && !snapshot.focus && !snapshot.navigationOpen;
+    if (compactNavigation) names.push('PART_PaneRoot');
     if (snapshot.phone && snapshot.shortHeight && snapshot.panelVisible)
       assert(
         !elements.some((element) => element.name === 'mobile-taskbar'),
@@ -152,6 +154,19 @@ try {
     }
     const bounds = {};
     for (const name of names) bounds[name] = await controlBounds(name);
+    if (compactNavigation) {
+      const rail = bounds.PART_PaneRoot;
+      const items = elements.filter((element) => element.name.startsWith('nav-'));
+      assert(items.length > 0, `${label}: compact navigation contains no destinations`);
+      for (const item of items)
+        assert(
+          item.width >= 44 &&
+            item.height >= 44 &&
+            item.x >= rail.x - 1 &&
+            item.x + item.width <= rail.x + rail.width + 1,
+          `${label}: compact navigation item ${item.name} extends outside the native rail: ${JSON.stringify({ item, rail })}`,
+        );
+    }
     if (snapshot.destination === 'document' && snapshot.panelVisible) {
       const canvas = bounds['document-canvas'],
         panel = bounds['inspector-pane'];
