@@ -32,7 +32,14 @@ export function hasDigitalSignatures(pdf) {
   return false;
 }
 
-const METADATA_KEYS = Object.freeze(['title', 'author', 'subject', 'keywords']);
+const METADATA_KEYS = Object.freeze([
+  'title',
+  'author',
+  'subject',
+  'keywords',
+  'creator',
+  'producer',
+]);
 
 function requestedMetadata(document) {
   const patch = document.pdfMetadata;
@@ -63,6 +70,8 @@ function metadataChanges(pdf, document) {
     author: () => pdf.getAuthor(),
     subject: () => pdf.getSubject(),
     keywords: () => pdf.getKeywords(),
+    creator: () => pdf.getCreator(),
+    producer: () => pdf.getProducer(),
   };
   return Object.entries(requestedMetadata(document)).filter(
     ([key, value]) => value !== (getters[key]() || ''),
@@ -107,7 +116,9 @@ export async function saveOriginalPdf(
     if (key === 'title') pdf.setTitle(value);
     else if (key === 'author') pdf.setAuthor(value);
     else if (key === 'subject') pdf.setSubject(value);
-    else pdf.setKeywords([value]);
+    else if (key === 'keywords') pdf.setKeywords([value]);
+    else if (key === 'creator') pdf.setCreator(value);
+    else pdf.setProducer(value);
   }
   let font;
   const ensureFont = async () => {

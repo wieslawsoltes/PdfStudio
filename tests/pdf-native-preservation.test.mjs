@@ -1,8 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PDFDocument, PDFName, PDFDict, PDFString, PDFHexString } from 'pdf-lib';
+import { readFile } from 'node:fs/promises';
+import {
+  PDFDocument,
+  PDFName,
+  PDFDict,
+  PDFString,
+  PDFHexString,
+  StandardFonts,
+  beginText,
+  setFontAndSize,
+  moveText,
+  showText,
+  endText,
+} from 'pdf-lib';
 import { saveOriginalPdf } from '../web/lib/pdf-native-save.js';
 import { newDocument, newPage } from '../web/lib/model.js';
+import { createAnnotation } from '../web/lib/annotations.js';
 
 function modelFor(bytes, order) {
   const document = newDocument();
@@ -164,4 +178,60 @@ test('invalid native metadata patches are rejected before serialization', async 
     document.pdfMetadata = patch;
     await assert.rejects(saveOriginalPdf(document, assets), /metadata patch/);
   }
+});
+
+test('creator and producer metadata patches update only explicitly requested fields', async () => {
+  const { document, assets } = await metadataFixture();
+  document.pdfMetadata = { creator: 'New creator', producer: 'New producer' };
+  const actual = await PDFDocument.load(
+    await (await saveOriginalPdf(document, assets)).arrayBuffer(),
+    { updateMetadata: false },
+  );
+  assert.equal(actual.getCreator(), 'New creator');
+  assert.equal(actual.getProducer(), 'New producer');
+  assert.equal(actual.getTitle(), 'Original title');
+  assert.equal(actual.getAuthor(), 'Original author');
+});
+
+test('native review appearances never overwrite an existing font resource with the same friendly name', async () => {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([300, 400]);
+  const originalFont = await pdf.embedFont(StandardFonts.Courier);
+  page.node.setFontDictionary(PDFName.of('DejaVu'), originalFont.ref);
+  page.pushOperators(
+    beginText(),
+    setFontAndSize(PDFName.of('DejaVu'), 18),
+    moveText(20, 320),
+    showText(originalFont.encodeText('Original Courier')),
+    endText(),
+  );
+  const originalBytes = await pdf.save();
+  const before = await PDFDocument.load(originalBytes);
+  const originalContents = before.getPage(0).node.Contents().asArray();
+  const { document, assets } = modelFor(originalBytes, [0]);
+  document.pages[0].annotations.push(
+    createAnnotation('text', { point: [0.1, 0.4], text: 'Unicode review: Łódź', size: 0.04 }),
+  );
+  const font = await readFile(
+    new URL('../crates/pdf-studio-document/assets/DejaVuSans.ttf', import.meta.url),
+  );
+  const output = await saveOriginalPdf(document, assets, { loadFont: async () => font });
+  const actual = await PDFDocument.load(await output.arrayBuffer());
+  const actualPage = actual.getPage(0);
+  const fonts = actualPage.node.Resources().lookup(PDFName.of('Font'), PDFDict);
+  assert.equal(fonts.get(PDFName.of('DejaVu')).toString(), originalFont.ref.toString());
+  const retainedContents = actualPage.node
+    .Contents()
+    .asArray()
+    .map((ref) => ref.toString());
+  for (const ref of originalContents) {
+    assert.ok(retainedContents.includes(ref.toString()));
+    assert.deepEqual(actual.context.lookup(ref).contents, before.context.lookup(ref).contents);
+  }
+  const annotation = actual.context.lookup(actualPage.node.Annots().get(0), PDFDict);
+  const defaultAppearance = annotation.get(PDFName.of('DA')).decodeText();
+  const fontName = defaultAppearance.match(/^(\/\S+)\s/)[1];
+  assert.match(fontName, /^\/PdfStudioReviewFont-/);
+  assert.ok(fonts.has(PDFName.of(fontName.slice(1))));
+  assert.notEqual(fonts.get(PDFName.of(fontName.slice(1))).toString(), originalFont.ref.toString());
 });

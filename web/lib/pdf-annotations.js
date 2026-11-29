@@ -517,7 +517,10 @@ export async function writeNativeAnnotations(page, annotations, g, font) {
     existing = page.node.Annots(),
     refs = existing ? existing.asArray().slice() : [],
     parents = new Map();
-  page.node.setFontDictionary(PDFName.of('DejaVu'), font.ref);
+  // Existing pages may already use /DejaVu (or any other friendly font name)
+  // in their content streams. A unique resource key avoids replacing that
+  // font while still giving FreeText default appearances a resolvable font.
+  const fontKey = page.node.newFontDictionary('PdfStudioReviewFont', font.ref);
   for (const source of annotations) {
     if (source.kind === 'redact')
       throw new Error('Redactions must be applied to pixels before PDF annotation export.');
@@ -556,7 +559,7 @@ export async function writeNativeAnnotations(page, annotations, g, font) {
     if (subtype === 'Text') data.Name = 'Comment';
     if (subtype === 'FreeText') {
       data.DA = PDFString.of(
-        `/DejaVu ${((a.size || 0.03) * basis).toFixed(5)} Tf ${colorArray(a.color).join(' ')} rg`,
+        `${fontKey.toString()} ${((a.size || 0.03) * basis).toFixed(5)} Tf ${colorArray(a.color).join(' ')} rg`,
       );
       data.Q = { left: 0, center: 1, right: 2 }[a.align || 'left'];
       data.Rotate = (360 - (a.rotation || 0)) % 360;
