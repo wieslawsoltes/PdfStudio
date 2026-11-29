@@ -273,7 +273,11 @@ export function installCommands(studio, pickers) {
           studio.change(
             'Rename document',
             (doc) => {
-              doc.title = String(value).slice(0, 250);
+              const title = String(value).slice(0, 250);
+              if (title === doc.title) return;
+              doc.title = title;
+              if (doc.pages.some((page) => page.pdfSourceId))
+                doc.pdfMetadata = { ...doc.pdfMetadata, title: doc.title };
             },
             { render: false, coalesce: true },
           );

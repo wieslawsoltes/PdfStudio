@@ -92,6 +92,9 @@ export class PdfEditingWorkspace {
     this.sourceId = sourceId;
     this.pageIndex = index;
     this.info = result.info;
+    this.info.warnings = [
+      ...new Set([...(this.info.warnings || []), ...(page.pdfEditWarnings || [])]),
+    ];
     this.runs = result.runs;
     this.images = result.images || [];
     const run =
@@ -147,17 +150,38 @@ export class PdfEditingWorkspace {
       'set_field_value',
       'add_field',
       'set_bookmarks',
+      'add_bookmark',
     ]);
     if (!Array.isArray(commands) || commands.some((command) => !supported.has(command.type)))
       throw new Error(
         'Use Organize pages for structural changes. The reusable PDF engine exposes structural batch editing separately.',
       );
-    const geometric = commands.some((command) =>
-      ['set_crop_box', 'reset_crop_box'].includes(command.type),
+    const geometric = new Set(
+      commands
+        .filter((command) => ['set_crop_box', 'reset_crop_box'].includes(command.type))
+        .map((command) => command.page),
     );
-    if (geometric && before.pages.some((p) => p.pdfSourceId === sourceId && p.annotations.length))
+    if (
+      before.pages.some(
+        (p) => p.pdfSourceId === sourceId && geometric.has(p.pdfPage) && p.annotations.length,
+      )
+    )
       throw new Error(
         'Remove review annotations before changing native page geometry; undo can restore them.',
+      );
+    const annotationPages = new Set(
+      commands.filter((command) => /annotation/.test(command.type)).map((command) => command.page),
+    );
+    if (
+      before.pages.some(
+        (p) =>
+          p.pdfSourceId === sourceId &&
+          annotationPages.has(p.pdfPage) &&
+          JSON.stringify(p.annotations) !== p.pdfAnnotationBaseline,
+      )
+    )
+      throw new Error(
+        'This page has pending review edits. Use the annotation editor for those changes before issuing native annotation commands.',
       );
     const result = await studio.processor.request('pdf-edit', {
       bytes: new Uint8Array(await (await studio.assets.get(sourceId)).arrayBuffer()),
@@ -177,10 +201,35 @@ export class PdfEditingWorkspace {
     // the reusable engine; the Organize pages workspace owns app page ordering.
     if (imported.length !== result.info.pages.length)
       throw new Error('The edited PDF page count is inconsistent.');
-    const annotationEdits = commands.some((command) => /annotation/.test(command.type));
+    const contentPages = new Set([
+      ...geometric,
+      ...commands
+        .filter((command) => ['add_text', 'replace_text_run', 'add_field'].includes(command.type))
+        .map((command) => command.page),
+    ]);
+    if (image.imageBytes) contentPages.add(page.pdfPage);
+    for (const command of commands.filter((item) => item.type === 'set_field_value')) {
+      const field = result.info.fields.find((item) => item.name === command.name);
+      if (!field?.widgets?.length || field.widgets.some((widget) => widget.page == null))
+        before.pages
+          .filter((item) => item.pdfSourceId === sourceId)
+          .forEach((item) => contentPages.add(item.pdfPage));
+      else field.widgets.forEach((widget) => contentPages.add(widget.page));
+    }
+    const warnings = [
+      ...new Set([
+        ...(result.info.warnings || []),
+        ...(result.outcomes || []).flatMap((outcome) => outcome.warnings || []),
+      ]),
+    ].slice(0, 20);
     studio.change(
       label,
       (document) => {
+        for (const command of commands.filter((item) => item.type === 'set_metadata')) {
+          document.pdfMetadata = { ...document.pdfMetadata, ...command.metadata };
+          if (command.metadata.author != null) document.export.author = command.metadata.author;
+          if (command.metadata.subject != null) document.export.subject = command.metadata.subject;
+        }
         document.pages = document.pages.map((old) => {
           if (old.pdfSourceId !== sourceId) return old;
           const revised = imported[old.pdfPage];
@@ -193,7 +242,12 @@ export class PdfEditingWorkspace {
             crop: old.crop,
             cropAspect: old.cropAspect,
             adjustments: old.adjustments,
-            annotations: annotationEdits ? revised.annotations : clone(old.annotations),
+            annotations: annotationPages.has(old.pdfPage)
+              ? revised.annotations
+              : clone(old.annotations),
+            ocr: contentPages.has(old.pdfPage) ? [] : clone(old.ocr || []),
+            ocrText: contentPages.has(old.pdfPage) ? '' : old.ocrText || '',
+            pdfEditWarnings: warnings,
           };
         });
       },
@@ -203,7 +257,7 @@ export class PdfEditingWorkspace {
     await studio.renderPreview();
     void studio.refreshThumbnails();
     await this.refresh();
-    studio.status = label;
+    studio.status = warnings.length ? `${label} · ${warnings[0]}` : label;
     studio.publish();
     return result;
   }
@@ -370,20 +424,11 @@ export class PdfEditingWorkspace {
           'Update PDF properties',
         );
       case 'pdf-bookmark': {
-        const convert = (b) => ({
-          title: b.title,
-          page: b.page ?? 0,
-          open: true,
-          children: b.children.map(convert),
-        });
         return this.apply(
           [
             {
-              type: 'set_bookmarks',
-              bookmarks: [
-                ...this.info.bookmarks.map(convert),
-                { title: d.bookmarkTitle, page, open: true, children: [] },
-              ],
+              type: 'add_bookmark',
+              bookmark: { title: d.bookmarkTitle, page, open: true, children: [] },
             },
           ],
           'Add PDF bookmark',

@@ -274,6 +274,19 @@ export function validateDocument(value) {
   }
   normalizeReviewIdentities(value.pages);
   value.title = String(value.title || 'Untitled document').slice(0, 250);
+  if (value.pdfMetadata != null) {
+    if (
+      typeof value.pdfMetadata !== 'object' ||
+      Array.isArray(value.pdfMetadata) ||
+      Object.entries(value.pdfMetadata).some(
+        ([key, text]) =>
+          !['title', 'author', 'subject', 'keywords', 'creator', 'producer'].includes(key) ||
+          typeof text !== 'string' ||
+          text.length > 100000,
+      )
+    )
+      throw new Error('Invalid PDF metadata override.');
+  }
   value.export = { ...DEFAULT_EXPORT, ...value.export };
   for (const [key, choices] of Object.entries({
     paper: ['A3', 'A4', 'A5', 'Letter', 'Legal', 'original'],
