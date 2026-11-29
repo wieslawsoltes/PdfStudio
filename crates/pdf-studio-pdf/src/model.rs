@@ -332,6 +332,15 @@ pub struct ImageInfo {
     pub has_soft_mask: bool,
 }
 
+/// A direct image-paint operator. Matrix maps its unit square into unrotated
+/// page user space; /Rotate and /UserUnit are intentionally reported separately.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ImagePlacement {
+    pub operation: usize,
+    pub resource_name: String,
+    pub matrix: [f32; 6],
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -407,6 +416,19 @@ pub enum Command {
         run: usize,
         expected_text: String,
         text: String,
+    },
+    SetImageTransform {
+        page: usize,
+        operation: usize,
+        expected_resource: String,
+        expected_matrix: [f32; 6],
+        matrix: [f32; 6],
+    },
+    DeleteImage {
+        page: usize,
+        operation: usize,
+        expected_resource: String,
+        expected_matrix: [f32; 6],
     },
 }
 

@@ -320,8 +320,52 @@ fn default_size(field: &Field) -> f32 {
                 .get(1)
                 .and_then(|value| util::number(value).ok())
         })
-        .filter(|size| (1.0..=1000.).contains(size))
+        .filter(|size| (0.0..=1000.).contains(size))
         .unwrap_or(12.)
+}
+
+fn default_color(field: &Field) -> [f32; 3] {
+    let Some(content) = field
+        .inherited
+        .get(b"DA")
+        .and_then(Object::as_str)
+        .ok()
+        .filter(|bytes| bytes.len() < 16_384)
+        .and_then(|bytes| Content::decode(bytes).ok())
+    else {
+        return [0., 0., 0.];
+    };
+    for op in content.operations.iter().rev() {
+        let values = op
+            .operands
+            .iter()
+            .map(util::number)
+            .collect::<Result<Vec<_>>>();
+        if let Ok(values) = values {
+            let color = match (op.operator.as_str(), values.as_slice()) {
+                ("g", [gray]) => [*gray; 3],
+                ("rg", [r, g, b]) => [*r, *g, *b],
+                ("k", [c, m, y, k]) => [
+                    1. - (c + k).min(1.),
+                    1. - (m + k).min(1.),
+                    1. - (y + k).min(1.),
+                ],
+                _ => continue,
+            };
+            if util::validate_color(color).is_ok() {
+                return color;
+            }
+        }
+    }
+    [0., 0., 0.]
+}
+
+fn alignment(field: &Field) -> i64 {
+    field
+        .inherited
+        .get(b"Q")
+        .and_then(Object::as_i64)
+        .unwrap_or(0)
 }
 
 pub(crate) fn set_value(
@@ -375,6 +419,8 @@ pub(crate) fn set_value(
                     &display,
                     default_size(field),
                     flags & (1 << 12) != 0,
+                    default_color(field),
+                    alignment(field),
                 )?;
             }
             let node = doc.get_dictionary_mut(field.id)?;
@@ -422,6 +468,8 @@ pub(crate) fn set_value(
                     &displays.join("\n"),
                     default_size(field),
                     multi,
+                    default_color(field),
+                    alignment(field),
                 )?;
             }
             let node = doc.get_dictionary_mut(field.id)?;
@@ -519,6 +567,38 @@ pub(crate) fn set_value(
         _ => unreachable!("unsupported types were rejected"),
     }
     let mut warnings = vec![];
+    let form_object = doc.catalog()?.get(b"AcroForm")?.clone();
+    let mut form = util::dict(doc, &form_object)?.clone();
+    if form
+        .get(b"NeedAppearances")
+        .and_then(Object::as_bool)
+        .unwrap_or(false)
+    {
+        let all_have_appearances =
+            fields(doc)?
+                .iter()
+                .flat_map(|field| &field.widgets)
+                .all(|&widget| {
+                    doc.get_dictionary(widget)
+                        .ok()
+                        .and_then(|widget| widget.get(b"AP").ok())
+                        .and_then(|value| util::dict(doc, value).ok())
+                        .is_some_and(|appearance| appearance.has(b"N"))
+                });
+        if all_have_appearances {
+            form.set("NeedAppearances", false);
+            let id = match form_object.as_reference() {
+                Ok(id) => {
+                    doc.objects.insert(id, form.into());
+                    id
+                }
+                Err(_) => doc.add_object(form),
+            };
+            doc.catalog_mut()?.set("AcroForm", id);
+        } else {
+            warnings.push("Other form widgets lack appearances; the existing NeedAppearances request is retained for those widgets.".into());
+        }
+    }
     if doc.get_dictionary(field.id)?.has(b"AA")
         || doc
             .catalog()?
@@ -560,38 +640,102 @@ fn set_text_appearance(
     text: &str,
     size: f32,
     multiline: bool,
+    color: [f32; 3],
+    alignment: i64,
 ) -> Result<()> {
     let bounds = widget_rect(doc, widget)?;
     let width = bounds[2] - bounds[0];
     let height = bounds[3] - bounds[1];
     let (font, text_ops) = text_appearance(
-        doc,
-        fonts,
-        text,
-        width,
-        height,
-        size,
-        [0., 0., 0.],
-        multiline,
+        doc, fonts, text, width, height, size, color, multiline, alignment,
     )?;
-    let mut operations = vec![
-        Operation::new("q", vec![]),
-        Operation::new("rg", vec![1.into(), 1.into(), 1.into()]),
-        Operation::new("re", vec![0.into(), 0.into(), width.into(), height.into()]),
-        Operation::new("f", vec![]),
-        Operation::new("RG", vec![0.55f32.into(), 0.55f32.into(), 0.55f32.into()]),
-        Operation::new("w", vec![0.5f32.into()]),
-        Operation::new(
-            "re",
-            vec![
-                0.25f32.into(),
-                0.25f32.into(),
-                (width - 0.5).into(),
-                (height - 0.5).into(),
-            ],
-        ),
-        Operation::new("S", vec![]),
-    ];
+    let node = doc.get_dictionary(widget)?;
+    let characteristics = node
+        .get(b"MK")
+        .ok()
+        .map(|value| util::dict(doc, value))
+        .transpose()?;
+    let mut operations = vec![Operation::new("q", vec![])];
+    let color_operator = |value: &Object, stroke: bool| -> Result<Operation> {
+        let numbers = util::resolve(doc, value)?
+            .as_array()?
+            .iter()
+            .map(util::number)
+            .collect::<Result<Vec<_>>>()?;
+        if numbers.iter().any(|value| !(0.0..=1.0).contains(value)) {
+            return Err(invalid("widget color channels are out of range"));
+        }
+        let operator = match (numbers.len(), stroke) {
+            (1, false) => "g",
+            (1, true) => "G",
+            (3, false) => "rg",
+            (3, true) => "RG",
+            (4, false) => "k",
+            (4, true) => "K",
+            _ => {
+                return Err(invalid(
+                    "widget color must have one, three, or four channels",
+                ))
+            }
+        };
+        Ok(Operation::new(
+            operator,
+            numbers.into_iter().map(Object::Real).collect(),
+        ))
+    };
+    if let Some(background) = characteristics.and_then(|dict| dict.get(b"BG").ok()) {
+        if !util::resolve(doc, background)?.as_array()?.is_empty() {
+            operations.push(color_operator(background, false)?);
+            operations.push(Operation::new(
+                "re",
+                vec![0.into(), 0.into(), width.into(), height.into()],
+            ));
+            operations.push(Operation::new("f", vec![]));
+        }
+    }
+    if let Some(border) = characteristics.and_then(|dict| dict.get(b"BC").ok()) {
+        if !util::resolve(doc, border)?.as_array()?.is_empty() {
+            let border_style = node
+                .get(b"BS")
+                .ok()
+                .map(|value| util::dict(doc, value))
+                .transpose()?;
+            let stroke = border_style
+                .and_then(|style| style.get(b"W").ok())
+                .map(util::number)
+                .transpose()?
+                .unwrap_or(1.);
+            if !(0.0..=1000.).contains(&stroke) {
+                return Err(invalid("widget border width is out of range"));
+            }
+            if stroke > 0. {
+                operations.push(color_operator(border, true)?);
+                operations.push(Operation::new("w", vec![stroke.into()]));
+                if border_style
+                    .and_then(|style| style.get(b"S").ok())
+                    .and_then(util::name)
+                    .as_deref()
+                    == Some("D")
+                {
+                    let dash = border_style
+                        .and_then(|style| style.get(b"D").ok())
+                        .cloned()
+                        .unwrap_or_else(|| Object::Array(vec![3.into()]));
+                    operations.push(Operation::new("d", vec![dash, 0.into()]));
+                }
+                operations.push(Operation::new(
+                    "re",
+                    vec![
+                        (stroke / 2.).into(),
+                        (stroke / 2.).into(),
+                        (width - stroke).max(0.).into(),
+                        (height - stroke).max(0.).into(),
+                    ],
+                ));
+                operations.push(Operation::new("S", vec![]));
+            }
+        }
+    }
     operations.extend(text_ops);
     operations.push(Operation::new("Q", vec![]));
     let appearance = doc.add_object(Stream::new(dictionary! {
@@ -691,6 +835,8 @@ pub(crate) fn add(
     let mut node = dictionary! {
         "Type"=>"Annot","Subtype"=>"Widget","P"=>page,"Rect"=>util::array(&field.rect),"F"=>4,
         "T"=>lopdf::text_string(&field.name),"DA"=>Object::string_literal(format!("/Helv {} Tf 0 g",field.font_size)),"Q"=>0,
+        "MK"=>dictionary! {"BG"=>util::array(&[1.,1.,1.]),"BC"=>util::array(&[0.55,0.55,0.55])},
+        "BS"=>dictionary! {"W"=>0.5f32,"S"=>"S"},
     };
     let value = match &field.kind {
         NewFieldKind::Text { multiline, value } => {

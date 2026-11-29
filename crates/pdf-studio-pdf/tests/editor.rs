@@ -308,6 +308,36 @@ fn native_annotations_have_appearances_and_keep_thread_identity() {
     assert_eq!(notes[0].contents.as_deref(), Some("Updated comment"));
     assert_eq!(notes[1].reply_to, Some(id));
     assert_eq!(notes[0].state.as_deref(), Some("Completed"));
+    let saved = load(&editor);
+    let node = saved.get_dictionary(id.into()).unwrap();
+    let appearance = node
+        .get(b"AP")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"N")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let operations = Content::decode(
+        &saved
+            .get_object(appearance)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content,
+    )
+    .unwrap();
+    for operation in operations
+        .operations
+        .iter()
+        .filter(|operation| matches!(operation.operator.as_str(), "J" | "j"))
+    {
+        assert!(
+            operation.operands[0].as_i64().is_ok(),
+            "PDF line-cap/join operands must be integers for strict renderers"
+        );
+    }
     command(
         &mut editor,
         Command::DeleteAnnotation {
@@ -628,4 +658,206 @@ fn invalid_coordinates_limits_and_json_are_rejected() {
         }
     )
     .is_err());
+}
+
+#[test]
+fn jpeg_insertion_replacement_and_transform_preserve_other_content() {
+    let mut editor = editor(2);
+    let jpeg = include_bytes!("fixtures/quadrants.jpg");
+    editor.add_jpeg(0, [50., 300., 150., 400.], jpeg).unwrap();
+    let images = editor.images(0).unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!((images[0].width, images[0].height), (8, 8));
+    assert!(editor.images(1).unwrap().is_empty());
+    let image = editor.image_placements(0).unwrap().remove(0);
+    assert_eq!(image.matrix, [100., 0., 0., 100., 50., 300.]);
+    command(
+        &mut editor,
+        Command::SetImageTransform {
+            page: 0,
+            operation: image.operation,
+            expected_resource: image.resource_name.clone(),
+            expected_matrix: image.matrix,
+            matrix: [0., 180., -140., 0., 350., 200.],
+        },
+    );
+    let moved = editor.image_placements(0).unwrap().remove(0);
+    for (actual, expected) in moved.matrix.iter().zip([0., 180., -140., 0., 350., 200.]) {
+        assert!((actual - expected).abs() < 0.001);
+    }
+    let doc = load(&editor);
+    assert!(doc
+        .extract_text(&[1])
+        .unwrap()
+        .contains("Original vector text"));
+    assert!(doc
+        .extract_text(&[2])
+        .unwrap()
+        .contains("Original vector text"));
+    let before = editor.save().unwrap();
+    assert!(editor
+        .apply(&[Command::DeleteImage {
+            page: 0,
+            operation: moved.operation,
+            expected_resource: "wrong".into(),
+            expected_matrix: moved.matrix
+        }])
+        .is_err());
+    assert_eq!(editor.save().unwrap(), before);
+    editor.replace_jpeg(0, &moved.resource_name, jpeg).unwrap();
+    command(
+        &mut editor,
+        Command::DeleteImage {
+            page: 0,
+            operation: moved.operation,
+            expected_resource: moved.resource_name,
+            expected_matrix: moved.matrix,
+        },
+    );
+    assert!(editor.image_placements(0).unwrap().is_empty());
+}
+
+#[test]
+fn image_replacement_copies_shared_resource_dictionary() {
+    let (input, _, _) = fixture(2);
+    let mut source = Document::load_mem(&input).unwrap();
+    let pages = source.get_pages();
+    let image=source.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Image","Width"=>1,"Height"=>1,"ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8},vec![255,0,0]));
+    let root = source
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let resources = source
+        .get_dictionary(root)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    source
+        .get_dictionary_mut(resources)
+        .unwrap()
+        .set("XObject", dictionary! {"OriginalImage"=>image});
+    let mut editor = PdfEditor::open(&serialize(&mut source), OpenOptions::default()).unwrap();
+    editor
+        .replace_jpeg(0, "OriginalImage", include_bytes!("fixtures/quadrants.jpg"))
+        .unwrap();
+    let saved = load(&editor);
+    assert_eq!(editor.images(0).unwrap()[0].width, 8);
+    assert_eq!(editor.images(1).unwrap()[0].width, 1);
+    assert_eq!(
+        saved
+            .get_dictionary(pages[&2])
+            .unwrap()
+            .get(b"Parent")
+            .unwrap()
+            .as_reference()
+            .unwrap(),
+        root
+    );
+}
+
+#[test]
+fn text_form_appearance_honors_transparency_alignment_color_and_auto_size() {
+    let (input, _, _) = fixture(1);
+    let mut doc = Document::load_mem(&input).unwrap();
+    let page = doc.get_pages()[&1];
+    let field=doc.add_object(dictionary!{"FT"=>"Tx","T"=>Object::string_literal("Aligned"),"Subtype"=>"Widget","Rect"=>vec![40.into(),40.into(),240.into(),75.into()],"P"=>page,"DA"=>Object::string_literal("/Helv 0 Tf 0.2 0.3 0.7 rg"),"Q"=>2});
+    let form = doc
+        .add_object(dictionary! {"Fields"=>vec![Object::Reference(field)],"NeedAppearances"=>true});
+    doc.catalog_mut().unwrap().set("AcroForm", form);
+    doc.get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![Object::Reference(field)]);
+    let mut editor = PdfEditor::open(&serialize(&mut doc), OpenOptions::default()).unwrap();
+    command(
+        &mut editor,
+        Command::SetFieldValue {
+            name: "Aligned".into(),
+            value: FieldValue::Text("Aligned".into()),
+        },
+    );
+    let doc = load(&editor);
+    let widget = doc.get_dictionary(field).unwrap();
+    let ap = widget
+        .get(b"AP")
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"N")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let content =
+        Content::decode(&doc.get_object(ap).unwrap().as_stream().unwrap().content).unwrap();
+    assert!(!content
+        .operations
+        .iter()
+        .any(|operation| operation.operator == "f"));
+    let color = content
+        .operations
+        .iter()
+        .find(|operation| operation.operator == "rg")
+        .unwrap();
+    assert_eq!(
+        color
+            .operands
+            .iter()
+            .map(|value| value.as_float().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0.2, 0.3, 0.7]
+    );
+    let position = content
+        .operations
+        .iter()
+        .find(|operation| operation.operator == "Tm")
+        .unwrap();
+    assert!(position.operands[4].as_float().unwrap() > 4.);
+    let size = content
+        .operations
+        .iter()
+        .find(|operation| operation.operator == "Tf")
+        .unwrap()
+        .operands[1]
+        .as_float()
+        .unwrap();
+    assert!(size > 0.);
+    assert!(!doc
+        .get_dictionary(form)
+        .unwrap()
+        .get(b"NeedAppearances")
+        .unwrap()
+        .as_bool()
+        .unwrap());
+}
+
+#[test]
+fn content_edits_reject_unroundtrippable_inline_images_instead_of_erasing_them() {
+    let (input, content, _) = fixture(1);
+    let mut doc = Document::load_mem(&input).unwrap();
+    let stream = doc
+        .get_object_mut(content)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap();
+    stream
+        .content
+        .extend_from_slice(b"\nq BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID ff0000> EI Q\n");
+    stream.dict.set("Length", stream.content.len() as i64);
+    let input = serialize(&mut doc);
+    let mut editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
+    let runs = editor.text_runs(0).unwrap();
+    assert!(!runs[0].editable);
+    assert!(editor
+        .apply(&[Command::ReplaceTextRun {
+            page: 0,
+            run: 0,
+            expected_text: "Original vector text".into(),
+            text: "Changed".into()
+        }])
+        .is_err());
+    assert_eq!(editor.save().unwrap(), input);
 }

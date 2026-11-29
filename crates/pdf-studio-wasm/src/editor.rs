@@ -5,14 +5,18 @@ use pdf_studio_pdf::{Command, OpenOptions, PdfEditor};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
-pub struct PdfEditorSession { editor: PdfEditor }
+pub struct PdfEditorSession {
+    editor: PdfEditor,
+}
 
 #[wasm_bindgen]
 impl PdfEditorSession {
     #[wasm_bindgen(constructor)]
     pub fn new(bytes: &[u8], options: &str) -> Result<Self, JsValue> {
         let options: OpenOptions = parse_json(options, 8192, "PDF open options")?;
-        Ok(Self { editor: PdfEditor::open(bytes, options).map_err(js_error)? })
+        Ok(Self {
+            editor: PdfEditor::open(bytes, options).map_err(js_error)?,
+        })
     }
     #[wasm_bindgen(js_name = setFont)]
     pub fn set_font(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
@@ -28,18 +32,46 @@ impl PdfEditorSession {
     pub fn images(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.images(page).map_err(js_error)?).map_err(js_error)
     }
+    #[wasm_bindgen(js_name = imagePlacements)]
+    pub fn image_placements(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.image_placements(page).map_err(js_error)?)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = addJpeg)]
     pub fn add_jpeg(&mut self, page: usize, rect: &str, bytes: &[u8]) -> Result<String, JsValue> {
         let rect: pdf_studio_pdf::Rect = parse_json(rect, 1024, "image rectangle")?;
-        serde_json::to_string(&self.editor.add_jpeg(page, rect, bytes).map_err(js_error)?).map_err(js_error)
+        serde_json::to_string(&self.editor.add_jpeg(page, rect, bytes).map_err(js_error)?)
+            .map_err(js_error)
     }
     #[wasm_bindgen(js_name = replaceJpeg)]
-    pub fn replace_jpeg(&mut self, page: usize, resource_name: &str, bytes: &[u8]) -> Result<String, JsValue> {
-        serde_json::to_string(&self.editor.replace_jpeg(page, resource_name, bytes).map_err(js_error)?).map_err(js_error)
+    pub fn replace_jpeg(
+        &mut self,
+        page: usize,
+        resource_name: &str,
+        bytes: &[u8],
+    ) -> Result<String, JsValue> {
+        serde_json::to_string(
+            &self
+                .editor
+                .replace_jpeg(page, resource_name, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
     }
-    pub fn merge(&mut self, bytes: &[u8], pages: &str, insert_at: usize) -> Result<String, JsValue> {
+    pub fn merge(
+        &mut self,
+        bytes: &[u8],
+        pages: &str,
+        insert_at: usize,
+    ) -> Result<String, JsValue> {
         let pages: Vec<usize> = parse_json(pages, 128 * 1024, "merge page indices")?;
-        serde_json::to_string(&self.editor.merge(bytes, &pages, insert_at).map_err(js_error)?).map_err(js_error)
+        serde_json::to_string(
+            &self
+                .editor
+                .merge(bytes, &pages, insert_at)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
     }
     pub fn apply(&mut self, commands: &str) -> Result<String, JsValue> {
         let commands: Vec<Command> = parse_json(commands, 4 * 1024 * 1024, "PDF edit commands")?;

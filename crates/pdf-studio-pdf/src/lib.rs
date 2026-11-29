@@ -143,6 +143,14 @@ impl PdfEditor {
         )
     }
 
+    pub fn image_placements(&self, page: usize) -> Result<Vec<ImagePlacement>> {
+        content::image_placements(
+            &self.document,
+            pages::at(&self.document, page, self.options.max_pages)?,
+            self.options.max_stream_bytes,
+        )
+    }
+
     /// Add a JPEG at a PDF user-space rectangle. Original JPEG bytes are embedded
     /// directly, so image quality is not changed by another encoding pass.
     pub fn add_jpeg(&mut self, page: usize, rect: Rect, bytes: &[u8]) -> Result<EditOutcome> {
@@ -186,6 +194,8 @@ impl PdfEditor {
         if document.objects.len() > self.options.max_objects {
             return Err(PdfError::Limit("PDF object count after edit".into()));
         }
+        let mut document = document;
+        util::ensure_version(&mut document, "1.7");
         self.document = document;
         self.dirty = true;
         self.warnings.extend(outcome.warnings.clone());
@@ -222,6 +232,7 @@ impl PdfEditor {
             }
         }
         pages::list(&document, self.options.max_pages)?;
+        util::ensure_version(&mut document, "1.7");
         self.document = document;
         self.fonts = fonts;
         self.dirty = true;
@@ -262,6 +273,8 @@ impl PdfEditor {
             insert_at,
             self.options.max_pages,
         )?;
+        util::ensure_version(&mut document, &source.document.version);
+        util::ensure_version(&mut document, "1.7");
         if document.objects.len() > self.options.max_objects {
             return Err(PdfError::Limit("merged PDF object count".into()));
         }
@@ -389,6 +402,41 @@ fn execute(
         } => {
             let id = page(doc, *index)?;
             return content::replace(doc, id, *run, expected_text, text, options.max_stream_bytes);
+        }
+        Command::SetImageTransform {
+            page: index,
+            operation,
+            expected_resource,
+            expected_matrix,
+            matrix,
+        } => {
+            let id = page(doc, *index)?;
+            return content::edit_image_placement(
+                doc,
+                id,
+                *operation,
+                expected_resource,
+                *expected_matrix,
+                Some(*matrix),
+                options.max_stream_bytes,
+            );
+        }
+        Command::DeleteImage {
+            page: index,
+            operation,
+            expected_resource,
+            expected_matrix,
+        } => {
+            let id = page(doc, *index)?;
+            return content::edit_image_placement(
+                doc,
+                id,
+                *operation,
+                expected_resource,
+                *expected_matrix,
+                None,
+                options.max_stream_bytes,
+            );
         }
     }
     Ok(EditOutcome::default())

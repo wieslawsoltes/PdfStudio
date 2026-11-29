@@ -38,7 +38,7 @@ std::fs::write("reviewed.pdf", editor.save()?)?;
 
 `apply` commits the complete batch only after every command succeeds. A failed command leaves the document, resource dictionaries, fonts, metadata, and dirty state unchanged. Resource and content mutations use copy-on-write: editing a stream or a resource on one page does not inadvertently change another page sharing that object.
 
-`save` returns **exactly the original bytes** until a mutation commits. An edited save is a full rewrite, preserving unknown dictionaries, original object identities, and unchanged stream contents. It is not a byte-preserving incremental save. Registering a font or inspecting text does not make the document dirty.
+`save` returns **exactly the original bytes** until a mutation commits. An edited save is a full rewrite, preserving unknown dictionaries, original object identities, and unchanged stream contents. Edited output declares at least PDF 1.7 for the generated font/transparency/annotation features; a newer source version is retained. It is not a byte-preserving incremental save. Registering a font or inspecting text does not make the document dirty.
 
 All page indices are **zero based**. Rectangle values are `[left, bottom, right, top]` in the page's **unrotated PDF default user space**. `/UserUnit`, `/Rotate`, the media-box origin, and crop-box origin are reported separately. Hosts must invert their renderer's viewport transform when translating a pointer position; viewport pixels are not valid PDF coordinates.
 
@@ -76,11 +76,11 @@ The public Rust types in `src/model.rs` are also the versioned JSON API. Command
 | Comments | Author, contents, subject, flags, review states, `/IRT` replies and thread deletion. Patches retain unknown vendor keys and existing appearance objects. Replacements retain the indirect identity, preserving thread references. |
 | Forms | Inspect inherited field properties; fill text, checkbox, radio, and choice values; create text, checkbox and choice widgets; regenerate text/checkbox appearances; preserve editable AcroForms. Choice export values, read-only flags, maximum length and button appearance states are validated. |
 | Text | Inspect direct page text-show runs. Replace WinAnsi runs in unembedded Standard 14 fonts with an optimistic `expected_text` guard. Add text using a core font or an embedded Unicode TrueType font. |
-| Images | Inspect page-resource image XObjects, insert an 8-bit RGB/grayscale JPEG without re-encoding, replace a page-local image resource without changing other pages. Original image placement operators remain in place during replacement. |
+| Images | Inspect page-resource image XObjects and their direct paint placements; insert an 8-bit RGB/grayscale JPEG without re-encoding; replace a page-local image resource; transform or remove one image occurrence with resource/matrix conflict guards. Shared images on other pages remain unchanged. |
 | Bookmarks | Inspect outlines and replace the complete hierarchy with Unicode titles and object-based page destinations; destinations continue to point to the same page after reordering. |
 | Metadata | Patch the document information dictionary while retaining custom information keys. Existing XMP is retained and the mismatch risk is returned as a warning. |
 
-`PdfEditor::add_jpeg` and `replace_jpeg` take byte slices separately from JSON. The Wasm bridge likewise accepts typed arrays and exposes `images`, `addJpeg`, `replaceJpeg`, `merge`, `textRuns`, `inspect`, `apply`, and `save`. Binary buffers are never serialized into JSON integer arrays.
+`PdfEditor::add_jpeg` and `replace_jpeg` take byte slices separately from JSON. The Wasm bridge likewise accepts typed arrays and exposes `images`, `imagePlacements`, `addJpeg`, `replaceJpeg`, `merge`, `textRuns`, `inspect`, `apply`, and `save`. Binary buffers are never serialized into JSON integer arrays. Image placement matrices map the image unit square into unrotated page user space. `SetImageTransform` computes a relative transformation at the selected paint operator and isolates it with graphics-state save/restore; `DeleteImage` removes only that paint operator.
 
 ### Font fidelity
 
@@ -101,7 +101,7 @@ This crate is an implemented editing foundation, **not a declaration of complete
 - An edited save invalidates existing digital signatures. By default signed-document mutation is rejected. `allow_invalidate_signatures` is a deliberate host policy choice; signature preparation and incremental signing belong to `pdf-studio-signing`.
 - Encrypted inputs can be opened with a supported password. A no-op save preserves the encrypted original. Edited output is unencrypted and requires `allow_decrypted_output`; the crate does not silently remove encryption.
 - XFA data synchronization, signature-field value editing, push-button action editing, comb-text layout and rotated-widget appearance regeneration are rejected. Existing XFA and unsupported field objects are retained when unrelated operations are performed.
-- The engine does not execute document JavaScript, validation actions, calculations, or external actions. Form calculations/actions are retained, and affected edits report this limitation. Regenerated text appearances currently use plain text, a standard border, and left alignment; rich formatting is not maintained.
+- The engine does not execute document JavaScript, validation actions, calculations, or external actions. Form calculations/actions are retained, and affected edits report this limitation. Regenerated text appearances honor inherited left/center/right alignment, explicit or automatic font size, text color, widget background/transparency, border color/width and dashed borders. Rich formatting, comb layout, beveled/inset borders and list-box scroll/selection highlighting are not maintained.
 - FreeText contents affect their visible appearance. `UpdateAnnotation` intentionally refuses a FreeText-content patch; use `ReplaceAnnotation` to regenerate both contents and appearance together.
 - Existing CID, custom-encoded or subset-embedded text is inspected when the decoder can read it, but in-place replacement is refused. Paragraph reflow, OCR, object extraction from nested Form XObjects, and font matching are not performed by this engine. Even supported run replacement changes glyph advances and can shift subsequent text.
 - Page deletion, annotation removal and image replacement are **not secure redaction**. Orphaned objects, prior data or other references can remain. Use an explicitly destructive redaction pipeline for confidential material.
@@ -114,6 +114,15 @@ This crate is an implemented editing foundation, **not a declaration of complete
 ## Validation
 
 `cargo test -p pdf-studio-pdf` checks actual generated and reparsed PDFs, including exact no-op bytes; rollback of a partially executed batch; preservation of unknown catalog objects and original content bytes; inherited boxes/resources/rotation across page-tree changes; shared-stream isolation; Unicode extraction and font-program reuse after reopening; native annotation appearances and comment replies; hierarchical field inheritance and widget values; read-only/choice validation; stable bookmark destinations; merge fidelity; and explicit signature-policy handling.
+
+The `appearance_validation` example creates a deterministic one-page PDF containing original vector text, Unicode AcroForms, FreeText and markup appearances, ink, shapes and an original JPEG. Use this fixture for independent renderer checks:
+
+```sh
+cargo run -p pdf-studio-pdf --example appearance_validation -- /tmp/native-editor.pdf /tmp/native-original.pdf
+pdftoppm -png -r 120 -singlefile /tmp/native-editor.pdf /tmp/native-editor
+```
+
+The optional second output path contains the exact original input, making independent before/after renderer comparison possible. The initial validation run passed all 20 Rust tests and the `wasm32-unknown-unknown` bridge check. Poppler and MuPDF rendered the fixture without diagnostics; an independent pypdf inspection confirmed all four canonical field values, all four interactive widgets, and their appearance dictionaries. The original-text region was pixel-identical in Poppler before and after editing. MuPDF showed only one-channel-level antialias differences; the original text stream bytes were identical in both files. This comparison specifically catches unintended changes to original page content while verifying newly created native appearances separately.
 
 ## Primary references
 

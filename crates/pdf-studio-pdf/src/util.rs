@@ -5,6 +5,19 @@ use std::collections::HashSet;
 pub(crate) const MAX_DEPTH: usize = 128;
 pub(crate) const MAX_TEXT: usize = 1_000_000;
 
+pub(crate) fn ensure_version(doc: &mut Document, minimum: &str) {
+    let version = |value: &str| -> (u32, u32) {
+        let mut parts = value.split('.');
+        (
+            parts.next().and_then(|part| part.parse().ok()).unwrap_or(0),
+            parts.next().and_then(|part| part.parse().ok()).unwrap_or(0),
+        )
+    };
+    if version(&doc.version) < version(minimum) {
+        doc.version = minimum.into();
+    }
+}
+
 pub(crate) fn resolve<'a>(doc: &'a Document, value: &'a Object) -> Result<&'a Object> {
     let mut object = value;
     let mut seen = HashSet::new();

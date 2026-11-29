@@ -1,7 +1,7 @@
 use crate::{
     error::invalid,
     font::{self, FontState},
-    util, Color, EditOutcome, ImageInfo, PdfError, Point, Rect, Result, TextRun,
+    util, Color, EditOutcome, ImageInfo, ImagePlacement, PdfError, Point, Rect, Result, TextRun,
 };
 use lopdf::{
     content::{Content, Operation},
@@ -334,6 +334,170 @@ pub(crate) fn add_text(
     Ok(EditOutcome {
         object_id: Some(id.into()),
         warnings: vec![],
+    })
+}
+
+fn multiply(a: [f32; 6], b: [f32; 6]) -> [f32; 6] {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
+fn inverse(matrix: [f32; 6]) -> Result<[f32; 6]> {
+    let [a, b, c, d, e, f] = matrix;
+    let determinant = a * d - b * c;
+    if !determinant.is_finite() || determinant.abs() < 1.0e-12 {
+        return Err(PdfError::Unsupported(
+            "cannot edit an image under a singular transformation".into(),
+        ));
+    }
+    Ok([
+        d / determinant,
+        -b / determinant,
+        -c / determinant,
+        a / determinant,
+        (c * f - d * e) / determinant,
+        (b * e - a * f) / determinant,
+    ])
+}
+
+fn placements(doc: &Document, page: ObjectId, content: &Content) -> Result<Vec<ImagePlacement>> {
+    let resources = util::page_resources(doc, page)?;
+    let xobjects = resources
+        .get(b"XObject")
+        .ok()
+        .map(|value| util::dict(doc, value))
+        .transpose()?;
+    let mut matrix = [1., 0., 0., 1., 0., 0.];
+    let mut stack = vec![];
+    let mut output = vec![];
+    for (index, operation) in content.operations.iter().enumerate() {
+        match operation.operator.as_str() {
+            "q" => stack.push(matrix),
+            "Q" => {
+                matrix = stack
+                    .pop()
+                    .ok_or_else(|| invalid("unbalanced graphics-state restore"))?
+            }
+            "cm" => {
+                if operation.operands.len() != 6 {
+                    return Err(invalid("cm requires six numbers"));
+                }
+                let mut next = [0.; 6];
+                for (target, source) in next.iter_mut().zip(&operation.operands) {
+                    *target = util::number(source)?;
+                }
+                matrix = multiply(matrix, next);
+                if matrix.iter().any(|value| !value.is_finite()) {
+                    return Err(invalid("image transformation overflow"));
+                }
+            }
+            "Do" => {
+                let name = operation
+                    .operands
+                    .first()
+                    .ok_or_else(|| invalid("Do requires a resource name"))?
+                    .as_name()?;
+                if let Some(value) = xobjects.and_then(|objects| objects.get(name).ok()) {
+                    if let Object::Stream(stream) = util::resolve(doc, value)? {
+                        if stream.dict.get(b"Subtype").and_then(Object::as_name).ok()
+                            == Some(b"Image")
+                        {
+                            output.push(ImagePlacement {
+                                operation: index,
+                                resource_name: String::from_utf8_lossy(name).into_owned(),
+                                matrix,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !stack.is_empty() {
+        return Err(invalid("unbalanced graphics-state save"));
+    }
+    Ok(output)
+}
+
+pub(crate) fn image_placements(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+) -> Result<Vec<ImagePlacement>> {
+    placements(doc, page, &decode(doc, page, limit)?)
+}
+
+pub(crate) fn edit_image_placement(
+    doc: &mut Document,
+    page: ObjectId,
+    operation: usize,
+    expected_resource: &str,
+    expected_matrix: [f32; 6],
+    new_matrix: Option<[f32; 6]>,
+    limit: usize,
+) -> Result<EditOutcome> {
+    let mut content = decode(doc, page, limit)?;
+    if content.operations.iter().any(|operation| {
+        operation.operator == "BI" && !matches!(operation.operands.as_slice(), [Object::Stream(_)])
+    }) {
+        return Err(PdfError::Unsupported(
+            "page contains an inline image the parser cannot round-trip".into(),
+        ));
+    }
+    let placements = placements(doc, page, &content)?;
+    let placement = placements
+        .iter()
+        .find(|placement| placement.operation == operation)
+        .ok_or_else(|| PdfError::NotFound(format!("image operation {operation}")))?;
+    if placement.resource_name != expected_resource || placement.matrix != expected_matrix {
+        return Err(PdfError::Conflict(
+            "image resource or placement no longer matches the prepared edit".into(),
+        ));
+    }
+    if let Some(matrix) = new_matrix {
+        if matrix
+            .iter()
+            .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
+        {
+            return Err(invalid(
+                "image transformation must contain finite bounded values",
+            ));
+        }
+        inverse(matrix)?;
+        let relative = multiply(inverse(placement.matrix)?, matrix);
+        let original = content.operations[operation].clone();
+        content.operations.splice(
+            operation..=operation,
+            [
+                Operation::new("q", vec![]),
+                Operation::new("cm", relative.into_iter().map(Object::Real).collect()),
+                original,
+                Operation::new("Q", vec![]),
+            ],
+        );
+    } else {
+        content.operations.remove(operation);
+    }
+    let data = content.encode()?;
+    if data.len() > limit {
+        return Err(PdfError::Limit("modified page stream bytes".into()));
+    }
+    let id = doc.add_object(Stream::new(Dictionary::new(), data));
+    doc.get_dictionary_mut(page)?.set("Contents", id);
+    Ok(EditOutcome {
+        object_id: Some(id.into()),
+        warnings: if new_matrix.is_none() {
+            vec!["Removing an image-paint operator is not secure redaction; the image bytes can remain elsewhere in the PDF.".into()]
+        } else {
+            vec![]
+        },
     })
 }
 

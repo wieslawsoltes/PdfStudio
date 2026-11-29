@@ -20,7 +20,13 @@ impl FontState {
                     .into(),
             ));
         }
-        ttf_parser::Face::parse(data, 0).map_err(|_| invalid("invalid TrueType font program"))?;
+        let face = ttf_parser::Face::parse(data, 0)
+            .map_err(|_| invalid("invalid TrueType font program"))?;
+        if face.tables().glyf.is_none() {
+            return Err(PdfError::Unsupported(
+                "the font must contain TrueType glyf outlines".into(),
+            ));
+        }
         // OS/2 fsType is an embedding-license declaration, not an access-control mechanism.
         let tables = data
             .get(4..6)
@@ -32,8 +38,14 @@ impl FontState {
                 .ok_or_else(|| invalid("truncated font table directory"))?;
             if &record[..4] == b"OS/2" {
                 let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+                let start = offset
+                    .checked_add(8)
+                    .ok_or_else(|| invalid("invalid OS/2 offset"))?;
+                let end = offset
+                    .checked_add(10)
+                    .ok_or_else(|| invalid("invalid OS/2 offset"))?;
                 let bits = data
-                    .get(offset + 8..offset + 10)
+                    .get(start..end)
                     .ok_or_else(|| invalid("truncated OS/2 embedding flags"))?;
                 let flags = u16::from_be_bytes([bits[0], bits[1]]);
                 if flags & (0x0002 | 0x0200) != 0 {

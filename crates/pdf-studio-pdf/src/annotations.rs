@@ -207,7 +207,7 @@ fn build(
             node.set(
                 "DA",
                 Object::string_literal(format!(
-                    "/Helv {} Tf {} {} {} rg",
+                    "/F0 {} Tf {} {} {} rg",
                     value.font_size, value.color[0], value.color[1], value.color[2]
                 )),
             );
@@ -465,8 +465,8 @@ fn appearance(doc: &mut Document, fonts: &mut FontState, value: &Annotation) -> 
     op(&mut ops, "RG", &value.color);
     op(&mut ops, "rg", &value.fill.unwrap_or(value.color));
     op(&mut ops, "w", &[value.width]);
-    op(&mut ops, "J", &[1.]);
-    op(&mut ops, "j", &[1.]);
+    ops.push(Operation::new("J", vec![Object::Integer(1)]));
+    ops.push(Operation::new("j", vec![Object::Integer(1)]));
     match value.kind {
         AnnotationKind::Note => {
             op(
@@ -496,6 +496,7 @@ fn appearance(doc: &mut Document, fonts: &mut FontState, value: &Annotation) -> 
                 value.font_size,
                 value.color,
                 true,
+                0,
             )?;
             resources.set("Font", dictionary! { "F0" => font_id });
             ops.extend(text_ops);
@@ -692,6 +693,7 @@ pub(crate) fn text_appearance(
     size: f32,
     color: [f32; 3],
     multiline: bool,
+    alignment: i64,
 ) -> Result<(ObjectId, Vec<Operation>)> {
     let normalized = text
         .replace('\t', "    ")
@@ -701,17 +703,31 @@ pub(crate) fn text_appearance(
         return Err(invalid("single-line field cannot contain line breaks"));
     }
     let font = font::prepare(doc, fonts, &normalized)?;
+    let size = if size == 0. {
+        if multiline {
+            12f32.min((height - 8.).max(1.))
+        } else {
+            (height - 8.)
+                .max(1.)
+                .min((width - 8.).max(1.) / font.width(&normalized, 1.).max(1.))
+                .min(1000.)
+        }
+    } else {
+        size
+    };
     let mut lines = Vec::new();
     for paragraph in normalized.split('\n') {
         let mut line = String::new();
+        let mut line_width = 0.;
         for character in paragraph.chars() {
-            let mut candidate = line.clone();
-            candidate.push(character);
-            if multiline && !line.is_empty() && font.width(&candidate, size) > (width - 8.).max(1.)
+            let character_width = font.width(character.encode_utf8(&mut [0; 4]), size);
+            if multiline && !line.is_empty() && line_width + character_width > (width - 8.).max(1.)
             {
                 lines.push(std::mem::take(&mut line));
+                line_width = 0.;
             }
             line.push(character);
+            line_width += character_width;
         }
         lines.push(line);
     }
@@ -735,7 +751,13 @@ pub(crate) fn text_appearance(
         (height - size) / 2. + size * 0.2
     };
     for line in lines {
-        op(&mut ops, "Tm", &[1., 0., 0., 1., 4., baseline]);
+        let advance = font.width(&line, size);
+        let x = match alignment {
+            1 => (width - advance) / 2.,
+            2 => width - advance - 4.,
+            _ => 4.,
+        };
+        op(&mut ops, "Tm", &[1., 0., 0., 1., x, baseline]);
         ops.push(Operation::new("Tj", vec![font.encode(&line)?]));
         baseline -= size * 1.2;
     }
