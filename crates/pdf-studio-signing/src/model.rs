@@ -1,6 +1,6 @@
 use crate::{invalid, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +89,22 @@ pub struct SigningWorkflow {
     pub recipients: Vec<SigningRecipient>,
 }
 
+/// Displayed PDF dimensions after rotation, cropping and document export.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SigningPageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Recipients in one stage act in parallel; the following stage waits for them.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SigningRoutingStage {
+    pub order: u32,
+    pub recipient_ids: Vec<String>,
+}
+
 impl SigningWorkflow {
     pub fn validate(&self) -> Result<()> {
         if self.subject.trim().is_empty() || self.subject.chars().count() > 100 {
@@ -128,9 +144,41 @@ impl SigningWorkflow {
                     "An embedded recipient needs a nonempty authenticated app identity",
                 ));
             }
+            if !recipient.fields.is_empty()
+                && !matches!(
+                    recipient.role,
+                    RecipientRole::Signer | RecipientRole::InPersonSigner
+                )
+            {
+                return Err(invalid("Only signing recipients can own signing fields"));
+            }
             for field in &recipient.fields {
                 if !documents.contains(field.document_id.as_str()) {
                     return Err(invalid("A signing field references an unknown document"));
+                }
+                if field.label.chars().count() > 500 {
+                    return Err(invalid(
+                        "A signing field label cannot exceed 500 characters",
+                    ));
+                }
+                if field.kind == SigningFieldKind::Checkbox
+                    && field
+                        .value
+                        .as_deref()
+                        .is_some_and(|value| !matches!(value, "true" | "false"))
+                {
+                    return Err(invalid("Checkbox fields require a true or false value"));
+                }
+                if matches!(
+                    field.kind,
+                    SigningFieldKind::Signature
+                        | SigningFieldKind::Initials
+                        | SigningFieldKind::DateSigned
+                        | SigningFieldKind::Name
+                        | SigningFieldKind::Email
+                ) && field.value.as_ref().is_some_and(|value| !value.is_empty())
+                {
+                    return Err(invalid("Signatures and automatic identity/date fields obtain values from the signer"));
                 }
                 match &field.placement {
                     FieldPlacement::Page {
@@ -174,6 +222,76 @@ impl SigningWorkflow {
             return Err(invalid("A signing workflow needs at least one signer"));
         }
         Ok(())
+    }
+
+    /// Validate explicit placements against the final exported page geometry.
+    /// Unspecified dimensions are provider-sized; this checks their origin only.
+    /// Anchor presence is resolved by the signing provider, not by this method.
+    pub fn validate_layouts(&self, layouts: &BTreeMap<String, Vec<SigningPageSize>>) -> Result<()> {
+        self.validate()?;
+        for pages in layouts.values() {
+            if pages.is_empty()
+                || pages.iter().any(|page| {
+                    !page.width.is_finite()
+                        || !page.height.is_finite()
+                        || page.width <= 0.0
+                        || page.height <= 0.0
+                })
+            {
+                return Err(invalid(
+                    "Signing page layouts need finite positive dimensions",
+                ));
+            }
+        }
+        for field in self
+            .recipients
+            .iter()
+            .flat_map(|recipient| &recipient.fields)
+        {
+            if let FieldPlacement::Page {
+                page,
+                x,
+                y,
+                width,
+                height,
+            } = field.placement
+            {
+                let size = layouts
+                    .get(&field.document_id)
+                    .and_then(|pages| pages.get((page - 1) as usize))
+                    .ok_or_else(|| {
+                        invalid("A signing field references a missing exported page layout")
+                    })?;
+                if x >= size.width
+                    || y >= size.height
+                    || f64::from(x) + f64::from(width.unwrap_or(0.0)) > f64::from(size.width)
+                    || f64::from(y) + f64::from(height.unwrap_or(0.0)) > f64::from(size.height)
+                {
+                    return Err(invalid(
+                        "A signing field extends beyond its exported PDF page",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn routing_stages(&self) -> Result<Vec<SigningRoutingStage>> {
+        self.validate()?;
+        let mut stages: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for recipient in &self.recipients {
+            stages
+                .entry(recipient.routing_order)
+                .or_default()
+                .push(recipient.id.clone());
+        }
+        Ok(stages
+            .into_iter()
+            .map(|(order, recipient_ids)| SigningRoutingStage {
+                order,
+                recipient_ids,
+            })
+            .collect())
     }
 }
 

@@ -1,4 +1,5 @@
 import catalog from '../../crates/pdf-studio-docusign/api/esignature-v2.1.json' with { type: 'json' };
+import { validateSigningField, validateSigningRecipients } from './signing-composer.js';
 
 export const DOCUSIGN_API = catalog;
 export const DOCUSIGN_CAPABILITIES = Object.freeze({
@@ -226,12 +227,68 @@ export function planDocuSignOperation(
 }
 
 /** Build a draft; no service call or notification occurs. Fields are placed in sender view if omitted. */
+export function docuSignTabsFromFields(fields, { recipientId, documentId = '1', pageCount } = {}) {
+  if (!String(recipientId ?? '').trim() || !String(documentId ?? '').trim())
+    throw invalid('Signing fields need recipient and document IDs.');
+  if (fields != null && !Array.isArray(fields)) throw invalid('Signing fields must be an array.');
+  const kinds = {
+    signature: 'signHereTabs',
+    initials: 'initialHereTabs',
+    dateSigned: 'dateSignedTabs',
+    name: 'fullNameTabs',
+    email: 'emailAddressTabs',
+    text: 'textTabs',
+    checkbox: 'checkboxTabs',
+    company: 'companyTabs',
+    title: 'titleTabs',
+  };
+  const tabs = {};
+  for (const field of fields || []) {
+    try {
+      validateSigningField(field, { pageCount });
+    } catch (error) {
+      throw invalid(error.message);
+    }
+    const tab = {
+      documentId: String(documentId),
+      recipientId: String(recipientId),
+      tabLabel: field.label || '',
+    };
+    // The provider uses optional for signature/initials and selected for checkboxes.
+    // Sending required/value for these tabs silently loses the caller's intent.
+    if (['signature', 'initials'].includes(field.kind)) tab.optional = String(!field.required);
+    else if (['text', 'checkbox', 'company', 'title'].includes(field.kind))
+      tab.required = String(field.required);
+    if (field.value !== '' && field.value != null)
+      tab[field.kind === 'checkbox' ? 'selected' : 'value'] = String(field.value);
+    if (field.placement === 'page') {
+      tab.pageNumber = String(Number(field.page));
+      tab.xPosition = String(Math.round(Number(field.x)));
+      tab.yPosition = String(Math.round(Number(field.y)));
+      for (const key of ['width', 'height'])
+        if (field[key] != null && String(field[key]).trim() !== '')
+          tab[key] = String(Math.max(1, Math.round(Number(field[key]))));
+    } else {
+      Object.assign(tab, {
+        anchorString: field.anchor,
+        anchorUnits: 'inches',
+        anchorXOffset: String(Number(field.xOffset) / 72),
+        anchorYOffset: String(Number(field.yOffset) / 72),
+        anchorIgnoreIfNotPresent: 'false',
+      });
+    }
+    (tabs[kinds[field.kind]] ||= []).push(tab);
+  }
+  return tabs;
+}
+
 export function envelopeFromPdf({
   bytes,
   name = 'Document.pdf',
   subject = 'Please review and sign',
   message = '',
   recipients = [],
+  pageCount,
 }) {
   const data =
     bytes instanceof Uint8Array
@@ -245,7 +302,21 @@ export function envelopeFromPdf({
     !textDecoder.decode(data.subarray(0, 1024)).includes('%PDF-')
   )
     throw invalid('Choose a valid PDF document up to 100 MiB for signing.');
-  if (!recipients.length) throw invalid('Add at least one signing recipient.');
+  if (!Array.isArray(recipients)) throw invalid('Signing recipients must be an array.');
+  const normalized = recipients.map((recipient, index) => ({
+    ...recipient,
+    recipientId: String(recipient.recipientId ?? index + 1),
+    name: String(recipient.name || '').trim(),
+    email: String(recipient.email || '').trim(),
+    role: recipient.role || 'signer',
+    routingOrder: String(recipient.routingOrder ?? index + 1),
+    fields: recipient.fields || [],
+  }));
+  try {
+    validateSigningRecipients(normalized, { pageCount });
+  } catch (error) {
+    throw invalid(error.message);
+  }
   const definition = {
     emailSubject: String(subject).trim(),
     emailBlurb: String(message),
@@ -258,20 +329,34 @@ export function envelopeFromPdf({
         documentId: '1',
       },
     ],
-    recipients: {
-      signers: recipients.map((recipient, index) => ({
-        recipientId: String(recipient.recipientId || index + 1),
-        name: String(recipient.name || '').trim(),
-        email: String(recipient.email || '').trim(),
-        routingOrder: String(recipient.routingOrder || index + 1),
-        ...(recipient.clientUserId ? { clientUserId: String(recipient.clientUserId) } : {}),
-        ...(recipient.tabs ? { tabs: structuredClone(recipient.tabs) } : {}),
-        ...(recipient.identityVerification
-          ? { identityVerification: structuredClone(recipient.identityVerification) }
-          : {}),
-      })),
-    },
+    recipients: {},
   };
+  const roles = {
+    signer: 'signers',
+    carbonCopy: 'carbonCopies',
+    certifiedDelivery: 'certifiedDeliveries',
+  };
+  for (const recipient of normalized) {
+    const tabs = structuredClone(recipient.tabs || {});
+    for (const [kind, fields] of Object.entries(
+      docuSignTabsFromFields(recipient.fields, { recipientId: recipient.recipientId, pageCount }),
+    )) {
+      if (tabs[kind] != null && !Array.isArray(tabs[kind]))
+        throw invalid('Signing tabs must be arrays.');
+      tabs[kind] = [...(tabs[kind] || []), ...fields];
+    }
+    (definition.recipients[roles[recipient.role]] ||= []).push({
+      recipientId: recipient.recipientId,
+      name: recipient.name,
+      email: recipient.email,
+      routingOrder: recipient.routingOrder,
+      ...(recipient.clientUserId != null ? { clientUserId: String(recipient.clientUserId) } : {}),
+      ...(Object.keys(tabs).length ? { tabs } : {}),
+      ...(recipient.identityVerification
+        ? { identityVerification: structuredClone(recipient.identityVerification) }
+        : {}),
+    });
+  }
   validateEnvelope(definition);
   return definition;
 }

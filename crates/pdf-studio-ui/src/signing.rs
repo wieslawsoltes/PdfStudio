@@ -10,6 +10,9 @@ use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
 
+#[path = "signing_composer.rs"]
+mod composer;
+
 fn string(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
@@ -193,11 +196,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
     let active = matches!(status, "sent" | "delivered");
     let completed = status == "completed";
     let can_send = send_allowed(&signing, busy, acknowledgement.as_deref());
-    let can_create = available
-        && connected
-        && has_pages
-        && !string(draft, "recipientName").trim().is_empty()
-        && !string(draft, "recipientEmail").trim().is_empty();
+    let can_create = available && connected && has_pages && flag(&signing["composer"], "canCreate");
     let selected_index = envelopes
         .iter()
         .position(|item| item["envelopeId"] == signing["selectedEnvelopeId"])
@@ -222,11 +221,13 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
     let recipient_rows=recipients.iter().map(|recipient| {
         let route=recipient["routingOrder"].as_u64().map(|order|order.to_string())
             .or_else(||recipient["routingOrder"].as_str().map(str::to_string)).unwrap_or_default();
+        let field_count=recipient["tabs"].as_object().map_or(0,|tabs|tabs.values().map(|values|items(values).len()).sum::<usize>());
         rsx! {StackPanel{spacing:3.0,
             TextBlock{text:string(recipient,"name"),font_weight:FontWeight::SemiBold,text_wrapping:TextWrapping::Wrap}
             TextBlock{text:string(recipient,"email"),text_wrapping:TextWrapping::Wrap}
             {caption(role_label(recipient["role"].as_str().unwrap_or("signers")))}
             {caption(format!("{}{}",if route.is_empty(){String::new()}else{format!("Order {route} · ")},status_label(recipient["status"].as_str().unwrap_or_default())))}
+            Border{is_visible:recipient["role"].as_str()==Some("signers"),{caption(format!("{field_count} signing fields · Review final placement in DocuSign"))}}
         }}
     }).collect::<Vec<_>>();
     rsx! {StackPanel{spacing:14.0,
@@ -239,12 +240,11 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                 Expander{name:"signing-create-section",header:"1. Create an envelope",is_expanded:envelopes.is_empty(),
                     horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
-                        {caption("Create a draft using the current PDF and a recipient. Prepare signing fields to review the agreement and add more recipients in DocuSign.")}
+                        {caption("Attach the current PDF, choose recipients and their signing order, then create a draft for review.")}
                         Border{is_visible:!has_pages,{caption("Open or create a document to attach its PDF.")}}
-                        {input(draft,"Recipient name","recipientName")}
-                        {input(draft,"Recipient email","recipientEmail")}
                         {input(draft,"Subject (optional)","subject")}
                         {multiline(draft,"Message (optional)","message")}
+                        {composer::panel(&signing["composer"],available,has_pages)}
                         {named_button("signing-draft","Create DocuSign draft","document",can_create,true,||command("signing-draft"))}
                     }
                 }
@@ -318,6 +318,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                         Expander{name:"signing-manage-section",header:"Manage delivery",is_visible:active,
                             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
+                                {named_button("signing-correct","Correct envelope","edit",available&&active,false,||command("signing-correct"))}
                                 {named_button("signing-resend","Resend notification","refresh",available&&active,false,||command("signing-resend"))}
                                 {rule()}
                                 {multiline(draft,"Reason to void envelope","voidReason")}

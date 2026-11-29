@@ -118,9 +118,33 @@ impl EnvelopeDefinition {
             };
             let mut tabs = Tabs::default();
             for field in &recipient.fields {
-                let mut tab = json!({"documentId":field.document_id,"recipientId":recipient.id,"tabLabel":field.label,"required":field.required.to_string()});
-                if let Some(value) = &field.value {
-                    tab["value"] = json!(value);
+                let mut tab = json!({"documentId":field.document_id,"recipientId":recipient.id,"tabLabel":field.label});
+                match field.kind {
+                    SigningFieldKind::Signature | SigningFieldKind::Initials => {
+                        tab["optional"] = json!((!field.required).to_string());
+                    }
+                    SigningFieldKind::Text
+                    | SigningFieldKind::Checkbox
+                    | SigningFieldKind::Company
+                    | SigningFieldKind::Title => {
+                        tab["required"] = json!(field.required.to_string());
+                    }
+                    _ => {}
+                }
+                if matches!(
+                    field.kind,
+                    SigningFieldKind::Text
+                        | SigningFieldKind::Checkbox
+                        | SigningFieldKind::Company
+                        | SigningFieldKind::Title
+                ) {
+                    if let Some(value) = &field.value {
+                        tab[if field.kind == SigningFieldKind::Checkbox {
+                            "selected"
+                        } else {
+                            "value"
+                        }] = json!(value);
+                    }
                 }
                 match &field.placement {
                     FieldPlacement::Page {
@@ -134,10 +158,10 @@ impl EnvelopeDefinition {
                         tab["xPosition"] = json!(x.round().to_string());
                         tab["yPosition"] = json!(y.round().to_string());
                         if let Some(w) = width {
-                            tab["width"] = json!(w.round().to_string());
+                            tab["width"] = json!(w.round().max(1.0).to_string());
                         }
                         if let Some(h) = height {
-                            tab["height"] = json!(h.round().to_string());
+                            tab["height"] = json!(h.round().max(1.0).to_string());
                         }
                     }
                     FieldPlacement::Anchor {

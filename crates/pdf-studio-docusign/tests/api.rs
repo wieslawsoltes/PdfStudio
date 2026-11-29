@@ -183,6 +183,71 @@ fn neutral_workflow_maps_anchor_points_to_explicit_physical_units() {
     assert!(EnvelopeDefinition::from_workflow(&workflow).is_err());
 }
 
+#[test]
+fn neutral_field_conversion_preserves_optional_signatures_and_checkbox_selection() {
+    use pdf_studio_signing::*;
+    let signature = SigningField {
+        document_id: "1".into(),
+        kind: SigningFieldKind::Signature,
+        label: "optional approval".into(),
+        required: false,
+        value: None,
+        placement: FieldPlacement::Page {
+            page: 1,
+            x: 72.0,
+            y: 144.0,
+            width: None,
+            height: None,
+        },
+    };
+    let mut checkbox = signature.clone();
+    checkbox.kind = SigningFieldKind::Checkbox;
+    checkbox.value = Some("true".into());
+    checkbox.required = true;
+    checkbox.placement = FieldPlacement::Page {
+        page: 1,
+        x: 72.0,
+        y: 180.0,
+        width: Some(0.1),
+        height: Some(12.0),
+    };
+    let mut automatic = signature.clone();
+    automatic.kind = SigningFieldKind::DateSigned;
+    let workflow = SigningWorkflow {
+        subject: "Agreement".into(),
+        message: String::new(),
+        documents: vec![SigningDocument {
+            id: "1".into(),
+            name: "Agreement.pdf".into(),
+            mime_type: "application/pdf".into(),
+            bytes: b"%PDF-fixture".to_vec(),
+        }],
+        recipients: vec![SigningRecipient {
+            id: "recipient".into(),
+            name: "Signer".into(),
+            email: "signer@example.test".into(),
+            role: RecipientRole::Signer,
+            routing_order: 1,
+            client_user_id: None,
+            fields: vec![signature, checkbox, automatic],
+        }],
+    };
+    let envelope = EnvelopeDefinition::from_workflow(&workflow).unwrap();
+    let tabs = &envelope.recipients.as_ref().unwrap().signers[0]
+        .tabs
+        .as_ref()
+        .unwrap()
+        .0;
+    assert_eq!(tabs["signHereTabs"][0]["optional"], "true");
+    assert!(tabs["signHereTabs"][0].get("required").is_none());
+    assert_eq!(tabs["checkboxTabs"][0]["selected"], "true");
+    assert_eq!(tabs["checkboxTabs"][0]["required"], "true");
+    assert_eq!(tabs["checkboxTabs"][0]["width"], "1");
+    assert!(tabs["checkboxTabs"][0].get("value").is_none());
+    assert!(tabs["dateSignedTabs"][0].get("required").is_none());
+    assert_eq!(envelope.status, "created");
+}
+
 struct FixtureTransport {
     requests: RefCell<Vec<HttpRequest>>,
     status: u16,

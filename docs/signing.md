@@ -9,7 +9,8 @@ Pdf Studio has two distinct signing paths: DocuSign eSignature workflows and loc
 | `pdf-studio-signing`                     | Provider-neutral documents, recipients, routing and field placement; workflow validation; incremental PDF signature preparation and completion.                                                                                 |
 | `pdf-studio-docusign`                    | Public OAuth/PKCE request planning, account endpoint validation, typed common workflows, injectable asynchronous transport, optional native reqwest transport, complete generated eSignature v2.1 operation and schema catalog. |
 | `web/lib/docusign.js`                    | Browser public-client OAuth, memory-only token lifecycle, account discovery/selection, request execution and typed workflow helpers. Accepts injected fetch, Web Crypto, window, clock, and public-settings storage.            |
-| `web/lib/signing-workspace.js`           | Current-document export, account/envelope navigation, recipient review, explicit draft/send actions, and PDF/certificate downloads.                                                                                             |
+| `web/lib/signing-composer.js`            | In-memory recipient and signing-field composition, stable identities, parallel/sequential routing, and page/anchor validation.                                                                                                  |
+| `web/lib/signing-workspace.js`           | Current-document export, account/envelope navigation, recipient/field review, explicit draft/send/correct actions, and PDF/certificate downloads.                                                                               |
 | `PdfSigningSession` in `pdf-studio-wasm` | Worker-owned local signing reservation; typed-array digest, prepared bytes and completion; bounded inputs and cancellation.                                                                                                     |
 
 ## DocuSign setup
@@ -30,11 +31,12 @@ Official setup references:
 ## Browser application flow
 
 1. Configure and connect a DocuSign account.
-2. Enter the envelope subject and initial recipient, then create a **draft** from the current exported PDF. `createDraft` always forces `status: "created"`, including when its caller passes a different status.
-3. Open DocuSign's sender view to position signing fields and configure additional recipients or account-specific options. Sender view is a separate DocuSign window, with the editor kept intact.
-4. Refresh/review the selected envelope. The app displays the current subject, recipient names, email addresses, roles and routing order. Explicit sending requires a review acknowledgement tied to that selected account/envelope data.
-5. Immediately before sending, the workspace retrieves the envelope and recipients again. A status other than `created`, changed subject, changed recipient identity/routing/delivery mode, changed account, or changed selection invalidates the action. The provider remains authoritative; this client-side recheck is not a server-side transaction lock.
-6. Refresh status or download the combined envelope PDF and completion certificate. Resend and void are separate user actions; void requires a reason.
+2. Enter the envelope subject and add recipients. The native drawer edits one recipient at a time, with **Needs to sign**, **Receives a copy**, and **Needs to view** roles. Matching signing-order numbers run in parallel; higher orders follow earlier stages. All recipients need distinct IDs, a name, and a valid email, and the agreement needs at least one signer.
+3. Add optional signing fields in the collapsed **Signing fields** section. The editor shows one field at a time and supports signatures, initials, date signed, signer name/email, text, checkbox, company, and title. Use a one-based PDF page and top-left coordinates in PDF points, or searchable anchor text with point offsets. New fields start on the active document page. The final page count is checked when creating the draft; anchor text is resolved by the service and missing anchors are not silently ignored. The composer keeps up to 100 recipients and 1000 fields in memory; these are editor bounds, not an assertion of account entitlements.
+4. Create a **draft** from the current exported PDF. `createDraft` always forces `status: "created"`, including when its caller passes a different status. Open DocuSign's sender view to review final field placement and configure additional recipients or account-specific options. Sender view is a separate DocuSign window, with the editor kept intact. Creating a draft never sends notifications to recipients.
+5. Refresh/review the selected envelope. The app displays the current subject, recipient names, email addresses, roles and routing order. Explicit sending requires a review acknowledgement tied to that selected account/envelope data, including the returned signing tabs.
+6. Immediately before sending, the workspace retrieves the envelope and recipients with signing tabs again. A status other than `created`, changed subject, changed recipient identity/routing/delivery mode, changed field data, changed account, or changed selection invalidates the action. The provider remains authoritative; this client-side recheck is not a server-side transaction lock. Stale reads cannot replace a newer review, even for the same selected envelope.
+7. Refresh status or download the combined envelope PDF and completion certificate. Active envelopes expose a separate **Correct envelope** action that opens the provider's correction experience. Resend and void are separate user actions; void requires a reason.
 
 Draft construction and request planning perform no network activity. Creating a remote draft, sending, resending, voiding, opening an embedded recipient experience, and retrieving documents each require an explicit client method call. The implementation and tests never contact recipients or use a live account.
 
@@ -76,7 +78,34 @@ const definition = envelopeFromPdf({
   bytes: exportedPdfBytes,
   name: 'Agreement.pdf',
   subject: 'Agreement for review',
-  recipients: [{ name: 'Example Signer', email: 'signer@example.test' }],
+  pageCount: 2,
+  recipients: [
+    {
+      recipientId: '1',
+      name: 'Example Signer',
+      email: 'signer@example.test',
+      role: 'signer',
+      routingOrder: 1,
+      fields: [
+        {
+          kind: 'signature',
+          label: 'Approval',
+          required: true,
+          placement: 'page',
+          page: 2,
+          x: 72,
+          y: 600,
+        },
+      ],
+    },
+    {
+      recipientId: '2',
+      name: 'Archive',
+      email: 'archive@example.test',
+      role: 'carbonCopy',
+      routingOrder: 2,
+    },
+  ],
 });
 const draft = await signing.createDraft(definition);
 const recipients = await signing.listRecipients(draft.envelopeId);
@@ -91,6 +120,8 @@ const audit = await signing.invoke('AuditEvents_GetAuditEvents', {
 ```
 
 Use an authenticated `clientUserId` and matching recipient identity for embedded signing. Obtaining a recipient view URL does not itself authenticate the recipient in the host application. The adapter returns the validated DocuSign URL; the application controls when and how to present it.
+
+`SigningWorkflow::routing_stages()` exposes the validated parallel/sequential routing plan for native integrations. `SigningWorkflow::validate_layouts()` optionally checks page references and explicitly sized field bounds against caller-supplied dimensions of the **final exported PDF**, including its cropping and rotation. Anchor existence and provider-sized field dimensions require provider review. Both Rust `EnvelopeDefinition::from_workflow()` and browser `docuSignTabsFromFields()` use the provider's actual tab semantics: signature/initial optionality is `optional`, editable-field requirements are `required`, and checkbox state is `selected`. Automatic signer/date fields cannot be prefilled with an impersonated value. Native field editing does not mutate the PDF's content; it prepares the signing tabs attached to the DocuSign envelope.
 
 ## Local detached-CMS PDF signing
 
@@ -123,9 +154,9 @@ The external signer shown above is a caller-supplied integration, not a built-in
 ## Verification
 
 ```sh
-node --test tests/docusign.test.mjs tests/signing-workspace.test.mjs
+node --test tests/docusign.test.mjs tests/signing-composer.test.mjs tests/signing-workspace.test.mjs
 cargo test -p pdf-studio-signing -p pdf-studio-docusign \
   --features pdf-studio-docusign/reqwest-transport
 ```
 
-Fixtures cover all API routes, PKCE challenges, callback origin/window/state rejection, cancellation, in-memory refresh rotation, no implicit send, no automatic write retry, byte-exact downloads, account switches, stale review rejection, incremental signing, duplicate field rejection and prior-revision preservation. They exercise contracts with deterministic transports; they do not claim live account, delivered-envelope, trusted-certificate or production entitlement verification.
+Fixtures cover all API routes, PKCE challenges, callback origin/window/state rejection, cancellation, in-memory refresh rotation, no implicit send, no automatic write retry, byte-exact downloads, account switches, stale review rejection, multi-recipient/role routing, signing-field ownership and coordinate validation, proper tab wire properties, concurrent composer edits during export, incremental signing, duplicate field rejection and prior-revision preservation. They exercise contracts with deterministic transports; they do not claim live account, delivered-envelope, trusted-certificate or production entitlement verification.

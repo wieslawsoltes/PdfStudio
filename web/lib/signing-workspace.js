@@ -1,5 +1,6 @@
 import { DocuSignClient, envelopeFromPdf } from './docusign.js';
 import { download, safeFilename } from './storage.js';
+import { SigningComposer, validateSigningRecipients } from './signing-composer.js';
 
 const recipientSummary = (recipients) =>
   Object.entries(recipients)
@@ -14,8 +15,30 @@ const recipientSummary = (recipients) =>
         role,
         status: recipient.status || '',
         routingOrder: String(recipient.routingOrder || ''),
+        tabs: structuredClone(recipient.tabs || {}),
       })),
     );
+// The native bridge serializes serde_json maps in a different key order from
+// provider JSON. Compare semantic field data, never object insertion order.
+const canonical = (value) => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])]),
+    );
+  return value;
+};
+const tabReview = (tabs) =>
+  Object.fromEntries(
+    Object.entries(tabs || {}).map(([kind, entries]) => [
+      kind,
+      Array.isArray(entries)
+        ? entries.map(canonical).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+        : canonical(entries),
+    ]),
+  );
 const reviewKey = (recipients) =>
   JSON.stringify(
     recipients
@@ -28,7 +51,18 @@ const reviewKey = (recipients) =>
           routingOrder,
           clientUserId = '',
           deliveryMethod = '',
-        }) => ({ recipientId, name, email, role, routingOrder, clientUserId, deliveryMethod }),
+          tabs = {},
+        }) =>
+          canonical({
+            recipientId,
+            name,
+            email,
+            role,
+            routingOrder,
+            clientUserId,
+            deliveryMethod,
+            tabs: tabReview(tabs),
+          }),
       )
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
   );
@@ -41,6 +75,9 @@ export class SigningWorkspace {
     this.client = client || new DocuSignClient({ onChange: () => studio.publish() });
     this.download = downloadImpl;
     this.generation = 0;
+    this.composer = new SigningComposer();
+    this.reviewGeneration = 0;
+    this.refreshGeneration = 0;
     this.draft = {
       clientId: '',
       environment: 'demo',
@@ -72,6 +109,7 @@ export class SigningWorkspace {
       ...this.client.snapshot(),
       clientId: this.draft.clientId,
       draft: { ...this.draft },
+      composer: this.composer.snapshot({ pageCount: this.studio.document.pages?.length }),
       envelopes: this.envelopes,
       selectedEnvelopeId: this.selectedEnvelopeId,
       selectedRecipients: this.selectedRecipients,
@@ -81,13 +119,65 @@ export class SigningWorkspace {
   option(key, value) {
     if (!Object.hasOwn(this.draft, key)) throw new Error('Unknown signing option.');
     this.draft[key] = String(value).slice(0, 10000);
+    // Retain the original embedding API for a single initial signer.
+    if (key === 'recipientName' || key === 'recipientEmail')
+      this.composer.updateRecipient(
+        this.composer.recipients[0].recipientId,
+        key === 'recipientName' ? 'name' : 'email',
+        this.draft[key],
+      );
+    this.studio.publish();
+  }
+  compose(command) {
+    switch (command.type) {
+      case 'signing-recipient-add':
+        this.composer.addRecipient();
+        break;
+      case 'signing-recipient-select':
+        this.composer.selectRecipient(command.id);
+        break;
+      case 'signing-recipient-option':
+        this.composer.updateRecipient(command.id, command.key, command.value);
+        break;
+      case 'signing-recipient-remove':
+        this.composer.removeRecipient(command.id);
+        break;
+      case 'signing-field-add':
+        this.composer.addField(
+          Math.max(
+            1,
+            (this.studio.document.pages || []).findIndex(
+              (page) => page.id === this.studio.selectedId,
+            ) + 1,
+          ),
+        );
+        break;
+      case 'signing-field-select':
+        this.composer.selectField(command.id);
+        break;
+      case 'signing-field-option':
+        this.composer.updateField(command.recipientId, command.id, command.key, command.value);
+        break;
+      case 'signing-field-remove':
+        this.composer.removeField(command.recipientId, command.id);
+        break;
+      default:
+        throw new Error('Unknown agreement composition command.');
+    }
+    this.draft.recipientName = this.composer.recipients[0].name;
+    this.draft.recipientEmail = this.composer.recipients[0].email;
     this.studio.publish();
   }
   async refresh() {
     const generation = this.generation,
+      request = ++this.refreshGeneration,
       accountId = this.client.snapshot().accountId;
     const result = await this.client.listEnvelopes({ count: 50 });
-    if (generation !== this.generation || accountId !== this.client.snapshot().accountId)
+    if (
+      request !== this.refreshGeneration ||
+      generation !== this.generation ||
+      accountId !== this.client.snapshot().accountId
+    )
       return result;
     this.envelopes = (result.envelopes || []).map((envelope) => ({
       envelopeId: envelope.envelopeId,
@@ -118,23 +208,36 @@ export class SigningWorkspace {
   }
   resetAccountState() {
     this.generation++;
+    this.reviewGeneration++;
+    this.refreshGeneration++;
     this.envelopes = [];
     this.selectedEnvelopeId = '';
     this.selectedRecipients = [];
   }
   async review(id) {
     const generation = this.generation,
+      request = ++this.reviewGeneration,
       accountId = this.client.snapshot().accountId;
     this.selectedEnvelopeId = id;
     this.selectedRecipients = [];
     this.studio.publish();
-    const recipients = await this.client.listRecipients(id);
+    const [envelope, recipients] = await Promise.all([
+      this.client.getEnvelope(id),
+      this.client.listRecipients(id, { query: { include_tabs: true } }),
+    ]);
     if (
       id !== this.selectedEnvelopeId ||
+      request !== this.reviewGeneration ||
       generation !== this.generation ||
       accountId !== this.client.snapshot().accountId
     )
       return;
+    const row = this.envelopes.find((item) => item.envelopeId === id);
+    if (row && envelope) {
+      row.subject = envelope.emailSubject || '(Untitled)';
+      row.status = envelope.status;
+      row.updated = envelope.lastModifiedDateTime || envelope.createdDateTime || row.updated;
+    }
     this.selectedRecipients = recipientSummary(recipients);
     this.studio.publish();
   }
@@ -178,19 +281,40 @@ export class SigningWorkspace {
       case 'signing-draft': {
         const generation = this.generation,
           accountId = this.client.snapshot().accountId;
+        // Snapshot the agreement before async export. A concurrent change to the
+        // composer cannot silently change whom this explicit draft action uploads.
+        const recipients = structuredClone(this.composer.recipients);
+        if (!recipients[0].name && this.draft.recipientName)
+          recipients[0].name = this.draft.recipientName;
+        if (!recipients[0].email && this.draft.recipientEmail)
+          recipients[0].email = this.draft.recipientEmail;
+        const subject = this.draft.subject || this.studio.document.title,
+          message = this.draft.message,
+          revision = this.composer.revision,
+          pageCount = this.studio.document.pages?.length;
+        validateSigningRecipients(recipients, { pageCount });
         const { blob, name } = await this.studio.createPdf();
         const envelope = envelopeFromPdf({
           bytes: new Uint8Array(await blob.arrayBuffer()),
           name,
-          subject: this.draft.subject || this.studio.document.title,
-          message: this.draft.message,
-          recipients: [{ name: this.draft.recipientName, email: this.draft.recipientEmail }],
+          subject,
+          message,
+          recipients,
+          pageCount,
         });
         if (generation !== this.generation || accountId !== this.client.snapshot().accountId)
           throw new Error(
             'The signing account changed while preparing the PDF. Create the draft again for the selected account.',
           );
+        if (revision !== this.composer.revision)
+          throw new Error(
+            'The agreement recipients or fields changed while preparing the PDF. Review the agreement and create the draft again.',
+          );
         const result = await this.client.createDraft(envelope);
+        if (generation !== this.generation || accountId !== this.client.snapshot().accountId)
+          throw new Error(
+            'The signing account changed while creating the draft. Refresh its original account to find the result.',
+          );
         this.selectedEnvelopeId = result.envelopeId;
         await this.refresh();
         // New drafts can precede the service's eventually consistent search index.
@@ -218,6 +342,17 @@ export class SigningWorkspace {
         this.status = 'Signing preparation opened in a separate window.';
         break;
       }
+      case 'signing-correct': {
+        if (!popup) throw new Error('Allow popups to correct this envelope.');
+        const result = await this.client.createCorrectView(this.selected(), {
+          returnUrl: new URL('./', document.baseURI).href,
+        });
+        popup.opener = null;
+        popup.location.replace(result.url);
+        this.status =
+          'Envelope correction opened in DocuSign. Refresh the envelope after finishing.';
+        break;
+      }
       case 'signing-send': {
         const id = this.selected();
         if (command.id !== id)
@@ -229,7 +364,9 @@ export class SigningWorkspace {
         const current = await this.client.getEnvelope(id);
         if (current.status !== 'created')
           throw new Error('Only a saved draft can be sent from this action.');
-        const recipients = recipientSummary(await this.client.listRecipients(id));
+        const recipients = recipientSummary(
+          await this.client.listRecipients(id, { query: { include_tabs: true } }),
+        );
         if (
           generation !== this.generation ||
           accountId !== this.client.snapshot().accountId ||
@@ -291,10 +428,13 @@ export class SigningWorkspace {
 
 export function dispatchSigning(studio, command) {
   if (command.type === 'signing-option') return studio.signing.option(command.key, command.value);
+  if (command.type.startsWith('signing-recipient-') || command.type.startsWith('signing-field-'))
+    return studio.signing.compose(command);
   // Open synchronously in the trusted click, before network operations consume
   // user activation. The adapter never navigates the document's own workspace.
-  const popup =
-    command.type === 'signing-prepare' ? globalThis.window?.open('about:blank', '_blank') : null;
+  const popup = ['signing-prepare', 'signing-correct'].includes(command.type)
+    ? globalThis.window?.open('about:blank', '_blank')
+    : null;
   return studio.run('Working with DocuSign…', async () => {
     try {
       return await studio.signing.action(command.type, command, popup);

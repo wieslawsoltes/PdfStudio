@@ -230,3 +230,95 @@ test('download and certificate actions unwrap byte responses without corrupting 
     assert.deepEqual(new Uint8Array(await file.blob.arrayBuffer()), bytes);
   }
 });
+
+test('send review is invalidated when signing fields change remotely', async () => {
+  const { workspace, state, reviewed } = await setup();
+  state.recipients.signers[0].tabs = {
+    signHereTabs: [{ tabId: 'signature-1', pageNumber: '1', xPosition: '72', yPosition: '72' }],
+  };
+  await workspace.review('envelope-one');
+  const acknowledged = reviewed();
+  state.recipients.signers[0].tabs.signHereTabs[0].pageNumber = '2';
+  await assert.rejects(workspace.action('signing-send', acknowledged), /Review the current/);
+  assert.deepEqual(state.sent, []);
+  assert.equal(workspace.selectedRecipients[0].tabs.signHereTabs[0].pageNumber, '2');
+  await workspace.action('signing-send', reviewed());
+  assert.deepEqual(state.sent, ['envelope-one']);
+});
+
+test('late reviews for the same envelope cannot overwrite newer recipient and field data', async () => {
+  const { workspace, client, state } = await setup();
+  const pending = [];
+  client.listRecipients = () => new Promise((resolve) => pending.push(resolve));
+  const first = workspace.review('envelope-one');
+  const next = workspace.review('envelope-one');
+  pending[1]({ signers: [{ ...state.recipients.signers[0], email: 'new@example.test' }] });
+  await next;
+  pending[0](state.recipients);
+  await first;
+  assert.equal(workspace.selectedRecipients[0].email, 'new@example.test');
+});
+
+test('field review survives native JSON key ordering and provider tab list ordering', async () => {
+  const { workspace, state, reviewed } = await setup();
+  state.recipients.signers[0].tabs = {
+    signHereTabs: [
+      { tabId: 'one', xPosition: '72', pageNumber: '1' },
+      { tabId: 'two', xPosition: '144', pageNumber: '1' },
+    ],
+  };
+  await workspace.review('envelope-one');
+  const acknowledged = reviewed();
+  acknowledged.reviewedRecipients[0].tabs = {
+    signHereTabs: [
+      { pageNumber: '1', tabId: 'two', xPosition: '144' },
+      { pageNumber: '1', tabId: 'one', xPosition: '72' },
+    ],
+  };
+  await workspace.action('signing-send', acknowledged);
+  assert.deepEqual(state.sent, ['envelope-one']);
+});
+
+test('multi-recipient composition places fields on the active page and never sends a draft', async () => {
+  const { workspace, studio, state } = await setup();
+  studio.document.pages = [{ id: 'page-1' }, { id: 'page-2' }];
+  studio.selectedId = 'page-2';
+  workspace.option('recipientName', 'Initial signer');
+  workspace.option('recipientEmail', 'initial@example.test');
+  workspace.compose({ type: 'signing-field-add' });
+  workspace.compose({ type: 'signing-recipient-add' });
+  const id = workspace.composer.selectedRecipientId;
+  for (const [key, value] of Object.entries({
+    name: 'Archive',
+    email: 'archive@example.test',
+    role: 'carbonCopy',
+    routingOrder: '2',
+  }))
+    workspace.compose({ type: 'signing-recipient-option', id, key, value });
+  await workspace.action('signing-draft');
+  assert.equal(state.created.recipients.signers[0].tabs.signHereTabs[0].pageNumber, '2');
+  assert.equal(state.created.recipients.carbonCopies[0].email, 'archive@example.test');
+  assert.deepEqual(state.sent, []);
+});
+
+test('composer changes while exporting a PDF cannot silently change the uploaded agreement', async () => {
+  const { workspace, studio, state } = await setup();
+  workspace.option('recipientName', 'Initial signer');
+  workspace.option('recipientEmail', 'initial@example.test');
+  let finish;
+  studio.createPdf = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  const creating = workspace.action('signing-draft');
+  const rejected = assert.rejects(creating, /recipients or fields changed/);
+  workspace.compose({
+    type: 'signing-recipient-option',
+    id: '1',
+    key: 'email',
+    value: 'new@example.test',
+  });
+  finish({ blob: new Blob([bytes]), name: 'Agreement.pdf' });
+  await rejected;
+  assert.equal(state.created, undefined);
+});
