@@ -1,0 +1,461 @@
+//! Original PDF text, page properties and AcroForm tasks. Drafts belong to the host;
+//! only an explicit Apply action mutates document content and enters undo history.
+
+use crate::{command, dispatch, state::UiSnapshot, widgets::*};
+use ferroui_base::layout::HorizontalAlignment;
+use ferroui_base::media::TextWrapping;
+use ferroui_controls::primitives::{SelectingItemsControl, ToggleButton};
+use ferroui_controls::TextBox;
+use ferroui_view::prelude::*;
+use serde_json::{json, Value};
+
+fn string(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value[key].as_bool().unwrap_or(false)
+}
+
+fn items(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn option(key: &'static str, value: &str) {
+    let current = crate::snapshot();
+    if current.pdf_editing["draft"][key].as_str() != Some(value) {
+        dispatch(json!({"type":"pdf-option","key":key,"value":value}));
+    }
+}
+
+fn input(draft: &Value, label: &'static str, key: &'static str) -> Element {
+    field(
+        label,
+        format!("pdf-{key}"),
+        string(draft, key),
+        move |value| option(key, value),
+    )
+}
+
+fn multiline(draft: &Value, label: &'static str, key: &'static str) -> Element {
+    rsx! {StackPanel{spacing:5.0,
+        {caption(label)}
+        {text_box().name(format!("pdf-{key}"))
+            .automation_properties_name(Some(label.into()))
+            .text(string(draft,key)).accepts_return(true)
+            .text_wrapping(TextWrapping::Wrap).min_height(88.0).max_height(160.0)
+            .on_changed(TextBox::text_property(),move |value|option(key,value.as_deref().unwrap_or_default()))
+            .into_element()}
+    }}
+}
+
+fn position(draft: &Value) -> Element {
+    rsx! {StackPanel{spacing:8.0,
+        Grid{column_definitions:"*,*",
+            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"X position","x")}}
+            Border{Grid.column:1,{input(draft,"Y position","y")}}
+        }
+        {caption("Use the original PDF page coordinates. Y increases upward.")}
+    }}
+}
+
+fn open_pdf() -> Element {
+    rsx! {StackPanel{spacing:14.0,
+        {heading("Work with an existing PDF")}
+        {caption("Open a PDF to edit its text, fill form fields, update document properties, and adjust page boundaries.")}
+        {named_button("pdf-open","Open PDF","import",true,true,||command("import"))}
+    }}
+}
+
+fn inspection_header(state: &UiSnapshot, name: &'static str) -> Element {
+    let editing = &state.pdf_editing;
+    let loaded = flag(editing, "loaded");
+    let current = editing["pageIndex"].as_u64().unwrap_or(0) + 1;
+    let info = &editing["info"];
+    let signed = flag(info, "has_signatures");
+    let warnings = items(&info["warnings"])
+        .iter()
+        .filter_map(Value::as_str)
+        .map(caption)
+        .collect::<Vec<_>>();
+    rsx! {StackPanel{spacing:10.0,
+        {caption(if loaded {
+            format!("Original PDF · page {current} of {}",items(&info["pages"]).len())
+        } else {
+            "Inspect this PDF to load its editable text and form fields.".to_string()
+        })}
+        {named_button(name,if loaded{"Refresh PDF details"}else{"Inspect PDF"},"refresh",!state.busy,!loaded,||command("pdf-inspect"))}
+        Border{is_visible:loaded&&!flag(editing,"editable"),
+            {surface(caption(if signed {
+                "This PDF contains digital signatures. Its content is available for inspection; content changes would invalidate those signatures."
+            } else {
+                "Restore the original page’s scan settings to edit its PDF content. Use undo to return to the previous appearance."
+            }),12.0)}
+        }
+        Expander{name:format!("{name}-warnings"),header:"Document notices",is_visible:!warnings.is_empty(),
+            horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            StackPanel{spacing:8.0,margin:(0.0,10.0),{warnings}}
+        }
+    }}
+}
+
+fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
+    let editing = &state.pdf_editing;
+    let draft = &editing["draft"];
+    let runs = items(&editing["runs"]);
+    let selected = string(draft, "selectedRun");
+    let run = runs.iter().find(|run| {
+        run["index"]
+            .as_u64()
+            .is_some_and(|index| index.to_string() == selected)
+    });
+    let selected_index = runs
+        .iter()
+        .position(|run| {
+            run["index"]
+                .as_u64()
+                .is_some_and(|index| index.to_string() == selected)
+        })
+        .map_or(-1, |index| index as i32);
+    let choices = runs
+        .iter()
+        .map(|run| {
+            let text = run["text"].as_str().unwrap_or("Text preview unavailable");
+            let preview = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let preview = preview.chars().take(100).collect::<String>();
+            let label = if flag(run, "editable") {
+                preview
+            } else {
+                format!("{preview} · read-only")
+            };
+            combo_box_item().child(label).into_element()
+        })
+        .collect::<Vec<_>>();
+    let indices = runs
+        .iter()
+        .map(|run| run["index"].as_u64().unwrap_or(0))
+        .collect::<Vec<_>>();
+    let can_replace = enabled && run.is_some_and(|run| flag(run, "editable"));
+    let reason = run
+        .and_then(|run| run["unsupported_reason"].as_str())
+        .unwrap_or_default();
+    rsx! {StackPanel{spacing:10.0,
+        {heading("Edit existing text")}
+        {caption(if runs.is_empty(){"No editable text was found on this page. For a scan, use Recognize text to extract its words.".to_string()}else{format!("{} text segments on this page",runs.len())})}
+        Border{is_visible:!runs.is_empty(),
+            {combo_box().name("pdf-text-run").automation_properties_name(Some("Text segment to edit".into()))
+                .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
+                .selected_index(selected_index).is_enabled(!state.busy)
+                .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
+                    if let Some(index)=indices.get(*index as usize) {
+                        let current=crate::snapshot();
+                        if current.pdf_editing["draft"]["selectedRun"].as_str()!=Some(&index.to_string()) {
+                            dispatch(json!({"type":"pdf-select-run","index":index}));
+                        }
+                    }
+                }).children(choices).into_element()}
+        }
+        Border{is_visible:run.is_some(),
+            StackPanel{spacing:10.0,
+                Border{is_visible:!reason.is_empty(),{caption(reason)}}
+                Border{is_enabled:can_replace,{multiline(draft,"Replacement text","replacement")}}
+                {named_button("pdf-replace-text","Apply text change","accept",can_replace,true,||command("pdf-replace-text"))}
+            }
+        }
+    }}
+}
+
+pub fn edit_panel(state: &UiSnapshot) -> Element {
+    let editing = &state.pdf_editing;
+    if !flag(editing, "available") {
+        return open_pdf();
+    }
+    let loaded = flag(editing, "loaded");
+    let enabled = flag(editing, "editable") && !state.busy;
+    let draft = &editing["draft"];
+    let bookmarks = items(&editing["info"]["bookmarks"])
+        .iter()
+        .map(|bookmark| {
+            caption(format!(
+                "{}{}",
+                string(bookmark, "title"),
+                bookmark["page"]
+                    .as_u64()
+                    .map(|page| format!(" · page {}", page + 1))
+                    .unwrap_or_default()
+            ))
+        })
+        .collect::<Vec<_>>();
+    rsx! {StackPanel{spacing:14.0,
+        {inspection_header(state,"pdf-inspect-edit")}
+        Border{is_visible:loaded,
+            StackPanel{spacing:14.0,
+                {text_runs(state,enabled)}
+                {rule()}
+                Expander{name:"pdf-add-text-section",header:"Add text",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
+                        {multiline(draft,"New text","text")}
+                        {position(draft)}
+                        Grid{column_definitions:"*,*",
+                            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Font size","size")}}
+                            Border{Grid.column:1,{input(draft,"Color (#RRGGBB)","color")}}
+                        }
+                        {named_button("pdf-add-text","Add text to page","text",enabled&&!string(draft,"text").trim().is_empty(),true,||command("pdf-add-text"))}
+                    }
+                }
+                Expander{name:"pdf-page-box-section",header:"Page boundaries",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
+                        {caption("Set insets from the original page box in PDF units. Cropping changes the visible page boundary.")}
+                        Grid{column_definitions:"*,*",row_definitions:"Auto,Auto",
+                            Border{margin:(0.0,0.0,6.0,8.0),{input(draft,"Left inset","cropLeft")}}
+                            Border{Grid.column:1,margin:(0.0,0.0,0.0,8.0),{input(draft,"Right inset","cropRight")}}
+                            Border{Grid.row:1,margin:(0.0,0.0,6.0,0.0),{input(draft,"Top inset","cropTop")}}
+                            Border{Grid.row:1,Grid.column:1,{input(draft,"Bottom inset","cropBottom")}}
+                        }
+                        WrapPanel{
+                            {named_button("pdf-crop-page","Apply page boundary","crop",enabled,true,||command("pdf-crop-page"))}
+                            {named_button("pdf-reset-crop","Reset boundary","refresh",enabled,false,||command("pdf-reset-crop"))}
+                        }
+                    }
+                }
+                Expander{name:"pdf-metadata-section",header:"Document properties",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
+                        {input(draft,"PDF title","metadataTitle")}
+                        {input(draft,"Author","metadataAuthor")}
+                        {input(draft,"Subject","metadataSubject")}
+                        {named_button("pdf-metadata","Apply properties","document",enabled,true,||command("pdf-metadata"))}
+                    }
+                }
+                Expander{name:"pdf-bookmarks-section",header:"Bookmarks",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),
+                        {bookmarks}
+                        {input(draft,"Bookmark title","bookmarkTitle")}
+                        {named_button("pdf-bookmark","Bookmark this page","add",enabled&&!string(draft,"bookmarkTitle").trim().is_empty(),false,||command("pdf-bookmark"))}
+                    }
+                }
+                {caption("Apply changes as you work. Save & export creates the updated PDF, and Save project preserves the editable workspace.")}
+            }
+        }
+    }}
+}
+
+fn choice_options(field: &Value) -> Vec<(String, String)> {
+    let options = items(&field["options"])
+        .iter()
+        .map(|option| (string(option, "export"), string(option, "display")))
+        .collect::<Vec<_>>();
+    if !options.is_empty() {
+        return options;
+    }
+    let mut states = items(&field["widgets"])
+        .iter()
+        .flat_map(|widget| items(&widget["appearance_states"]))
+        .filter_map(Value::as_str)
+        .filter(|value| *value != "Off")
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    states.sort();
+    states.dedup();
+    states
+        .into_iter()
+        .map(|value| (value.clone(), value))
+        .collect()
+}
+
+fn field_value(field: &Value, draft: &Value) -> Element {
+    let value = string(draft, "fieldValue");
+    let flags = field["flags"].as_i64().unwrap_or(0);
+    let kind = field["field_type"].as_str().unwrap_or_default();
+    if kind == "Btn" && flags & ((1 << 15) | (1 << 16)) == 0 {
+        return check_box()
+            .name("pdf-field-checked")
+            .automation_properties_name(Some("Form field checked".into()))
+            .min_height(44.0)
+            .is_checked(Some(value == "true"))
+            .on_changed(ToggleButton::is_checked_property(), |value| {
+                option(
+                    "fieldValue",
+                    if value.unwrap_or(false) {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                )
+            })
+            .child("Checked")
+            .into_element();
+    }
+    if kind == "Tx" && flags & (1 << 13) != 0 {
+        return rsx! {StackPanel{spacing:5.0,
+            {caption("Password field value")}
+            {text_box().name("pdf-fieldValue").automation_properties_name(Some("Password field value".into()))
+                .text(value).password_char('●').min_height(44.0)
+                .on_changed(TextBox::text_property(),|value|option("fieldValue",value.as_deref().unwrap_or_default())).into_element()}
+        }};
+    }
+    let mut options = choice_options(field);
+    let multi = flags & (1 << 21) != 0;
+    if multi && !options.is_empty() {
+        let selected = value.split('\n').collect::<Vec<_>>();
+        let choices = options
+            .iter()
+            .map(|(export, display)| {
+                let export = export.clone();
+                check_box()
+                    .name(format!("pdf-field-choice-{export}"))
+                    .automation_properties_name(Some(display.clone()))
+                    .min_height(44.0)
+                    .is_checked(Some(selected.contains(&export.as_str())))
+                    .on_changed(ToggleButton::is_checked_property(), move |checked| {
+                        let current = crate::snapshot();
+                        let mut values = current.pdf_editing["draft"]["fieldValue"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .lines()
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_string)
+                            .collect::<Vec<_>>();
+                        if checked.unwrap_or(false) {
+                            if !values.contains(&export) {
+                                values.push(export.clone());
+                            }
+                        } else {
+                            values.retain(|value| value != &export);
+                        }
+                        option("fieldValue", &values.join("\n"));
+                    })
+                    .child(
+                        text_block()
+                            .text(display.clone())
+                            .text_wrapping(TextWrapping::Wrap),
+                    )
+                    .into_element()
+            })
+            .collect::<Vec<_>>();
+        return rsx! {StackPanel{spacing:4.0,{caption("Select values")}{choices}}};
+    }
+    if !options.is_empty() {
+        if !flag(field, "required") && (kind == "Ch" || (kind == "Btn" && flags & (1 << 14) == 0)) {
+            options.insert(
+                0,
+                (
+                    if kind == "Btn" {
+                        "Off".into()
+                    } else {
+                        String::new()
+                    },
+                    "No selection".into(),
+                ),
+            );
+        }
+        let index = options
+            .iter()
+            .position(|(export, _)| *export == value)
+            .map_or(-1, |index| index as i32);
+        let choices = options
+            .iter()
+            .map(|(_, display)| combo_box_item().child(display.clone()).into_element())
+            .collect::<Vec<_>>();
+        return rsx! {StackPanel{spacing:5.0,
+            {caption("Field value")}
+            {combo_box().name("pdf-field-choice").automation_properties_name(Some("Form field value".into()))
+                .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).selected_index(index)
+                .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
+                    if let Some((export,_))=options.get(*index as usize) { option("fieldValue",export); }
+                }).children(choices).into_element()}
+            Border{is_visible:kind=="Ch"&&flags&(1<<17)!=0&&flags&(1<<18)!=0,
+                {input(draft,"Custom field value","fieldValue")}
+            }
+        }};
+    }
+    if flags & (1 << 12) != 0 {
+        multiline(draft, "Field value", "fieldValue")
+    } else {
+        input(draft, "Field value", "fieldValue")
+    }
+}
+
+pub fn forms_panel(state: &UiSnapshot) -> Element {
+    let editing = &state.pdf_editing;
+    if !flag(editing, "available") {
+        return open_pdf();
+    }
+    let loaded = flag(editing, "loaded");
+    let enabled = flag(editing, "editable") && !state.busy;
+    let draft = &editing["draft"];
+    let fields = items(&editing["info"]["fields"]);
+    let name = string(draft, "fieldName");
+    let selected = fields
+        .iter()
+        .find(|field| field["name"].as_str() == Some(name.as_str()));
+    let choices = fields
+        .iter()
+        .map(|field| {
+            let label = format!(
+                "{}{}",
+                string(field, "name"),
+                if flag(field, "required") { " *" } else { "" }
+            );
+            combo_box_item().child(label).into_element()
+        })
+        .collect::<Vec<_>>();
+    let names = fields
+        .iter()
+        .map(|field| string(field, "name"))
+        .collect::<Vec<_>>();
+    let selected_index = names
+        .iter()
+        .position(|field| *field == name)
+        .map_or(-1, |index| index as i32);
+    let selected_editor=selected.map(|field| {
+        let editable=enabled&&flag(field,"editable")&&!flag(field,"read_only");
+        let reason=field["unsupported_reason"].as_str().unwrap_or(if flag(field,"read_only"){ "This field is read-only." }else{""});
+        rsx! {StackPanel{spacing:10.0,
+            {caption(if flag(field,"required"){ "Required field" }else{ "Optional field" })}
+            Border{is_visible:!reason.is_empty(),{caption(reason)}}
+            Border{is_enabled:editable,{field_value(field,draft)}}
+            {named_button("pdf-set-field","Apply field value","accept",editable,true,||command("pdf-set-field"))}
+        }}
+    }).unwrap_or(Element::Empty);
+    rsx! {StackPanel{spacing:14.0,
+        {inspection_header(state,"pdf-inspect-forms")}
+        Border{is_visible:loaded,
+            StackPanel{spacing:14.0,
+                {heading("Fill form fields")}
+                {caption(if fields.is_empty(){"This PDF has no interactive form fields. Create a field below to make the page fillable.".to_string()}else{format!("{} fields in this document · * required",fields.len())})}
+                Border{is_visible:flag(&editing["info"],"has_xfa"),{caption("This document includes an XFA form. Fields that need the original XFA form engine are shown as read-only.")}}
+                Border{is_visible:!fields.is_empty(),
+                    {combo_box().name("pdf-form-field").automation_properties_name(Some("Form field to fill".into()))
+                        .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).is_enabled(!state.busy)
+                        .selected_index(selected_index)
+                        .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
+                            if let Some(name)=names.get(*index as usize) {
+                                if crate::snapshot().pdf_editing["draft"]["fieldName"].as_str()!=Some(name.as_str()) {
+                                    dispatch(json!({"type":"pdf-select-field","name":name}));
+                                }
+                            }
+                        }).children(choices).into_element()}
+                }
+                {selected_editor}
+                {rule()}
+                Expander{name:"pdf-create-field-section",header:"Create a form field",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
+                        {input(draft,"Unique field name","fieldName")}
+                        {select_field("Field type","pdf-fieldKind",&[("text","Text field"),("multiline","Multiline text"),("checkbox","Checkbox")],draft["fieldKind"].as_str().unwrap_or("text"),|value|option("fieldKind",value))}
+                        Border{is_visible:draft["fieldKind"].as_str()!=Some("checkbox"),
+                            {field("Initial field value","pdf-new-field-value",string(draft,"fieldValue"),|value|option("fieldValue",value))}
+                        }
+                        {position(draft)}
+                        Grid{column_definitions:"*,*",
+                            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Width","fieldWidth")}}
+                            Border{Grid.column:1,{input(draft,"Height","fieldHeight")}}
+                        }
+                        Border{is_visible:selected.is_some(),{caption("Choose a unique name for the new field.")}}
+                        {named_button("pdf-add-field","Create field on this page","add",enabled&&!name.trim().is_empty()&&selected.is_none(),true,||command("pdf-add-field"))}
+                    }
+                }
+                {caption("Apply field values before selecting another field. Export the PDF to save filled values and interactive fields.")}
+            }
+        }
+    }}
+}
