@@ -7,7 +7,7 @@ use ferroui_browser::{
 use ferroui_controls::automation::{peers::ControlAutomationPeer, AutomationProperties};
 use ferroui_controls::{
     AppBuilder, Application, ApplicationImpl, ApplicationImplExt, Button, Control, NewApplication,
-    TextBlock, TextBox, TopLevel,
+    PathIcon, TextBlock, TextBox, TopLevel,
 };
 use ferroui_fonts_inter::AppBuilderExtension;
 use ferroui_themes_winui::{DensityStyle, WinUITheme};
@@ -250,9 +250,31 @@ pub fn layout() -> String {
                 return None;
             }
             let p = visual.translate_point(Point::new(0.0, 0.0), &top)?;
+            // Read native, arranged icon geometry for UI verification. This is
+            // queried only by the diagnostic API, never by the rendering path.
+            let icons = visual.cast::<Button>().map(|_| {
+                visual
+                    .get_visual_descendants()
+                    .filter_map(|child| {
+                        if child.cast::<PathIcon>().is_none()
+                            || !child.is_effectively_visible()
+                            || child.bounds().width <= 0.0
+                            || child.bounds().height <= 0.0
+                        {
+                            return None;
+                        }
+                        let point = child.translate_point(Point::new(0.0, 0.0), &top)?;
+                        Some(serde_json::json!({
+                            "x": point.x, "y": point.y,
+                            "width": child.bounds().width, "height": child.bounds().height,
+                        }))
+                    })
+                    .collect::<Vec<_>>()
+            });
             Some(
                 serde_json::json!({"name":name,"text":text,"type":visual.get_type().name(),
-            "x":p.x,"y":p.y,"width":visual.bounds().width,"height":visual.bounds().height}),
+            "x":p.x,"y":p.y,"width":visual.bounds().width,"height":visual.bounds().height,
+            "icons":icons}),
             )
         })
         .collect();

@@ -1,7 +1,7 @@
 //! Scan correction and PDF output controls using the built-in WinUI templates.
 
-use crate::{command, dispatch, state::UiSnapshot, widgets::*};
-use ferroui_base::layout::HorizontalAlignment;
+use crate::{command, design, dispatch, state::UiSnapshot, widgets::*};
+use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::TextWrapping;
 use ferroui_controls::primitives::{SelectingItemsControl, ToggleButton};
 use ferroui_controls::TextBox;
@@ -11,9 +11,9 @@ use serde_json::json;
 fn adjustment(label: &'static str, key: &'static str, value: f64, min: f64, max: f64) -> Element {
     rsx! {
         StackPanel { spacing: 2.0,
-            Grid { column_definitions: "*,Auto",
-                TextBlock { text: label, font_size: 12.0 }
-                TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: 11.0 }
+            Grid { column_definitions: "*,Auto",column_spacing:design::ACTION_GAP,
+                TextBlock { text: label, font_size: design::CAPTION_SIZE,text_wrapping:TextWrapping::Wrap }
+                TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: design::CAPTION_SIZE }
             }
             Slider { name: format!("adjust-{key}"), minimum: min, maximum: max, value: value,
                 min_height: 44.0,
@@ -70,7 +70,7 @@ fn export_slider(
 ) -> Element {
     rsx! {
         StackPanel { spacing: 2.0,
-            TextBlock { text: format!("{label}  {value:.0}"), font_size: 12.0 }
+            TextBlock { text: format!("{label}  {value:.0}"), font_size: design::CAPTION_SIZE,text_wrapping:TextWrapping::Wrap }
             Slider { name: format!("export-{key}"), minimum: min, maximum: max, value: value,
                 min_height: 44.0,
                 AutomationProperties.name: Some(label.to_string()),
@@ -105,45 +105,48 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
             .name(format!("preset-{value}"))
             .automation_properties_name(Some(format!("{label} appearance")))
             .min_height(44.0)
-            .margin(2.0)
+            .min_width(44.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .class(if state.adjustments.preset == value {
                 "accent"
             } else {
                 ""
             })
             .on_click(move |_| dispatch(json!({"type":"preset","value":value})))
-            .child(label)
+            .child(button_content(label, &format!("preset-{value}")))
             .into_element()
     };
     rsx! {
         StackPanel { spacing: 12.0, is_enabled: has_page && !state.busy,
-            {caption("Prepare the page, choose its appearance, then refine only the settings you need.")}
-            {named_button("auto-prepare",if state.selection_count > 1 {"Prepare selected pages"}else{"Prepare this page"},"auto-prepare",has_page,true,||command("auto-prepare"))}
-            Grid { column_definitions: "*,*",
-                Button { name: "auto-crop", min_height:44.0, margin: (0.0,0.0,4.0,0.0), on_click: |_| command("auto-crop"), "Find edges" }
-                Button { Grid.column: 1, name: "auto-enhance", min_height:44.0, on_click: |_| command("auto-enhance"), "Auto clean" }
-            }
+            {caption("Prepare your scan, then refine its appearance.")}
+            {panel_button("auto-prepare",if state.selection_count > 1 {"Prepare selected pages"}else{"Prepare this page"},"auto-prepare",has_page,true,||command("auto-prepare"))}
+            {panel_action_rows([
+                panel_button("auto-crop","Find edges","auto-crop",has_page,false,||command("auto-crop")),
+                panel_button("auto-enhance","Auto clean","auto-enhance",has_page,false,||command("auto-enhance")),
+            ])}
             {rule()}
-            {heading("Appearance")}
-            WrapPanel {
-                {preset("Original","original")}
-                {preset("Document","auto")}
-                {preset("Grayscale","grayscale")}
-                {preset("Black & white","bw")}
-                {preset("Photo","color")}
-            }
+            {icon_heading("Appearance","appearance")}
+            {panel_action_rows([
+                preset("Original","original"),
+                preset("Document","auto"),
+                preset("Grayscale","grayscale"),
+                preset("Black & white","bw"),
+                preset("Photo","color"),
+            ])}
             {adjustment("Brightness","brightness",state.adjustments.brightness,-100.0,100.0)}
             {adjustment("Contrast","contrast",state.adjustments.contrast,-100.0,100.0)}
             Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-crop-group",header:"Crop & straighten",is_expanded:state.tool=="crop",
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {choice("Paper proportions","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
                     {caption("Choose a known paper size to control perspective proportions. Drag the page boundary on the document.")}
-                    WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                        {named_button("crop-expand","Expand 2%","add",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":0.02})))}
-                        {named_button("crop-inset","Inset 2%","zoom-out",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":-0.02})))}
-                    }
+                    {panel_action_rows([
+                        panel_button("crop-expand","Expand 2%","add",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":0.02}))),
+                        panel_button("crop-inset","Inset 2%","zoom-out",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":-0.02}))),
+                    ])}
                     {adjustment("Straighten (degrees)","deskew",state.adjustments.deskew,-15.0,15.0)}
-                    {action("Auto straighten text","auto-deskew",has_page)}
+                    {panel_action("Auto straighten text","auto-deskew",has_page)}
                 }
             }
             Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-cleanup-group",header:"Paper cleanup & detail",is_expanded:advanced,
@@ -174,7 +177,7 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
             }
             Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-quality-group",header:"Scan quality",is_expanded:state.scan_report.is_some(),
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
-                    {action("Check scan quality","scan-analyze",has_page)}
+                    {panel_action("Check scan quality","scan-analyze",has_page)}
                     {scan_report(state)}
                 }
             }
@@ -182,8 +185,8 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
                 StackPanel{spacing:10.0,margin:(0.0,10.0),{ocr_panel(state)}}
             }
             {rule()}
-            {action("Apply adjustments to pages", "apply-to-all", has_page)}
-            {action("Reset this page", "reset", has_page)}
+            {panel_action("Apply adjustments to pages", "apply-to-all", has_page)}
+            {panel_action("Reset this page", "reset", has_page)}
         }
     }
 }
@@ -193,11 +196,11 @@ pub fn ocr_panel(state: &UiSnapshot) -> Element {
         {section_header("Recognize this page","Choose a language, then turn the processed page into searchable text.")}
         {select_field("OCR language","ocr-option-language",&[("eng","English"),("pol","Polish"),("eng+pol","English + Polish")],&state.ocr_language,
             |value|dispatch(json!({"type":"ocr-option","key":"language","value":value})))}
-        {named_button("ocr","Recognize text","ocr",state.selected_id.is_some()&&!state.busy,true,||command("ocr"))}
+        {panel_button("ocr","Recognize text","ocr",state.selected_id.is_some()&&!state.busy,true,||command("ocr"))}
         Border{is_visible:!state.ocr_text.is_empty(),{section_header("Recognized text","Review the result before copying or exporting it.")}}
         TextBox{name:"ocr-text",text:state.ocr_text.clone(),is_read_only:true,accepts_return:true,
             min_height:100.0,max_height:220.0,text_wrapping:TextWrapping::Wrap,is_visible:!state.ocr_text.is_empty()}
-        Border{is_visible:!state.ocr_text.is_empty(),{action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}}
+        Border{is_visible:!state.ocr_text.is_empty(),{panel_action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}}
     }}
 }
 
@@ -228,18 +231,17 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
         StackPanel { spacing: 16.0,
             {section_header("PDF document","Export your current edits and annotations to a PDF you can share.")}
             {caption(format!("{} pages · {}",state.pages.len(),if state.export.paper=="original"{"Original page sizes".to_string()}else{format!("{} · {} DPI",state.export.paper,state.export.dpi as u32)}))}
-            Button { name: "export-panel", class: "accent", min_height:44.0,is_enabled: has_pages && available,
-                on_click: |_| command("export"), {button_content("Export PDF","export")} }
-            WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                {action("Selected pages", "export-selected", state.selection_count > 0 && available)}
-                {action("Page as PNG", "export-png", state.selected_id.is_some() && available)}
-            }
+            {panel_button("export-panel","Export PDF","export",has_pages&&available,true,||command("export"))}
+            {panel_action_rows([
+                panel_action("Selected pages", "export-selected", state.selection_count > 0 && available),
+                panel_action("Page as PNG", "export-png", state.selected_id.is_some() && available),
+            ])}
             {rule()}
             {section_header("Editable project","Keep original sources, page order, adjustments and annotations so you can continue later.")}
-            WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                {action("Save project", "save-project", has_pages && available)}
-                {action("Open project", "open-project", available)}
-            }
+            {panel_action_rows([
+                panel_action("Save project", "save-project", has_pages && available),
+                panel_action("Open project", "open-project", available),
+            ])}
             {caption("Project files use the .pdfstudio extension. Use Files to save to this browser or connected storage.")}
             Expander{name:"export-options",header:"PDF export options",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
               StackPanel{spacing:16.0,margin:(0.0,12.0),
@@ -275,8 +277,10 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
             }
             Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-metadata-group", header: "Metadata & watermark", is_expanded: false,
                 StackPanel { spacing: 10.0, margin: (0.0,10.0),
-                    {export_text("Author","author",&state.export.author)}
-                    {export_text("Subject","subject",&state.export.subject)}
+                    {field_grid([
+                        export_text("Author","author",&state.export.author),
+                        export_text("Subject","subject",&state.export.subject),
+                    ],2)}
                     {export_text("Watermark text","watermark",&state.export.watermark)}
                 }
             }

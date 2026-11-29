@@ -41,12 +41,21 @@ impl Category {
         }
     }
 
+    fn icon(self) -> &'static str {
+        match self {
+            Self::AddPages => "add",
+            Self::EditReview => "edit",
+            Self::PreparePages => "pages",
+            Self::ShareSign => "export",
+        }
+    }
+
     fn description(self) -> &'static str {
         match self {
             Self::AddPages => "Bring PDFs, images and paper into your workspace.",
-            Self::EditReview => "Change content, fill fields and discuss the document.",
-            Self::PreparePages => "Clean up scans, recognize text and arrange your pages.",
-            Self::ShareSign => "Save editable work, export a PDF or prepare an agreement.",
+            Self::EditReview => "Edit content, complete forms and review feedback.",
+            Self::PreparePages => "Improve scans and organize your document.",
+            Self::ShareSign => "Save your work or prepare an agreement.",
         }
     }
 }
@@ -65,8 +74,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-edit",
         title: "Edit PDF",
-        description: "Edit text, images, page boundaries and document properties.",
-        keywords: "existing original content font native vector bookmark metadata",
+        description: "Change text, images and page bounds.",
+        keywords:
+            "existing original content font native vector bookmark metadata properties boundaries",
         icon: "text",
         category: Category::EditReview,
         target: Target::Pane(Pane::Edit),
@@ -74,7 +84,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-annotate",
         title: "Annotate",
-        description: "Add notes, highlights, text and drawings.",
+        description: "Add notes, highlights and drawings.",
         keywords: "ink pen markup shapes stamp redact underline",
         icon: "annotate",
         category: Category::EditReview,
@@ -83,8 +93,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-comments",
         title: "Review comments",
-        description: "Read discussions, edit replies and resolve feedback.",
-        keywords: "discussion thread annotation filter unresolved xfdf",
+        description: "Reply to comments and resolve feedback.",
+        keywords: "discussion thread annotation filter unresolved xfdf replies",
         icon: "comments",
         category: Category::EditReview,
         target: Target::Pane(Pane::Comments),
@@ -92,8 +102,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-forms",
         title: "Fill & prepare forms",
-        description: "Complete existing fields or create interactive forms.",
-        keywords: "acroform checkbox input field required",
+        description: "Fill fields or prepare a form.",
+        keywords: "acroform checkbox input field required interactive",
         icon: "forms",
         category: Category::EditReview,
         target: Target::Pane(Pane::Forms),
@@ -101,7 +111,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-scan",
         title: "Scan & clean",
-        description: "Crop, straighten and improve scanned pages.",
+        description: "Crop, straighten and clean up pages.",
         keywords: "perspective edges distortion filters brightness contrast rotate",
         icon: "auto-prepare",
         category: Category::PreparePages,
@@ -110,8 +120,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-ocr",
         title: "Recognize text",
-        description: "Extract text and make scanned pages searchable.",
-        keywords: "ocr recognition language copy",
+        description: "Read text from scanned pages.",
+        keywords: "ocr recognition language copy extract searchable",
         icon: "ocr",
         category: Category::PreparePages,
         target: Target::Pane(Pane::Ocr),
@@ -128,8 +138,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-view",
         title: "View document",
-        description: "Choose page views, navigate, zoom or focus on reading.",
-        keywords: "continuous facing cover grid fit width single display",
+        description: "Page views, zoom and reading controls.",
+        keywords: "continuous facing cover grid fit width single display navigate focus",
         icon: "view",
         category: Category::PreparePages,
         target: Target::Pane(Pane::View),
@@ -137,7 +147,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-export",
         title: "Save & export",
-        description: "Save a project or export a PDF ready to share.",
+        description: "Save a project or export a PDF.",
         keywords: "download paper quality margins watermark flatten storage image",
         icon: "export",
         category: Category::ShareSign,
@@ -146,8 +156,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-sign",
         title: "E-sign",
-        description: "Prepare recipients and fields, then track agreements.",
-        keywords: "signature sign envelope agreement certificate docusign",
+        description: "Prepare and track agreements.",
+        keywords: "signature sign envelope agreement certificate docusign recipients fields",
         icon: "sign",
         category: Category::ShareSign,
         target: Target::Pane(Pane::Sign),
@@ -155,8 +165,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-import",
         title: "Add PDF or images",
-        description: "Add files from your device to the current document.",
-        keywords: "import photos gallery open document",
+        description: "Add PDFs or images to your document.",
+        keywords: "import photos gallery open document device current",
         icon: "import",
         category: Category::AddPages,
         target: Target::Command("import"),
@@ -164,8 +174,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-camera",
         title: "Scan with camera",
-        description: "Capture paper with your device camera.",
-        keywords: "photo image photograph scan",
+        description: "Capture paper with your camera.",
+        keywords: "photo image photograph scan device",
         icon: "camera",
         category: Category::AddPages,
         target: Target::Command("camera"),
@@ -173,8 +183,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-blank",
         title: "Add blank page",
-        description: "Create a page for text, ink or annotations.",
-        keywords: "new empty paper drawing",
+        description: "Add a page for notes and drawings.",
+        keywords: "new empty paper drawing text ink annotations",
         icon: "add-blank",
         category: Category::AddPages,
         target: Target::Command("add-blank"),
@@ -182,8 +192,8 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tool-project",
         title: "Open project",
-        description: "Switch to a saved project with its editable originals.",
-        keywords: "restore pdfstudio saved history",
+        description: "Restore a saved editable project.",
+        keywords: "restore pdfstudio saved history originals",
         icon: "open-project",
         category: Category::AddPages,
         target: Target::Command("open-project"),
@@ -215,9 +225,10 @@ fn card(tool: &'static Tool, state: &UiSnapshot, open: Rc<dyn Fn(Pane)>) -> Elem
         .name(tool.name)
         .automation_properties_name(Some(tool.title.into()))
         .automation_properties_help_text(Some(help))
-        .min_height(96.0)
+        .min_height(76.0)
         .padding(12.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
+        .vertical_alignment(VerticalAlignment::Stretch)
         .horizontal_content_alignment(HorizontalAlignment::Stretch)
         .is_enabled(enabled)
         .on_click(move |_| match target {
@@ -225,10 +236,10 @@ fn card(tool: &'static Tool, state: &UiSnapshot, open: Rc<dyn Fn(Pane)>) -> Elem
             Target::Command(kind) => dispatch(json!({"type": kind})),
         })
         .child(rsx! {Grid{column_definitions:"24,*",column_spacing:12.0,
-            Border{vertical_alignment:VerticalAlignment::Top,margin:(0.0,2.0,0.0,0.0),
+            Border{vertical_alignment:VerticalAlignment::Center,
                 {icons::icon(tool.icon,22.0)}
             }
-            StackPanel{Grid.column:1,spacing:6.0,vertical_alignment:VerticalAlignment::Center,
+            StackPanel{Grid.column:1,spacing:4.0,vertical_alignment:VerticalAlignment::Center,
                 TextBlock{text:tool.title,font_size:design::BODY_SIZE,font_weight:FontWeight::SemiBold,
                     text_wrapping:TextWrapping::Wrap}
                 {caption(tool.description)}
@@ -241,41 +252,34 @@ fn group(
     category: Category,
     tools: &[&'static Tool],
     columns: usize,
+    compact: bool,
     state: &UiSnapshot,
     open: Rc<dyn Fn(Pane)>,
 ) -> Element {
     if tools.is_empty() {
         return Element::Empty;
     }
-    let rows = tools
-        .chunks(columns)
-        .map(|row| {
-            let cells = row
-                .iter()
-                .enumerate()
-                .map(|(column, tool)| {
-                    let content = card(tool, state, open.clone());
-                    rsx! {Border{Grid.column:column as i32,{content}}}
-                })
-                .collect::<Vec<_>>();
-            grid()
-                .key(row[0].name)
-                .column_definitions(vec!["*"; columns].join(","))
-                .column_spacing(design::ITEM_GAP)
-                .children(cells)
-                .into_element()
-        })
+    let cards = tools
+        .iter()
+        .map(|tool| card(tool, state, open.clone()))
         .collect::<Vec<_>>();
     stack_panel()
         .key(category.key())
         .name(category.key())
         .spacing(design::ITEM_GAP)
         .children([
-            section_header(category.title(), category.description()),
             stack_panel()
-                .spacing(design::ITEM_GAP)
-                .children(rows)
+                .spacing(4.0)
+                .children([
+                    icon_heading(category.title(), category.icon()),
+                    if compact {
+                        Element::Empty
+                    } else {
+                        caption(category.description())
+                    },
+                ])
                 .into_element(),
+            action_grid(cards, columns),
         ])
         .into_element()
 }
@@ -284,9 +288,9 @@ fn group(
 fn CatalogContents(state: UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Element {
     let search = use_signal(String::new);
     let query = search.get().trim().to_lowercase();
-    let columns = if width >= 840.0 {
-        3
-    } else if width >= 560.0 {
+    let columns = if width >= 960.0 {
+        4
+    } else if width >= 540.0 {
         2
     } else {
         1
@@ -318,14 +322,21 @@ fn CatalogContents(state: UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Ele
                 .copied()
                 .filter(|tool| tool.category == category)
                 .collect::<Vec<_>>();
-            group(category, &matches, columns, &state, open.clone())
+            group(
+                category,
+                &matches,
+                columns,
+                width < 600.0,
+                &state,
+                open.clone(),
+            )
         })
         .collect::<Vec<_>>();
     let count = tools.len();
-    rsx! {StackPanel{name:"tools-contents",spacing:design::SECTION_GAP,
+    rsx! {StackPanel{name:"tools-contents",spacing:if width<600.0{16.0}else{design::SECTION_GAP},
         {text_box().name("tools-search").key("tools-search")
             .automation_properties_name(Some("Search tools".into()))
-            .placeholder_text("Search tools, such as crop, forms or OCR")
+            .placeholder_text("Search tools")
             .text(search.get()).min_height(design::CONTROL_MIN)
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .on_changed(TextBox::text_property(),move |value|search.set_if_changed(value.clone().unwrap_or_default()))
@@ -336,20 +347,16 @@ fn CatalogContents(state: UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Ele
         Border{is_visible:state.pages.is_empty(),
             {surface(rsx! {StackPanel{spacing:8.0,
                 {heading("Start with a document")}
-                {caption("Add a PDF or images, scan with your camera, or open a project. Editing tools become available when pages are open.")}
-                WrapPanel{
-                    {named_button("tools-start-import","Open files","import",!state.busy&&!state.camera_open,true,
-                        ||dispatch(json!({"type":"import"})))}
-                }
+                {caption("Open a PDF, image or saved project to use editing tools.")}
+                {panel_button("tools-start-import","Open files","open-project",!state.busy&&!state.camera_open,true,
+                    ||dispatch(json!({"type":"import"})))}
             }},12.0)}
         }
         {groups}
         StackPanel{is_visible:count==0,spacing:10.0,
             {heading("No matching tools")}
             {caption("Try text, crop, forms, comments, or export.")}
-            {button().name("tools-clear-search").min_height(design::CONTROL_MIN)
-                .horizontal_alignment(HorizontalAlignment::Left)
-                .on_click(move |_|search.set(String::new())).child("Clear search").into_element()}
+            {panel_button("tools-clear-search","Clear search","close",true,false,move ||search.set(String::new()))}
         }
     }}
 }
@@ -365,7 +372,7 @@ pub fn catalog(state: &UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Elemen
         horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,
         vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
         StackPanel{spacing:design::SECTION_GAP,margin:design::page_gutter(width),max_width:design::PAGE_MAX_WIDTH,
-            {page_header("All tools","Choose a task. The document stays open as you move between tools.")}
+            {page_header("All tools","Choose a tool for your document.")}
             {contents(state,design::page_content_width(width),open)}
         }
     }}

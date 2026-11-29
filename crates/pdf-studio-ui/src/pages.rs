@@ -375,7 +375,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
                 {caption(format!("{} selected",state.selection_count))}
             }
             Border{Grid.column:1,
-                {compact_button("select-all","Select all pages","pages",!state.pages.is_empty()&&!state.busy,false,||crate::command("select-all"))}}
+                {compact_button("select-all","Select all pages","select-all",!state.pages.is_empty()&&!state.busy,false,||crate::command("select-all"))}}
             Border{Grid.column:2,
                 {compact_button("page-options",if show_actions{"Back to pages"}else{"Page actions"},if show_actions{"back"}else{"more"},true,show_actions,
                     move ||actions_open.update(|open|*open=!*open))}}
@@ -385,15 +385,18 @@ fn PagesPane(state: UiSnapshot) -> Element {
             horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
             is_scroll_inertia_enabled:true,is_scroll_chaining_enabled:false,
             StackPanel{spacing:12.0,
-                {caption("Choose a page in the list to edit it. Checkboxes select pages for export or batch adjustments.")}
+                {icon_heading("Arrange current page","pages")}
                 {page_actions(&state)}
-                {action_row([
-                    action("Add pages","import",!state.busy),
-                    action("Blank page","add-blank",!state.busy),
+                {rule()}
+                {icon_heading("Add pages","add")}
+                {panel_action_rows([
+                    panel_action("Add pages","import",!state.busy),
+                    panel_action("Blank page","add-blank",!state.busy),
                 ])}
                 Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"page-details",header:"Selected page",is_expanded:false,
                     StackPanel{spacing:8.0,margin:(0.0,8.0),{page_name(&state)}}
                 }
+                {caption("Checkboxes select pages for export and batch adjustments. Page actions affect the current page.")}
             }
         }
     }}
@@ -535,8 +538,8 @@ fn page_actions(state: &UiSnapshot) -> Element {
         .iter()
         .position(|page| Some(&page.id) == state.selected_id.as_ref());
     let enabled = index.is_some() && !state.busy;
-    action_row([
-        compact_button(
+    panel_action_rows([
+        panel_button(
             "page-up",
             "Move page up",
             "up",
@@ -544,7 +547,7 @@ fn page_actions(state: &UiSnapshot) -> Element {
             false,
             || dispatch(json!({"type":"move-page","direction":-1})),
         ),
-        compact_button(
+        panel_button(
             "page-down",
             "Move page down",
             "down",
@@ -552,18 +555,7 @@ fn page_actions(state: &UiSnapshot) -> Element {
             false,
             || dispatch(json!({"type":"move-page","direction":1})),
         ),
-        compact_button(
-            "duplicate",
-            "Duplicate page",
-            "duplicate",
-            enabled,
-            false,
-            || crate::command("duplicate"),
-        ),
-        compact_button("delete", "Delete page", "delete", enabled, false, || {
-            crate::command("delete")
-        }),
-        compact_button(
+        panel_button(
             "rotate",
             "Rotate page clockwise",
             "rotate",
@@ -571,5 +563,16 @@ fn page_actions(state: &UiSnapshot) -> Element {
             false,
             || dispatch(json!({"type":"rotate","degrees":90})),
         ),
+        panel_button(
+            "duplicate",
+            "Duplicate page",
+            "duplicate",
+            enabled,
+            false,
+            || crate::command("duplicate"),
+        ),
+        panel_button("delete", "Delete page", "delete", enabled, false, || {
+            crate::command("delete")
+        }),
     ])
 }

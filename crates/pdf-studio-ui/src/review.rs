@@ -107,13 +107,17 @@ pub fn tool_catalog(state: &UiSnapshot) -> Element {
             .iter()
             .filter(|(kind, _)| kinds.contains(kind))
             .map(|(kind, label)| {
-                border()
-                    .margin(2.0)
-                    .child(tool(label, kind, &state.tool, can_edit))
-                    .into_element()
+                panel_button(
+                    format!("tool-{kind}"),
+                    *label,
+                    kind,
+                    can_edit,
+                    state.tool == *kind,
+                    move || dispatch(json!({"type":"tool","tool":kind})),
+                )
             })
             .collect::<Vec<_>>();
-        rsx! {StackPanel{spacing:5.0,{heading(title)}WrapPanel{{tools}}}}
+        rsx! {StackPanel{spacing:8.0,{heading(title)}{action_grid(tools,2)}}}
     };
     rsx! {StackPanel{spacing:13.0,
         {group("Text & notes",&["note","text","text-box","callout"])}
@@ -141,22 +145,24 @@ fn tool_picker(state: &UiSnapshot, enabled: bool) -> Element {
                 .into_element()
         })
         .collect::<Vec<_>>();
-    let quick = [("note", "Note"), ("highlight", "Highlight"), ("ink", "Ink")]
-        .into_iter()
-        .map(|(kind, label)| {
-            border()
-                .margin((0.0, 0.0, 4.0, 4.0))
-                .child(named_button(
-                    format!("annotation-quick-{kind}"),
-                    label,
-                    kind,
-                    enabled,
-                    active == kind,
-                    move || dispatch(json!({"type":"tool","tool":kind})),
-                ))
-                .into_element()
-        })
-        .collect::<Vec<_>>();
+    let quick = [
+        ("note", "Note"),
+        ("highlight", "Highlight"),
+        ("ink", "Ink"),
+        ("select", "Select"),
+    ]
+    .into_iter()
+    .map(|(kind, label)| {
+        panel_button(
+            format!("annotation-quick-{kind}"),
+            label,
+            kind,
+            enabled,
+            active == kind,
+            move || dispatch(json!({"type":"tool","tool":kind})),
+        )
+    })
+    .collect::<Vec<_>>();
     rsx! {StackPanel{spacing:12.0,
         {section_header("Markup tools","Choose a tool, then work directly on the page.")}
         {combo_box().name("annotation-tool").automation_properties_name(Some("Annotation tool".into()))
@@ -178,7 +184,7 @@ fn tool_picker(state: &UiSnapshot, enabled: bool) -> Element {
                     }
                 }
             }).children(choices).into_element()}
-        WrapPanel{{quick}}
+        {action_grid(quick,2)}
         Expander{name:"annotation-tool-catalog",header:"All drawing and markup tools",
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:12.0,margin:(0.0,12.0),{tool_catalog(state)}}
@@ -214,7 +220,6 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
     );
     let id = picked.map(|a| a.id.clone());
     let editable = can_edit && !picked.is_some_and(|a| a.locked);
-    let selected_id = id.clone();
     let text_id = id.clone();
     let color_id = id.clone();
     let width_id = id.clone();
@@ -247,9 +252,14 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         button()
             .name(format!("annotation-color-{}", &value[1..]))
             .automation_properties_name(Some(format!("Color {value}")))
-            .width(44.0)
+            .min_width(44.0)
             .height(44.0)
-            .margin(2.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .class(if color.eq_ignore_ascii_case(value) {
+                "accent"
+            } else {
+                ""
+            })
             .on_click(move |_| update(id.clone(), "color", json!(value)))
             .child(
                 border()
@@ -274,24 +284,27 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         rsx! {
             StackPanel { spacing:8.0,
                 {heading(format!("Selected {}{}",label(&annotation.kind).to_lowercase(),if annotation.hidden{" · hidden"}else{""}))}
-                WrapPanel { item_spacing:8.0,line_spacing:8.0,
-                    {named_button("annotation-duplicate","Duplicate","duplicate",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-duplicate","id":duplicate})))}
-                    {named_button("annotation-delete","Delete","delete",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-delete","id":delete})))}
-                    {named_button("annotation-lock",if locked {"Unlock"} else {"Lock"},"redact",can_edit,false,move ||dispatch(json!({"type":"annotation-update","id":lock,"patch":{"locked":!locked}})))}
-                }
+                {action_grid([
+                    panel_button("annotation-duplicate","Duplicate","duplicate",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-duplicate","id":duplicate}))),
+                    panel_button("annotation-delete","Delete","delete",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-delete","id":delete}))),
+                    panel_button("annotation-lock",if locked {"Unlock"} else {"Lock"},if locked{"unlock"}else{"lock"},can_edit,false,move ||dispatch(json!({"type":"annotation-update","id":lock,"patch":{"locked":!locked}}))),
+                    panel_button("annotation-deselect","Deselect","select",true,false,||dispatch(json!({"type":"annotation-select","id":null})))
+                ],2)}
                 {check_box().name("annotation-hidden").min_height(44.0).is_checked(Some(annotation.hidden)).is_enabled(can_edit&&!locked)
                     .on_changed(ToggleButton::is_checked_property(),move |value|update(Some(hidden_id.clone()),"hidden",json!(value.unwrap_or(false))))
                     .child("Hide annotation").into_element()}
                 {caption("Drag inside the selection to move. Drag a handle to resize. Delete removes it; arrow keys nudge it.")}
                 Expander{name:"annotation-arrangement",header:"Clipboard & arrangement",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
-                    StackPanel{spacing:8.0,
-                        WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                            {named_button("annotation-copy","Copy","duplicate",can_edit,false,move ||dispatch(json!({"type":"annotation-copy","id":copy})))}
-                            {named_button("annotation-cut","Cut","crop",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-cut","id":cut})))}
-                            {action("Paste","annotation-paste",can_edit&&state.can_paste_annotation)}
-                        }
-                        {named_button("annotation-front","Bring to front","up",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":front,"direction":"front"})))}
-                        {named_button("annotation-back","Send to back","down",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":back,"direction":"back"})))}
+                    StackPanel{spacing:8.0,margin:(0.0,10.0),
+                        {action_grid([
+                            panel_button("annotation-copy","Copy","copy",can_edit,false,move ||dispatch(json!({"type":"annotation-copy","id":copy}))),
+                            panel_button("annotation-cut","Cut","cut",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-cut","id":cut}))),
+                            panel_button("annotation-paste","Paste","paste",can_edit&&state.can_paste_annotation,false,||crate::command("annotation-paste"))
+                        ],3)}
+                        {action_grid([
+                            panel_button("annotation-front","Bring to front","up",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":front,"direction":"front"}))),
+                            panel_button("annotation-back","Send to back","down",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":back,"direction":"back"})))
+                        ],2)}
                         {caption("Copy, cut, and paste work between pages in this workspace. Use Ctrl/Cmd+C, X, or V.")}
                     }}
             }
@@ -300,7 +313,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         rsx! { StackPanel { spacing:7.0,
             {heading("Drawing properties")}
             {caption("Choose a tool, then draw on the page. Use Select to edit an existing mark.")}
-            {action("Paste annotation","annotation-paste",can_edit&&state.can_paste_annotation)}
+            {panel_button("annotation-paste","Paste annotation","paste",can_edit&&state.can_paste_annotation,false,||crate::command("annotation-paste"))}
         } }
     };
     let line_endings = if let Some(annotation) =
@@ -345,7 +358,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                         move |value|update(size_id.clone(),"size",json!(if size_id.is_some(){value/595.0}else{value})))}
                 }
                 {heading("Appearance")}
-                WrapPanel { {color_buttons} }
+                {action_grid(color_buttons,4)}
                 {color_field("Custom color","annotation-color",color,color_id,false)}
                 Border{is_visible:fill_tool,{color_field("Fill color or none","annotation-fill",fill,fill_id,true)}}
                 Border{is_visible:stroke_tool,
@@ -370,14 +383,11 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {caption("Redactions remove covered content in exported PDFs and images. Editable projects retain source originals.")}
             }
             {rule()}
-            Border{is_visible:selected_id.is_some(),
-                {named_button("annotation-deselect","Clear selection","select",selected_id.is_some(),false,||dispatch(json!({"type":"annotation-select","id":null})))}
-            }
             Expander{name:"annotation-page-actions",header:"Page annotation actions",is_visible:!state.annotations.is_empty(),
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:12.0,margin:(0.0,12.0),
                     {caption("These actions apply to every annotation on the current page.")}
-                    {action("Clear page annotations","remove-annotations",can_edit&&!state.annotations.is_empty())}
+                    {panel_button("remove-annotations","Clear page annotations","delete",can_edit&&!state.annotations.is_empty(),false,||crate::command("remove-annotations"))}
                 }
             }
             {if picked.is_some(){rule()}else{Element::Empty}}
@@ -521,33 +531,45 @@ fn ReplyCard(
                 .into_element()}
             Border{is_visible:conflicts,{caption("This reply changed while you were editing. Cancel to load its latest text.")}}
             Border{is_visible:!valid,{caption("Enter reply text before saving (up to 100,000 characters).")}}
-            WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                {named_button(format!("comment-reply-save-{}",reply.id),if pending{"Saving…"}else{"Save reply"},"accept",
+            {action_grid([
+                panel_button(format!("comment-reply-save-{}",reply.id),if pending{"Saving…"}else{"Save reply"},"accept",
                     !busy&&!pending&&!conflicts&&changed&&valid,true,
-                    move ||save_reply_draft(&save_root,&save_reply,draft))}
-                {named_button(format!("comment-reply-cancel-{}",reply.id),"Cancel","close",true,false,move ||draft.set(None))}
-            }
+                    move ||save_reply_draft(&save_root,&save_reply,draft)),
+                panel_button(format!("comment-reply-cancel-{}",reply.id),"Cancel","close",true,false,move ||draft.set(None))
+            ],2)}
         }}
     } else {
         Element::Empty
     };
     surface(
         rsx! {StackPanel{spacing:6.0,
-            Grid{column_definitions:"*,Auto,Auto",
-                StackPanel{spacing:2.0,
-                    {caption(if reply.author.is_empty(){"You".to_string()}else{reply.author.clone()})}
-                    {caption(format!("{}{}",reply.created_at.split('T').next().unwrap_or(""),if edited{" · edited"}else{""}))}
-                }
-                Border{Grid.column:1,is_visible:!editing,
-                    {button().name(format!("comment-reply-edit-{}",reply.id)).node_ref(edit_button)
-                        .automation_properties_name(Some("Edit reply".into())).width(44.0).height(44.0).is_enabled(!busy)
-                        .on_click(move |_|draft.set(Some(ReplyDraft::new(edit_reply.clone()))))
-                        .child(crate::icons::icon("edit",18.0)).into_element()}}
-                Border{Grid.column:2,is_visible:!editing,
-                    {compact_button(format!("comment-reply-delete-{}",reply.id),"Delete reply and nested replies","delete",!busy,false,
-                        move ||dispatch(json!({"type":"annotation-reply-delete","id":delete_root,"replyId":delete_reply})))}}
+            StackPanel{spacing:2.0,
+                {caption(if reply.author.is_empty(){"You".to_string()}else{reply.author.clone()})}
+                {caption(format!("{}{}",reply.created_at.split('T').next().unwrap_or(""),if edited{" · edited"}else{""}))}
             }
             TextBlock{is_visible:!editing,text:reply.contents.clone(),text_wrapping:TextWrapping::Wrap}
+            Border{is_visible:!editing,
+                {action_grid([
+                    button().name(format!("comment-reply-edit-{}",reply.id)).node_ref(edit_button)
+                        .automation_properties_name(Some("Edit reply".into()))
+                        .tool_tip_tip(Some(Rc::new("Edit reply".to_string()) as ferroui_base::BoxedValue))
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .vertical_alignment(ferroui_base::layout::VerticalAlignment::Stretch)
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .min_width(44.0).min_height(44.0).is_enabled(!busy)
+                        .on_click(move |_|draft.set(Some(ReplyDraft::new(edit_reply.clone()))))
+                        .child(button_content("Edit reply","edit")).into_element(),
+                    button().name(format!("comment-reply-delete-{}",reply.id))
+                        .automation_properties_name(Some("Delete reply and nested replies".into()))
+                        .tool_tip_tip(Some(Rc::new("Delete reply and nested replies".to_string()) as ferroui_base::BoxedValue))
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .vertical_alignment(ferroui_base::layout::VerticalAlignment::Stretch)
+                        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                        .min_width(44.0).min_height(44.0).is_enabled(!busy)
+                        .on_click(move |_|dispatch(json!({"type":"annotation-reply-delete","id":delete_root,"replyId":delete_reply})))
+                        .child(button_content("Delete reply","delete")).into_element()
+                ],2)}
+            }
             {editor_view}
         }},
         10.0,
@@ -592,7 +614,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             .horizontal_content_alignment(HorizontalAlignment::Stretch).min_height(44.0)
             .padding(12.0).on_click(move |_|dispatch(json!({"type":"annotation-select","id":id,"pageId":page_id})))
             .child(rsx! {StackPanel {spacing:6.0,
-                TextBlock {text:format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),text_wrapping:TextWrapping::Wrap}
+                {button_content(format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),&a.kind)}
                 TextBlock {text:if a.contents.is_empty(){a.text.clone()}else{a.contents.clone()},text_wrapping:TextWrapping::Wrap,max_lines:3,text_trimming:<dyn TextTrimming>::character_ellipsis()}
                 {selection_caption(format!("Page {} · {}{}",a.page_index+1,if a.resolved{"Resolved"}else{"Open"},replies),current)}
             }}).into_element()
@@ -612,7 +634,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             annotation_id:a.id.clone(),reply:r.clone(),busy:state.busy,error:state.error.clone()
         }}).collect::<Vec<_>>();
         rsx! {StackPanel{spacing:12.0,
-            {named_button("comment-back","Back to comments","up",true,false,||dispatch(json!({"type":"annotation-select","id":null})))}
+            {panel_button("comment-back","Back to comments","back",true,false,||dispatch(json!({"type":"annotation-select","id":null})))}
             TextBlock{text:format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),font_size:16.0,text_wrapping:TextWrapping::Wrap}
             {caption(format!("Page {} · {}",a.page_index+1,if a.resolved{"Resolved"}else{"Open"}))}
             StackPanel{spacing:10.0,is_enabled:!a.locked&&!state.busy,
@@ -624,7 +646,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             }
             {select_field("Review status","comment-status",&[("none","No status"),("accepted","Accepted"),("rejected","Rejected"),("cancelled","Cancelled"),("completed","Completed")],&a.status,
                 move |value|update(Some(status_id.clone()),"status",json!(value)))}
-            {named_button("comment-resolve",if resolved{"Reopen comment"}else{"Resolve comment"},"accept",!state.busy,false,
+            {panel_button("comment-resolve",if resolved{"Reopen comment"}else{"Resolve comment"},"accept",!state.busy,false,
                 move ||dispatch(json!({"type":"annotation-resolve","id":resolved_id,"value":!resolved})))}
             {rule()}
             {heading(if a.replies.len()==1{"1 reply".into()}else{format!("{} replies",a.replies.len())})}
@@ -632,7 +654,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             {text_box().name("comment-reply").automation_properties_name(Some("Reply to selected comment".into()))
                 .text(inputs.reply.get()).placeholder_text("Write a reply…").accepts_return(true).min_height(80.0)
                 .text_wrapping(TextWrapping::Wrap).on_changed(TextBox::text_property(),move |value|inputs.reply.set_if_changed(value.clone().unwrap_or_default())).into_element()}
-            {named_button("comment-post-reply","Post reply","comments",!inputs.reply.get().trim().is_empty()&&!state.busy,true,move ||{
+            {panel_button("comment-post-reply","Post reply","comments",!inputs.reply.get().trim().is_empty()&&!state.busy,true,move ||{
                 let contents=inputs.reply.get();
                 if !contents.trim().is_empty(){dispatch(json!({"type":"annotation-reply","id":reply_id,"contents":contents,"author":author}));inputs.reply.set(String::new());}
             })}
@@ -642,7 +664,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             {caption(format!("{} comments across your document",source.len()))}
             {field("Search comments","comments-search",inputs.search.get(),move |value|inputs.search.set_if_changed(value.to_string()))}
             {select_field("Show","comments-filter",&[("all","All comments"),("open","Open comments"),("resolved","Resolved comments")],&filter,move |value|inputs.filter.set_if_changed(value.to_string()))}
-            {tool("Add a note","note",&state.tool,state.selected_id.is_some()&&!state.busy)}
+            {panel_button("tool-note","Add a note","note",state.selected_id.is_some()&&!state.busy,state.tool=="note",||dispatch(json!({"type":"tool","tool":"note"})))}
             {caption(if total==0{"No comments match this view.".to_string()}else if total>200{format!("Showing 200 of {total}. Refine your search to see other comments.")}else{format!("{total} comments")})}
             {rows}
         }}
@@ -650,11 +672,11 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
     rsx! {StackPanel{spacing:12.0,
         {body}
         {rule()}
-        {heading("Review files")}
-        WrapPanel { item_spacing:8.0,line_spacing:8.0,
-            {action("Import comments","comments-import",!state.busy&&!state.pages.is_empty())}
-            {action("Export comments","comments-export",!state.busy&&!source.is_empty())}
-        }
+        {icon_heading("Review files","comments")}
+        {action_grid([
+            panel_button("comments-import","Import comments","comments-import",!state.busy&&!state.pages.is_empty(),false,||crate::command("comments-import")),
+            panel_button("comments-export","Export comments","comments-export",!state.busy&&!source.is_empty(),false,||crate::command("comments-export"))
+        ],2)}
         {caption("Import or export annotations and replies as XFDF.")}
     }}
 }

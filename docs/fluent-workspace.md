@@ -6,13 +6,13 @@ colors, focus visuals, and popup behavior remain native framework responsibiliti
 
 ## Navigation and destinations
 
-| Destination | Primary workflow |
-| --- | --- |
-| Home | Resume the current document, open files, scan, create blank pages, or open a project. |
-| Files | Browse a location, open a saved file/project, or save the current document to that location. |
-| All tools | Find a task by purpose or search, including editing, review, page preparation, signing and output. |
-| Document | View and work on the current document through one contextual task drawer. |
-| Settings | Choose appearance and scan-tool detail, and find save/keyboard guidance. |
+| Destination | Primary workflow                                                                                   |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| Home        | Resume the current document, open files, scan, create blank pages, or open a project.              |
+| Files       | Browse a location, open a saved file/project, or save the current document to that location.       |
+| All tools   | Find a task by purpose or search, including editing, review, page preparation, signing and output. |
+| Document    | View and work on the current document through one contextual task drawer.                          |
+| Settings    | Choose appearance and scan-tool detail, and find save/keyboard guidance.                           |
 
 Global navigation is always distinct from document tasks. Task groups appear only in
 Document. Home, Files, All tools and Settings have a destination header and do not keep
@@ -36,6 +36,36 @@ of the editing selection; previous/next navigation starts from that range.
 
 See [adaptive-workspace.md](adaptive-workspace.md) for the exact breakpoint, geometry,
 focus and diagnostic contracts.
+
+## Document launcher
+
+Home puts the two common entry actions, **Open files** and **Scan page**, in one
+equal-width row. Open is the primary action. Opening a project, browsing files,
+creating a blank page and trying the sample use compact secondary rows, so the
+main entry points fit in the first viewport of a 320 × 568 phone. A current
+document appears as a separate resume row with its name and page count; adding
+files continues to append pages, while opening a project switches projects.
+
+Wide windows place the start/resume area beside Saved projects. Compact windows
+stack these sections under one scroll owner. Saved projects uses only real
+`.pdfstudio` entries from the current Browser workspace folder, ordered by their
+available modification metadata. It is explicitly a folder listing, not a global
+recent-history or autosave claim. If the current snapshot is from another provider,
+the launcher offers access to Browser workspace without relabelling cloud files.
+
+The hierarchy follows the document-entry and file-browsing patterns described in
+[Apple's file-management guidance](https://developer.apple.com/design/human-interface-guidelines/file-management).
+Related commands use stable groups, with primary actions distinct from secondary
+commands, following [Apple's toolbar guidance](https://developer.apple.com/design/human-interface-guidelines/toolbars)
+and [Microsoft's command-bar guidance](https://learn.microsoft.com/en-us/windows/apps/design/controls/command-bar).
+The application retains FerroUI's built-in WinUI controls and appearance across
+platforms; these references inform workflow and composition.
+
+The document-focused organization was also compared with
+[PDF Expert's Home on iOS and Mac](https://support.readdle.com/pdfexpert/en_US/tips-and-tricks/use-and-customize-your-home-tab)
+and [Acrobat's workspace](https://helpx.adobe.com/acrobat/desktop/get-started/learn-the-basics/workspace.html):
+common tasks, files and the active editor have distinct roles. Pdf Studio presents
+the file data it actually owns, without placeholder recents or favorites.
 
 ## Document tasks and progressive disclosure
 
@@ -93,14 +123,14 @@ the native scrolling and realization diagnostics described in the [host contract
 
 ## Clear file operations
 
-| Label | Behavior |
-| --- | --- |
-| Open files / Add files | Import PDFs or images; existing documents receive additional pages. |
-| Scan a page / Add a scan | Capture an additional page. |
-| Open project | Restore a `.pdfstudio` project, switching the current project. |
-| Export PDF | Produce the PDF for sharing or printing. |
-| Save project | Preserve original assets and editable recipes in a `.pdfstudio` file. |
-| New document | Start a new document through the existing undoable command. |
+| Label                    | Behavior                                                              |
+| ------------------------ | --------------------------------------------------------------------- |
+| Open files / Add files   | Import PDFs or images; existing documents receive additional pages.   |
+| Scan a page / Add a scan | Capture an additional page.                                           |
+| Open project             | Restore a `.pdfstudio` project, switching the current project.        |
+| Export PDF               | Produce the PDF for sharing or printing.                              |
+| Save project             | Preserve original assets and editable recipes in a `.pdfstudio` file. |
+| New document             | Start a new document through the existing undoable command.           |
 
 The Files destination presents browsing first. When usable content width reaches 900
 pixels, the list and the current-document/selected-file context have independent scroll
@@ -116,25 +146,35 @@ provider protocols or turn navigation into a remote write operation.
 ## Shared composition primitives
 
 `crates/pdf-studio-ui/src/design.rs` defines application layout and typography values.
-`widgets.rs` provides wrapping page/section headers, native workflow cards, fields, actions,
-captions and themed surfaces. Workflow icons align with their titles. The `action_row` helper
-uses native WrapPanel item/line spacing so independent commands remain separated when wrapping.
+`widgets.rs` provides wrapping page/section headers, fields, actions, captions and themed
+surfaces. Panel commands use `panel_button`: a native Button with a fixed vector-icon
+column and a wrapping label, stretching to the available cell while retaining the
+native interaction template. Toolbar buttons keep their existing alignment policy.
 
-| Shared value | Logical pixels |
-| --- | ---: |
-| Page gutter | 24 |
-| Compact page gutter | 16 |
-| Section spacing | 24 |
-| Item spacing | 12 |
-| Action item / wrapped-line gap | 8 |
-| Common control minimum | 44 |
-| Maximum page-content width | 1120 |
-| Maximum Settings page width | 800 |
-| Maximum Settings field width | 360 |
-| Page title | 28 |
-| Section title | 16 |
-| Body | 14 |
-| Caption / field label | 13 |
+`action_grid` uses equal star-sized native Grid columns, Auto rows and eight-pixel
+gaps. Every action in a row has the same width and height; text wraps inside the
+button rather than pushing an unrelated action to a new row. Compact panels normally
+use two columns, while long primary actions occupy the full width. A final lone action
+fills its row. `panel_action_rows` shares this composition. Related
+numeric fields use the same aligned columns. This keeps the action language consistent
+across Scan, OCR, Edit, Forms, Annotate, Comments, Pages, View, Signing, Files and output.
+
+| Shared value                 | Logical pixels |
+| ---------------------------- | -------------: |
+| Page gutter                  |             24 |
+| Compact page gutter          |             16 |
+| Section spacing              |             24 |
+| Item spacing                 |             12 |
+| Action row / column gap      |              8 |
+| Panel command icon           |             18 |
+| Common control minimum       |             44 |
+| Maximum page-content width   |           1120 |
+| Maximum Settings page width  |            800 |
+| Maximum Settings field width |            360 |
+| Page title                   |             28 |
+| Section title                |             16 |
+| Body                         |             14 |
+| Caption / field label        |             13 |
 
 These values describe layout and hierarchy rather than replacement control styles.
 Wrapping and bounded width take precedence over fixed text heights. Application pages use
@@ -154,6 +194,11 @@ The rendered browser workflow retains native PDF/form/review/export/project/sign
 and adds destination-scoped chrome, navigation selection, Settings, active-tool feedback,
 Files layout and public provider-draft isolation checks. It uses an isolated Chromium
 profile and blocks signing-provider traffic in its account-state fixture.
+
+The panel checks inspect actual arranged native Button and PathIcon geometry: icons
+remain inside their controls, actions stay inside the scroll viewport, touch targets
+are at least 44 pixels, and related commands share row height, width and eight-pixel
+spacing. Empty Home is captured at 320 × 568, 390 × 844 and 1280 × 900 before scrolling.
 
 CI requires the core and compiled-browser jobs before deployment. The live
 [build metadata](https://wieslawsoltes.github.io/PdfStudio/build-info.json) identifies the

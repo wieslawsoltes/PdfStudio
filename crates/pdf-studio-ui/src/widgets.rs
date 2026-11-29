@@ -1,13 +1,12 @@
 //! Small composable controls; colors and control templates come from WinUI resources.
 
-use crate::{command, design, dispatch, icons};
-use ferroui_base::layout::{HorizontalAlignment, Orientation, VerticalAlignment};
+use crate::{command, design, icons};
+use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::{FontWeight, TextWrapping};
 use ferroui_base::BoxedValue;
 use ferroui_controls::primitives::SelectingItemsControl;
 use ferroui_controls::{Border, TextBlock, TextBox};
 use ferroui_view::prelude::*;
-use serde_json::json;
 use std::rc::Rc;
 
 pub fn caption(text: impl Into<String>) -> Element {
@@ -45,6 +44,25 @@ pub fn heading(text: impl Into<String>) -> Element {
         .into_element()
 }
 
+pub fn icon_heading(text: impl Into<String>, icon: &str) -> Element {
+    grid()
+        .column_definitions("18,*")
+        .column_spacing(design::ACTION_GAP)
+        .min_width(0.0)
+        .children([
+            border()
+                .vertical_alignment(VerticalAlignment::Center)
+                .child(icons::icon(icon, design::ACTION_ICON_SIZE))
+                .into_element(),
+            border()
+                .grid_column(1)
+                .min_width(0.0)
+                .child(heading(text))
+                .into_element(),
+        ])
+        .into_element()
+}
+
 pub fn page_header(title: impl Into<String>, description: impl Into<String>) -> Element {
     stack_panel()
         .spacing(6.0)
@@ -67,48 +85,61 @@ pub fn section_header(title: impl Into<String>, description: impl Into<String>) 
         .into_element()
 }
 
-/// Separate commands retain an eight-pixel gap when they wrap on narrow panes.
-/// Native WrapPanel spacing avoids compensating margins or smaller hit targets.
-pub fn action_row(children: impl IntoChildren) -> Element {
-    wrap_panel()
-        .item_spacing(8.0)
-        .line_spacing(8.0)
-        .children(children)
+/// Deliberate command rows with equal native Grid columns and a shared height
+/// for each row. Labels wrap inside their cell instead of moving whole buttons
+/// onto unrelated rows. Use two columns for compact panel actions, one for long
+/// actions, and three only for short tool labels. A final lone action fills its
+/// row; empty conditional elements do not leave holes.
+pub fn action_grid(children: impl IntoChildren, columns: usize) -> Element {
+    let children: Vec<_> = children
+        .into_children()
+        .into_iter()
+        .filter(|child| !matches!(child, Element::Empty))
+        .collect();
+    if children.is_empty() {
+        return Element::Empty;
+    }
+    let count = children.len();
+    let columns = columns.max(1).min(count);
+    let rows = count.div_ceil(columns);
+    grid()
+        .column_definitions(vec!["*"; columns].join(","))
+        .row_definitions(vec!["Auto"; rows].join(","))
+        .column_spacing(design::ACTION_GAP)
+        .row_spacing(design::ACTION_GAP)
+        .min_width(0.0)
+        .horizontal_alignment(HorizontalAlignment::Stretch)
+        .children(
+            children
+                .into_iter()
+                .enumerate()
+                .map(|(index, child)| {
+                    let column = index % columns;
+                    border()
+                        .grid_row((index / columns) as i32)
+                        .grid_column(column as i32)
+                        .grid_column_span(if index + 1 == count && column == 0 {
+                            columns as i32
+                        } else {
+                            1
+                        })
+                        .min_width(0.0)
+                        .horizontal_alignment(HorizontalAlignment::Stretch)
+                        .vertical_alignment(VerticalAlignment::Stretch)
+                        .child(child)
+                        .into_element()
+                })
+                .collect::<Vec<_>>(),
+        )
         .into_element()
 }
 
-/// A native button with a consistent, wrapping workflow summary. Width excludes
-/// the six-pixel outer margin on each side, which keeps WrapPanel gutters even.
-pub fn workflow_card(
-    name: impl Into<String>,
-    title: impl Into<String>,
-    description: impl Into<String>,
-    icon: &str,
-    width: f64,
-    on_click: impl Fn() + 'static,
-) -> Element {
-    let title = title.into();
-    button()
-        .name(name.into())
-        .automation_properties_name(Some(title.clone()))
-        .width(width)
-        .min_height(120.0)
-        .margin(6.0)
-        .padding(16.0)
-        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-        .vertical_content_alignment(VerticalAlignment::Top)
-        .on_click(move |_| on_click())
-        .child(
-            stack_panel().spacing(design::ITEM_GAP).children([
-                border()
-                    .horizontal_alignment(HorizontalAlignment::Left)
-                    .child(icons::icon(icon, 22.0))
-                    .into_element(),
-                heading(title),
-                caption(description),
-            ]),
-        )
-        .into_element()
+pub fn panel_action_rows(children: impl IntoChildren) -> Element {
+    action_grid(children, 2)
+}
+
+pub fn field_grid(children: impl IntoChildren, columns: usize) -> Element {
+    action_grid(children, columns)
 }
 
 pub fn rule() -> Element {
@@ -137,15 +168,23 @@ pub fn surface(content: Element, padding: f64) -> Element {
 }
 
 pub fn button_content(label: impl Into<String>, icon: &str) -> Element {
-    stack_panel()
-        .orientation(Orientation::Horizontal)
-        .spacing(8.0)
+    grid()
+        .column_definitions("18,*")
+        .column_spacing(design::ACTION_GAP)
+        .min_width(0.0)
         .vertical_alignment(VerticalAlignment::Center)
         .children([
-            icons::icon(icon, 18.0),
+            border()
+                .vertical_alignment(VerticalAlignment::Center)
+                .child(icons::icon(icon, design::ACTION_ICON_SIZE))
+                .into_element(),
             text_block()
+                .grid_column(1)
                 .text(label.into())
                 .font_size(design::BODY_SIZE)
+                .min_width(0.0)
+                .text_wrapping(TextWrapping::Wrap)
+                .vertical_alignment(VerticalAlignment::Center)
                 .into_element(),
         ])
         .into_element()
@@ -159,17 +198,48 @@ pub fn named_button(
     selected: bool,
     on_click: impl Fn() + 'static,
 ) -> Element {
+    command_button(name, label, icon, enabled, selected, false, on_click)
+}
+
+/// Native panel action: a fixed icon column and a wrapping label align across
+/// rows while the standard WinUI template owns all control states and colors.
+pub fn panel_button(
+    name: impl Into<String>,
+    label: impl Into<String>,
+    icon: &str,
+    enabled: bool,
+    selected: bool,
+    on_click: impl Fn() + 'static,
+) -> Element {
+    command_button(name, label, icon, enabled, selected, true, on_click)
+}
+
+fn command_button(
+    name: impl Into<String>,
+    label: impl Into<String>,
+    icon: &str,
+    enabled: bool,
+    selected: bool,
+    panel: bool,
+    on_click: impl Fn() + 'static,
+) -> Element {
     let label = label.into();
-    button()
+    let mut control = button()
         .name(name.into())
         .automation_properties_name(Some(label.clone()))
         .tool_tip_tip(Some(Rc::new(label.clone()) as BoxedValue))
         .class(if selected { "accent" } else { "" })
         .min_height(design::CONTROL_MIN)
         .is_enabled(enabled)
-        .on_click(move |_| on_click())
-        .child(button_content(label, icon))
-        .into_element()
+        .on_click(move |_| on_click());
+    if panel {
+        control = control
+            .min_width(design::CONTROL_MIN)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .vertical_alignment(VerticalAlignment::Stretch)
+            .horizontal_content_alignment(HorizontalAlignment::Stretch);
+    }
+    control.child(button_content(label, icon)).into_element()
 }
 
 pub fn compact_button(
@@ -194,19 +264,8 @@ pub fn compact_button(
         .into_element()
 }
 
-pub fn action(label: &'static str, kind: &'static str, enabled: bool) -> Element {
-    named_button(kind, label, kind, enabled, false, move || command(kind))
-}
-
-pub fn tool(label: &'static str, kind: &'static str, selected: &str, enabled: bool) -> Element {
-    named_button(
-        format!("tool-{kind}"),
-        label,
-        kind,
-        enabled,
-        selected == kind,
-        move || dispatch(json!({"type":"tool","tool":kind})),
-    )
+pub fn panel_action(label: &'static str, kind: &'static str, enabled: bool) -> Element {
+    panel_button(kind, label, kind, enabled, false, move || command(kind))
 }
 
 pub fn field(

@@ -373,22 +373,24 @@ pub fn document_actions(
     rsx! {StackPanel{spacing:crate::design::SECTION_GAP,
         {field("Document name","document-name",state.title.clone(),|value|dispatch(json!({"type":"rename-document","value":value})))}
         StackPanel{spacing:crate::design::ITEM_GAP,
-            {section_header("Open & add", "Open a project or add PDFs, images and camera scans to this document.")}
-            WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                {named_button("document-new","New document","new-document",can_open,false,||command("new-document"))}
-                {named_button("document-open","Open project","open-project",can_open,false,||command("open-project"))}
-                {named_button("document-import","Import files","import",can_open,false,||command("import"))}
-                {named_button("document-camera","Camera scan","camera",can_open,false,||command("camera"))}
-            }
-            {named_button("document-files","Browse files","files",true,false,move ||workspace.update(|w|w.navigate(Destination::Files)))}
+            {section_header("Open & add", "Add pages here, or switch to a saved project.")}
+            {action_grid([
+                panel_button("document-import","Add files","import",can_open,false,||command("import")),
+                panel_button("document-camera","Scan page","camera",can_open,false,||command("camera")),
+                panel_button("document-new","New document","new-document",can_open,false,||command("new-document")),
+                panel_button("document-open","Open project","open-project",can_open,false,||command("open-project")),
+            ],2)}
+            {panel_button("document-files","Browse files","files",true,false,move ||workspace.update(|w|w.navigate(Destination::Files)))}
         }
         StackPanel{spacing:crate::design::ITEM_GAP,
-            {section_header("Save a copy", "Export a PDF for sharing, or keep the original sources and editable work in a project.")}
-            {named_button("document-export","Export PDF","export",can_save,true,||command("export"))}
-            {named_button("document-save","Save project","save-project",can_save,false,||command("save-project"))}
-            {named_button("document-export-settings","PDF export options","export",can_save,false,move ||workspace.update(|w|w.open(Pane::Export)))}
+            {section_header("Save & share", "Projects keep your editable originals. PDFs are ready to share.")}
+            {panel_button("document-export","Export PDF","export",can_save,true,||command("export"))}
+            {action_grid([
+                panel_button("document-save","Save project","save-project",can_save,false,||command("save-project")),
+                panel_button("document-export-settings","PDF options","settings",can_save,false,move ||workspace.update(|w|w.open(Pane::Export))),
+            ],2)}
         }
-        {named_button("document-display","View settings","view",true,false,move ||workspace.update(|w|w.open(Pane::View)))}
+        {panel_button("document-display","View settings","view",true,false,move ||workspace.update(|w|w.open(Pane::View)))}
     }}
 }
 
@@ -481,22 +483,30 @@ fn ViewSettingsPane(
     let compare = !state.compare_original;
     let current = workspace.get();
     let cover = !state.show_cover;
-    let layout_modes=[("single","Single page","page-single"),("continuous","Continuous","page-continuous"),("facing","Facing pages","page-facing"),("grid","Page grid","page-grid")]
-        .into_iter().enumerate().map(|(index,(value,label,icon))| rsx! {Border{Grid.row:(index/2) as i32,Grid.column:(index%2) as i32,margin:2.0,
-            {button().name(format!("view-layout-{value}")).automation_properties_name(Some(label.into())).class(if state.page_layout==value{"accent"}else{""})
-                .is_enabled(enabled).min_height(64.0).min_width(0.0).horizontal_alignment(HorizontalAlignment::Stretch)
-                .on_click(move |_|dispatch(json!({"type":"page-layout","value":value})))
-                .child(rsx! {StackPanel{spacing:4.0,horizontal_alignment:HorizontalAlignment::Center,
-                    Border{horizontal_alignment:HorizontalAlignment::Center,{icons::icon(icon,18.0)}}
-                    TextBlock{text:label,font_size:12.0,horizontal_alignment:HorizontalAlignment::Center}
-                }}).into_element()}}
-        }).collect::<Vec<_>>();
+    let layout_modes = [
+        ("single", "Single page", "page-single"),
+        ("continuous", "Continuous", "page-continuous"),
+        ("facing", "Facing pages", "page-facing"),
+        ("grid", "Page grid", "page-grid"),
+    ]
+    .into_iter()
+    .map(|(value, label, icon)| {
+        panel_button(
+            format!("view-layout-{value}"),
+            label,
+            icon,
+            enabled,
+            state.page_layout == value,
+            move || dispatch(json!({"type":"page-layout","value":value})),
+        )
+    })
+    .collect::<Vec<_>>();
     let page_input = use_signal(String::new);
     rsx! {StackPanel{spacing:14.0,
         {heading("Page display")}
-        Grid{column_definitions:"*,*",row_definitions:"Auto,Auto",{layout_modes}}
-        {named_button("view-cover","Show cover separately","page-facing",enabled&&state.page_layout=="facing",state.show_cover,move ||dispatch(json!({"type":"view-cover","value":cover})))}
-        {caption("Continuous and facing views scroll through the document. Select a page to edit its annotations. Double-click a grid page to open it.")}
+        {action_grid(layout_modes,2)}
+        {panel_button("view-cover","Show cover separately","page-facing",enabled&&state.page_layout=="facing",state.show_cover,move ||dispatch(json!({"type":"view-cover","value":cover})))}
+        {caption("Scroll to read. Select a page to edit. Double-click a grid page to open it.")}
         {rule()}
         {heading("Go to page")}
         Grid{column_definitions:"*,Auto",
@@ -517,16 +527,22 @@ fn ViewSettingsPane(
         {heading(format!("Zoom · {:.0}%",zoom*100.0))}
         Grid{column_definitions:"44,*,44",
             {compact_button("zoom-out","Zoom out","zoom-out",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom/1.25).max(0.25)})))}
-            Border{Grid.column:1,margin:(6.0,0.0),{named_button("zoom-fit","Fit page","fit",enabled,false,||crate::fit_document(false))}}
+            Border{Grid.column:1,margin:(8.0,0.0),{panel_button("zoom-fit","Fit page","fit",enabled,false,||crate::fit_document(false))}}
             Border{Grid.column:2,{compact_button("zoom-in","Zoom in","zoom-in",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom*1.25).min(8.0)})))}}
         }
-        {named_button("zoom-fit-width","Fit width","fit",enabled,false,||crate::fit_document(true))}
-        {named_button("view-pan","Pan document","pan",enabled,state.tool=="pan",||dispatch(json!({"type":"tool","tool":"pan"})))}
-        {named_button("view-compare","Compare original","compare",enabled,state.compare_original,move ||{
-            workspace.update(|w|w.show_document(layout.temporary_panes()));
-            dispatch(json!({"type":"compare","value":compare}));
-        })}
-        {named_button("view-focus",if current.focus{"Exit focus mode"}else{"Focus on document"},"focus",true,current.focus,move ||workspace.update(Workspace::toggle_focus))}
+        {action_grid([
+            panel_button("zoom-fit-width","Fit width","fit",enabled,false,||crate::fit_document(true)),
+            panel_button("view-pan","Pan document","pan",enabled,state.tool=="pan",||dispatch(json!({"type":"tool","tool":"pan"}))),
+        ],2)}
+        {rule()}
+        {heading("Workspace")}
+        {action_grid([
+            panel_button("view-compare","Compare original","compare",enabled,state.compare_original,move ||{
+                workspace.update(|w|w.show_document(layout.temporary_panes()));
+                dispatch(json!({"type":"compare","value":compare}));
+            }),
+            panel_button("view-focus",if current.focus{"Exit focus"}else{"Focus mode"},"focus",true,current.focus,move ||workspace.update(Workspace::toggle_focus)),
+        ],2)}
         {rule()}
         {caption(if layout.phone{"Pinch with two fingers to zoom. Use Pan to move around the page; use Select to edit an annotation."}else{"Use the wheel to scroll, or zoom while holding Ctrl. Pan moves the page; Select edits annotations. Touch screens also support pinch to zoom."})}
     }}

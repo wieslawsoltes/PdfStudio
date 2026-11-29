@@ -51,19 +51,16 @@ fn multiline(draft: &Value, label: &'static str, key: &'static str) -> Element {
 
 fn position(draft: &Value) -> Element {
     rsx! {StackPanel{spacing:8.0,
-        Grid{column_definitions:"*,*",
-            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"X position","x")}}
-            Border{Grid.column:1,{input(draft,"Y position","y")}}
-        }
+        {field_grid([input(draft,"X position","x"),input(draft,"Y position","y")],2)}
         {caption("Use the original PDF page coordinates. Y increases upward.")}
     }}
 }
 
 fn open_pdf() -> Element {
     rsx! {StackPanel{spacing:14.0,
-        {heading("Work with an existing PDF")}
+        {icon_heading("Work with an existing PDF","edit")}
         {caption("Open a PDF to edit its text, fill form fields, update document properties, and adjust page boundaries.")}
-        {named_button("pdf-open","Open PDF","import",true,true,||command("import"))}
+        {panel_button("pdf-open","Open PDF","import",true,true,||command("import"))}
     }}
 }
 
@@ -84,7 +81,7 @@ fn inspection_header(state: &UiSnapshot, name: &'static str) -> Element {
         } else {
             "Inspect this PDF to load its editable text and form fields.".to_string()
         })}
-        {named_button(name,if loaded{"Refresh PDF details"}else{"Inspect PDF"},"refresh",!state.busy,!loaded,||command("pdf-inspect"))}
+        {panel_button(name,if loaded{"Refresh PDF details"}else{"Inspect PDF"},"refresh",!state.busy,!loaded,||command("pdf-inspect"))}
         Border{is_visible:loaded&&!flag(editing,"editable"),
             {surface(caption(if signed {
                 "This PDF contains digital signatures. Its content is available for inspection; content changes would invalidate those signatures."
@@ -159,7 +156,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
             StackPanel{spacing:10.0,
                 Border{is_visible:!reason.is_empty(),{caption(reason)}}
                 Border{is_enabled:can_replace,{multiline(draft,"Replacement text","replacement")}}
-                {named_button("pdf-replace-text","Apply text change","accept",can_replace,true,||command("pdf-replace-text"))}
+                {panel_button("pdf-replace-text","Apply text change","accept",can_replace,true,||command("pdf-replace-text"))}
             }
         }
     }}
@@ -202,7 +199,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
         && reason.is_empty();
     rsx! {Expander{name:"pdf-images-section",header:"Images",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),
-            {caption(if images.is_empty(){"No embedded images were found on this page.".to_string()}else{format!("{} embedded images on this page",images.len())})}
+            {caption(if images.is_empty(){"No embedded images were found on this page.".to_string()}else{format!("{} embedded {} on this page",images.len(),if images.len()==1{"image"}else{"images"})})}
             Border{is_visible:!images.is_empty(),
                 {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-image").automation_properties_name(Some("PDF image to replace".into()))
                     .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
@@ -220,21 +217,18 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
                 {caption("This image has transparency. Replacing it uses an opaque image.")}
             }
             Border{is_visible:!images.is_empty(),
-                {named_button("pdf-replace-image","Replace selected image…","import",can_replace,false,||command("pdf-replace-image"))}
+                {panel_button("pdf-replace-image","Replace selected image…","image",can_replace,false,||command("pdf-replace-image"))}
             }
             {rule()}
-            {heading("Add an image")}
+            {icon_heading("Add an image","image")}
             StackPanel{spacing:10.0,is_enabled:enabled,
-                Grid{column_definitions:"*,*",
-                    Border{margin:(0.0,0.0,6.0,0.0),{field("X position","pdf-image-x",string(draft,"x"),|value|option("x",value))}}
-                    Border{Grid.column:1,{field("Y position","pdf-image-y",string(draft,"y"),|value|option("y",value))}}
-                }
-                Grid{column_definitions:"*,*",
-                    Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Image width","imageWidth")}}
-                    Border{Grid.column:1,{input(draft,"Image height","imageHeight")}}
-                }
+                {field_grid([
+                    field("X position","pdf-image-x",string(draft,"x"),|value|option("x",value)),
+                    field("Y position","pdf-image-y",string(draft,"y"),|value|option("y",value)),
+                    input(draft,"Image width","imageWidth"),input(draft,"Image height","imageHeight")
+                ],2)}
                 {caption("Position and dimensions use the original PDF page coordinates. Y increases upward.")}
-                {named_button("pdf-add-image","Choose image to add…","import",enabled,true,||command("pdf-add-image"))}
+                {panel_button("pdf-add-image","Choose image to add…","image",enabled,true,||command("pdf-add-image"))}
             }
         }
     }}
@@ -271,27 +265,22 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {multiline(draft,"New text","text")}
                         {position(draft)}
-                        Grid{column_definitions:"*,*",
-                            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Font size","size")}}
-                            Border{Grid.column:1,{input(draft,"Color (#RRGGBB)","color")}}
-                        }
-                        {named_button("pdf-add-text","Add text to page","text",enabled&&!string(draft,"text").trim().is_empty(),true,||command("pdf-add-text"))}
+                        {field_grid([input(draft,"Font size","size"),input(draft,"Color (#RRGGBB)","color")],2)}
+                        {panel_button("pdf-add-text","Add text to page","text",enabled&&!string(draft,"text").trim().is_empty(),true,||command("pdf-add-text"))}
                     }
                 }
                 {image_tools(state,enabled)}
                 Expander{name:"pdf-page-box-section",header:"Page boundaries",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {caption("Set insets from the original page box in PDF units. Cropping changes the visible page boundary.")}
-                        Grid{column_definitions:"*,*",row_definitions:"Auto,Auto",
-                            Border{margin:(0.0,0.0,6.0,8.0),{input(draft,"Left inset","cropLeft")}}
-                            Border{Grid.column:1,margin:(0.0,0.0,0.0,8.0),{input(draft,"Right inset","cropRight")}}
-                            Border{Grid.row:1,margin:(0.0,0.0,6.0,0.0),{input(draft,"Top inset","cropTop")}}
-                            Border{Grid.row:1,Grid.column:1,{input(draft,"Bottom inset","cropBottom")}}
-                        }
-                        WrapPanel{
-                            {named_button("pdf-crop-page","Apply page boundary","crop",enabled,true,||command("pdf-crop-page"))}
-                            {named_button("pdf-reset-crop","Reset boundary","refresh",enabled,false,||command("pdf-reset-crop"))}
-                        }
+                        {field_grid([
+                            input(draft,"Left inset","cropLeft"),input(draft,"Right inset","cropRight"),
+                            input(draft,"Top inset","cropTop"),input(draft,"Bottom inset","cropBottom")
+                        ],2)}
+                        {action_grid([
+                            panel_button("pdf-crop-page","Apply boundary","crop",enabled,true,||command("pdf-crop-page")),
+                            panel_button("pdf-reset-crop","Reset boundary","refresh",enabled,false,||command("pdf-reset-crop"))
+                        ],2)}
                     }
                 }
                 Expander{name:"pdf-metadata-section",header:"Document properties",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
@@ -299,14 +288,14 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                         {input(draft,"PDF title","metadataTitle")}
                         {input(draft,"Author","metadataAuthor")}
                         {input(draft,"Subject","metadataSubject")}
-                        {named_button("pdf-metadata","Apply properties","document",enabled,true,||command("pdf-metadata"))}
+                        {panel_button("pdf-metadata","Apply properties","document",enabled,true,||command("pdf-metadata"))}
                     }
                 }
                 Expander{name:"pdf-bookmarks-section",header:"Bookmarks",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {bookmarks}
                         {input(draft,"Bookmark title","bookmarkTitle")}
-                        {named_button("pdf-bookmark","Bookmark this page","add",enabled&&!string(draft,"bookmarkTitle").trim().is_empty(),false,||command("pdf-bookmark"))}
+                        {panel_button("pdf-bookmark","Bookmark this page","bookmark",enabled&&!string(draft,"bookmarkTitle").trim().is_empty(),false,||command("pdf-bookmark"))}
                     }
                 }
                 {caption("Apply changes as you work. Save & export creates the updated PDF, and Save project preserves the editable workspace.")}
@@ -490,7 +479,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
             {caption(if flag(field,"required"){ "Required field" }else{ "Optional field" })}
             Border{is_visible:!reason.is_empty(),{caption(reason)}}
             Border{is_enabled:editable,{field_value(field,draft)}}
-            {named_button("pdf-set-field","Apply field value","accept",editable,true,||command("pdf-set-field"))}
+            {panel_button("pdf-set-field","Apply field value","accept",editable,true,||command("pdf-set-field"))}
         }}
     }).unwrap_or(Element::Empty);
     rsx! {StackPanel{spacing:14.0,
@@ -522,12 +511,9 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                             {field("Initial field value","pdf-new-field-value",string(draft,"fieldValue"),|value|option("fieldValue",value))}
                         }
                         {position(draft)}
-                        Grid{column_definitions:"*,*",
-                            Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Width","fieldWidth")}}
-                            Border{Grid.column:1,{input(draft,"Height","fieldHeight")}}
-                        }
+                        {field_grid([input(draft,"Width","fieldWidth"),input(draft,"Height","fieldHeight")],2)}
                         Border{is_visible:selected.is_some(),{caption("Choose a unique name for the new field.")}}
-                        {named_button("pdf-add-field","Create field on this page","add",enabled&&!name.trim().is_empty()&&selected.is_none(),true,||command("pdf-add-field"))}
+                        {panel_button("pdf-add-field","Create field on this page","add",enabled&&!name.trim().is_empty()&&selected.is_none(),true,||command("pdf-add-field"))}
                     }
                 }
                 {caption("Apply field values before selecting another field. Export the PDF to save filled values and interactive fields.")}

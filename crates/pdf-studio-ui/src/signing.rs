@@ -138,12 +138,12 @@ fn connection(signing: &Value, available: bool) -> Element {
         })
         .collect::<Vec<_>>();
     rsx! {StackPanel{spacing:10.0,
-        {heading("DocuSign")}
+        {icon_heading("DocuSign","sign")}
         {caption(format!("{} · {}",if environment=="production"{"Production"}else{"Demo"},if connecting{"Connecting…"}else if connected{"Connected"}else{"Not connected"}))}
-        WrapPanel{item_spacing:8.0,line_spacing:8.0,
-            {named_button("signing-connect",if connected{"Reconnect"}else{"Connect account"},"files",available&&configured&&!connecting,!connected,||command("signing-connect"))}
-            Border{is_visible:connected,{named_button("signing-disconnect","Disconnect","close",available,false,||command("signing-disconnect"))}}
-        }
+        {action_grid([
+            panel_button("signing-connect",if connected{"Reconnect"}else{"Connect account"},"connect",available&&configured&&!connecting,!connected,||command("signing-connect")),
+            if connected{panel_button("signing-disconnect","Disconnect","disconnect",available,false,||command("signing-disconnect"))}else{Element::Empty}
+        ],2)}
         Border{is_visible:connected&&accounts.len()>1,
             StackPanel{spacing:5.0,
                 {caption("Signing account")}
@@ -165,7 +165,7 @@ fn connection(signing: &Value, available: bool) -> Element {
                 {caption("Enter your DocuSign application's public integration key. Account authorization opens with DocuSign.")}
                 {input(draft,"Integration key (client ID)","clientId")}
                 {select_field("Environment","signing-environment",&[("demo","Demo account"),("production","Production account")],draft["environment"].as_str().unwrap_or("demo"),|value|option("environment",value))}
-                {named_button("signing-configure","Save connection settings","settings",available&&!string(draft,"clientId").trim().is_empty(),false,||command("signing-configure"))}
+                {panel_button("signing-configure","Save connection settings","settings",available&&!string(draft,"clientId").trim().is_empty(),false,||command("signing-configure"))}
             }
         }
     }}
@@ -248,11 +248,11 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                         {input(draft,"Subject (optional)","subject")}
                         {multiline(draft,"Message (optional)","message")}
                         {composer::panel(&signing["composer"],available,has_pages)}
-                        {named_button("signing-draft","Create DocuSign draft","document",can_create,true,||command("signing-draft"))}
+                        {panel_button("signing-draft","Create DocuSign draft","sign",can_create,true,||command("signing-draft"))}
                     }
                 }
                 {section_header("Agreements","Choose an envelope to review its fields, track delivery or download the completed PDF.")}
-                {named_button("signing-refresh","Refresh envelopes","refresh",available,false,||command("signing-refresh"))}
+                {panel_button("signing-refresh","Refresh envelopes","refresh",available,false,||command("signing-refresh"))}
                 Border{is_visible:envelopes.is_empty(),{caption("No recent envelopes. Create a draft to begin.")}}
                 Border{is_visible:!envelopes.is_empty(),
                     {if choices.is_empty() { Element::Empty } else { combo_box().name("signing-envelope").automation_properties_name(Some("Envelope to manage".into()))
@@ -275,9 +275,9 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                         }},12.0)}
                         Border{is_visible:is_draft,
                             StackPanel{spacing:10.0,
-                                {heading("2. Prepare signing fields")}
+                                {icon_heading("2. Prepare signing fields","forms")}
                                 {caption("Open the agreement in DocuSign to place fields and review the signing order.")}
-                                {named_button("signing-prepare","Prepare signing fields","ink",available&&is_draft,false,||command("signing-prepare"))}
+                                {panel_button("signing-prepare","Prepare signing fields","forms",available&&is_draft,false,||command("signing-prepare"))}
                             }
                         }
                         Expander{name:"signing-recipients-section",header:"Envelope recipients",is_expanded:true,
@@ -285,7 +285,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                             StackPanel{spacing:12.0,margin:(0.0,10.0),
                                 {recipient_rows}
                                 Border{is_visible:recipients.is_empty(),{caption("Refresh this envelope to load its current recipients before sending.")}}
-                                {named_button("signing-review-refresh","Refresh current envelope","refresh",available&&envelope.is_some(),false,move ||{
+                                {panel_button("signing-review-refresh","Refresh current envelope","refresh",available&&envelope.is_some(),false,move ||{
                                     reviewed.set(None);
                                     dispatch(json!({"type":"signing-select","id":crate::snapshot().signing["selectedEnvelopeId"]}));
                                 })}
@@ -293,14 +293,14 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                         }
                         Border{is_visible:is_draft,
                             StackPanel{spacing:10.0,
-                                {heading("3. Review and send")}
+                                {icon_heading("3. Review and send","send")}
                                 {check_box().name("signing-review-confirmation")
                                     .automation_properties_name(Some("I reviewed these recipients and signing fields".into()))
                                     .min_height(44.0).is_enabled(available&&fingerprint.is_some()).is_checked(Some(accepted))
                                     .on_changed(ToggleButton::is_checked_property(),move |value|{
                                         reviewed.set(if value.unwrap_or(false){review_fingerprint(&crate::snapshot().signing)}else{None});
                                     }).child(text_block().text("I reviewed these recipients and signing fields.").text_wrapping(TextWrapping::Wrap)).into_element()}
-                                {named_button("signing-send","Send selected draft","arrow",can_send,true,move ||{
+                                {panel_button("signing-send","Send selected draft","send",can_send,true,move ||{
                                     let current=crate::snapshot();
                                     let acknowledgement=reviewed.get_untracked();
                                     if send_allowed(&current.signing,current.busy,acknowledgement.as_deref()) {
@@ -314,19 +314,21 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                                 })}
                             }
                         }
-                        WrapPanel{item_spacing:8.0,line_spacing:8.0,
-                            {named_button("signing-download","Download PDF","export",available&&envelope.is_some(),false,||command("signing-download"))}
-                            Border{is_visible:completed,{named_button("signing-certificate","Completion certificate","accept",available&&completed,false,||command("signing-certificate"))}}
-                        }
+                        {action_grid([
+                            panel_button("signing-download","Download PDF","export",available&&envelope.is_some(),false,||command("signing-download")),
+                            if completed{panel_button("signing-certificate","Completion certificate","certificate",available,false,||command("signing-certificate"))}else{Element::Empty}
+                        ],2)}
                         Expander{name:"signing-manage-section",header:"Manage delivery",is_visible:active,
                             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
-                                {named_button("signing-correct","Correct envelope","edit",available&&active,false,||command("signing-correct"))}
-                                {named_button("signing-resend","Resend notification","refresh",available&&active,false,||command("signing-resend"))}
+                                {action_grid([
+                                    panel_button("signing-correct","Correct envelope","edit",available&&active,false,||command("signing-correct")),
+                                    panel_button("signing-resend","Resend notification","send",available&&active,false,||command("signing-resend"))
+                                ],2)}
                                 {rule()}
                                 {multiline(draft,"Reason to void envelope","voidReason")}
                                 {caption("Voiding ends this signing request and notifies its recipients with your reason.")}
-                                {named_button("signing-void","Void selected envelope","close",available&&active&&!string(draft,"voidReason").trim().is_empty(),false,||command("signing-void"))}
+                                {panel_button("signing-void","Void selected envelope","close",available&&active&&!string(draft,"voidReason").trim().is_empty(),false,||command("signing-void"))}
                             }
                         }
                     }

@@ -318,6 +318,54 @@ try {
     }
     await scrollControlTo(name, 'inspector-scroll');
   }
+  async function verifyPanelButton(name, containerName = 'inspector-scroll') {
+    await scrollControlTo(name, containerName);
+    const target = await controlBounds(name);
+    const elements = await page.evaluate(layoutExpression);
+    const viewport = elements.find((element) => element.name === containerName);
+    assert(
+      target.width >= 44 && target.height >= 44,
+      `${name}: action is smaller than a 44-pixel touch target`,
+    );
+    assert(
+      viewport &&
+        target.x >= viewport.x - 1 &&
+        target.x + target.width <= viewport.x + viewport.width + 1,
+      `${name}: action overflows its scroll viewport: ${JSON.stringify({ target, viewport })}`,
+    );
+    assert(target.icons?.length > 0, `${name}: action has no arranged native icon`);
+    for (const icon of target.icons)
+      assert(
+        icon.width >= 16 &&
+          icon.height >= 16 &&
+          icon.x >= target.x - 1 &&
+          icon.y >= target.y - 1 &&
+          icon.x + icon.width <= target.x + target.width + 1 &&
+          icon.y + icon.height <= target.y + target.height + 1,
+        `${name}: native icon is clipped or too small: ${JSON.stringify({ target, icon })}`,
+      );
+    return target;
+  }
+  async function verifyActionRow(leftName, rightName, containerName = 'inspector-scroll') {
+    await verifyPanelButton(leftName, containerName);
+    await verifyPanelButton(rightName, containerName);
+    const left = await controlBounds(leftName);
+    const right = await controlBounds(rightName);
+    const gap = right.x - left.x - left.width;
+    assert(
+      Math.abs(left.y - right.y) <= 1 &&
+        Math.abs(left.height - right.height) <= 1 &&
+        Math.abs(left.width - right.width) <= 1 &&
+        gap >= 7 &&
+        gap <= 9,
+      `Actions are not an aligned, equal-width row: ${JSON.stringify({ left, right, gap })}`,
+    );
+    viewportReport.push({
+      label: `Aligned actions: ${leftName} / ${rightName}`,
+      workspace: await workspace(),
+      actions: { left, right, gap },
+    });
+  }
   async function imageRect() {
     await page.waitFor(
       'globalThis.pdfStudio?.studioImageBounds && JSON.parse(globalThis.pdfStudio.studioImageBounds())?.width>100',
@@ -396,6 +444,28 @@ try {
     'ok  Fluent navigation, destination-scoped chrome and session-preserved desktop collapse',
   );
 
+  // Common document entry points stay in the first viewport on small phones.
+  // Check actual retained-control geometry before scrolling the Home surface.
+  for (const viewport of [
+    { name: 'phone-start', width: 320, height: 568 },
+    { name: 'mobile-start', width: 390, height: 844 },
+    { name: 'desktop-start', width: 1280, height: 900 },
+  ]) {
+    await page.resize(viewport.width, viewport.height);
+    await page.waitFor(
+      `${workspaceExpression}.width===${viewport.width} && ${workspaceExpression}.height===${viewport.height}`,
+      15_000,
+    );
+    for (const name of ['empty-import', 'empty-camera', 'open-project', 'home-files'])
+      await controlBounds(name);
+    await verifyActionRow('empty-import', 'empty-camera', 'home-scroll');
+    await recordLayout(`${viewport.name}: first-viewport entry points`);
+    await captureSettled(`tmp/${viewport.name}-editor.png`);
+  }
+  console.log(
+    'ok  compact Home entry points, aligned actions and native icons on phone and desktop',
+  );
+
   await scrollControlTo('sample', 'home-scroll');
   await click('sample');
   const imported = await settled('s.pages.length===1 && !!s.selectedId');
@@ -412,6 +482,7 @@ try {
   );
   await click('document-actions');
   await expectPanel('document');
+  await verifyActionRow('document-import', 'document-camera');
   await scrollInspectorTo('document-save');
   assert(
     (await accessibleState('document-save', false)).label === 'Save project',
@@ -904,6 +975,21 @@ try {
   );
   console.log('ok  opening the same saved project returns from Files to its unchanged document');
 
+  await navigate('home');
+  const savedProjectAction = `home-project-${workspaceItem.id}`;
+  await scrollControlTo(savedProjectAction, 'home-scroll');
+  await controlBounds(savedProjectAction);
+  await click(savedProjectAction);
+  await settled(
+    `s.pages.length===2 && s.selectedId===${JSON.stringify(workspaceRestored.selectedId)}`,
+  );
+  await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+  assert(
+    documentIdentity(await state()) === beforeSameProject,
+    'Opening a genuine saved project from Home changed document content or identities',
+  );
+  console.log('ok  Home opens a real saved Browser workspace project without changing its content');
+
   // Multipage layouts reuse the retained editable canvas. Exercise the actual
   // controls, page hit testing, bounded preview bridge and reversible drawers.
   const multipageDocument = documentIdentity(await state());
@@ -1084,6 +1170,7 @@ try {
       `${viewport.name}: resizing lost the selected task or pane intent`,
     );
     await documentIntact(viewport.name);
+    await verifyActionRow('auto-crop', 'auto-enhance');
     if (!touch) await captureSettled(`tmp/${viewport.name}-editor.png`);
     await closePanel(touch);
     const canvas = await controlBounds('document-canvas');
@@ -1112,6 +1199,8 @@ try {
       }
 
       await openTask('annotate', true);
+      await verifyActionRow('annotation-quick-note', 'annotation-quick-highlight');
+      await verifyActionRow('annotation-quick-ink', 'annotation-quick-select');
       for (const name of [
         'annotation-tool',
         'annotation-quick-note',
@@ -1169,12 +1258,13 @@ try {
 
       await tap('task-view');
       await expectPanel('view');
-      await scrollInspectorTo('view-layout-single');
-      await controlBounds('view-layout-single');
+      await verifyActionRow('view-layout-single', 'view-layout-continuous');
+      await verifyActionRow('view-layout-facing', 'view-layout-grid');
       await closePanel(true);
 
       await tap('task-comments');
       await expectPanel('comments');
+      await verifyActionRow('comments-import', 'comments-export');
       await scrollInspectorTo('comments-export');
       await controlBounds('comments-export');
       await recordLayout(`${viewport.name}: comments pane`);
@@ -1196,10 +1286,11 @@ try {
 
       await navigate('export', true);
       await expectPanel('export');
+      await verifyPanelButton('export-panel');
+      await verifyActionRow('export-selected', 'export-png');
       await scrollInspectorTo('export-panel');
       await controlBounds('export-panel');
-      await scrollInspectorTo('save-project');
-      await controlBounds('save-project');
+      await verifyActionRow('save-project', 'open-project');
       await closePanel(true);
 
       await tap('task-tools');
@@ -1251,6 +1342,7 @@ try {
       await recordLayout(`${viewport.name}: annotation pane`);
       await navigate('comments');
       await expectPanel('comments');
+      await verifyActionRow('comments-import', 'comments-export');
       await scrollInspectorTo('comments-export');
       await controlBounds('comments-export');
       assert(
@@ -1438,6 +1530,7 @@ try {
   await editText('pdf-fieldValue', 'Ada Lovelace');
   await settled("s.pdfEditing.draft.fieldValue==='Ada Lovelace'");
   await scrollInspectorTo('pdf-set-field');
+  await verifyPanelButton('pdf-set-field');
   await click('pdf-set-field');
   await settled(
     "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
@@ -1654,6 +1747,11 @@ try {
       assert(control.height >= 44, `${viewport.name}: ${target} is not a touch-sized control`);
       await recordLayout(`${viewport.name}: ${destination}`);
       await captureSettled(`tmp/${viewport.name}-${destination}-editor.png`);
+      if (destination === 'edit') {
+        await scrollInspectorTo('pdf-page-box-section');
+        await (viewport.touch ? tap : click)('pdf-page-box-section');
+        await verifyActionRow('pdf-crop-page', 'pdf-reset-crop');
+      }
       if (destination === 'sign') {
         await scrollInspectorTo('signing-connect');
         await accessibleState('signing-connect', true);
@@ -1693,6 +1791,7 @@ try {
   try {
     await navigate('sign');
     await expectPanel('sign');
+    await verifyActionRow('signing-recipient-add', 'signing-recipient-remove');
     await scrollInspectorTo('signing-compose-fields');
     await click('signing-compose-fields');
     const valueControl = `signing-compose-field-${signingFixture.id}-value`;

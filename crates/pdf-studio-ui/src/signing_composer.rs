@@ -100,13 +100,12 @@ fn field_editor(recipient_id: &str, value: &Value) -> Element {
     let editable = matches!(kind, "text" | "company" | "title");
     let id = string(value, "id");
     let recipient = recipient_id.to_owned();
-    let remove_recipient = recipient.clone();
-    let remove_id = id.clone();
     rsx! {StackPanel{spacing:10.0,
         {field_choice(recipient_id,value,"Field type","kind",FIELD_KINDS)}
         {field_input(recipient_id,value,"Field label (optional)","label")}
         Border{is_visible:variable,
             {check_box().name(format!("signing-compose-field-{id}-required"))
+                .automation_properties_name(Some("Required signing field".into()))
                 .min_height(44.0).is_checked(Some(flag(value,"required")))
                 .on_changed(ToggleButton::is_checked_property(),move |checked|
                     field_option(&recipient,&id,"required",json!(checked.unwrap_or(false))))
@@ -116,28 +115,32 @@ fn field_editor(recipient_id: &str, value: &Value) -> Element {
         Border{is_visible:page_placement,StackPanel{spacing:8.0,
             {caption("Positions are in PDF points (72 per inch), from the top-left of the exported page.")}
             {field_input(recipient_id,value,"Page number","page")}
-            {field_input(recipient_id,value,"X position","x")}
-            {field_input(recipient_id,value,"Y position","y")}
+            {field_grid([
+                field_input(recipient_id,value,"X position","x"),
+                field_input(recipient_id,value,"Y position","y")
+            ],2)}
             Expander{header:"Field size",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:8.0,margin:(0.0,8.0),
-                    {field_input(recipient_id,value,"Width (optional)","width")}
-                    {field_input(recipient_id,value,"Height (optional)","height")}
+                    {field_grid([
+                        field_input(recipient_id,value,"Width (optional)","width"),
+                        field_input(recipient_id,value,"Height (optional)","height")
+                    ],2)}
                 }
             }
         }}
         Border{is_visible:!page_placement,StackPanel{spacing:8.0,
             {caption("The anchor must exist as searchable PDF text. Offsets are in PDF points; negative values move left or up.")}
             {field_input(recipient_id,value,"Anchor text","anchor")}
-            {field_input(recipient_id,value,"Horizontal offset","xOffset")}
-            {field_input(recipient_id,value,"Vertical offset","yOffset")}
+            {field_grid([
+                field_input(recipient_id,value,"Horizontal offset","xOffset"),
+                field_input(recipient_id,value,"Vertical offset","yOffset")
+            ],2)}
         }}
         {if editable {
             field_input(recipient_id,value,"Initial value (optional)","value")
         } else if kind=="checkbox" {
             field_choice(recipient_id,value,"Initial selection","value",&[("","Provider default"),("true","Checked"),("false","Unchecked")])
         } else { Element::Empty }}
-        {named_button("signing-field-remove","Remove field","delete",true,false,move ||
-            dispatch(json!({"type":"signing-field-remove","recipientId":remove_recipient,"id":remove_id})))}
     }}
 }
 
@@ -146,6 +149,8 @@ fn fields(composer: &Value, recipient: &Value, available: bool, has_pages: bool)
     let selected = fields
         .iter()
         .position(|field| field["id"] == composer["selectedFieldId"]);
+    let remove_id = selected.map(|index| string(&fields[index], "id"));
+    let remove_recipient = string(recipient, "recipientId");
     let ids = fields
         .iter()
         .map(|field| string(field, "id"))
@@ -179,7 +184,6 @@ fn fields(composer: &Value, recipient: &Value, available: bool, has_pages: bool)
         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
             {caption("Add fields here or place them visually in DocuSign after creating the draft. Review final placement before sending.")}
-            {named_button("signing-field-add","Add signing field","add",available&&has_pages,false,||command("signing-field-add"))}
             {if choices.is_empty(){Element::Empty}else{combo_box().name("signing-compose-field").automation_properties_name(Some("Signing field to edit".into()))
                 .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).selected_index(selected.map_or(-1,|index|index as i32))
                 .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -189,6 +193,14 @@ fn fields(composer: &Value, recipient: &Value, available: bool, has_pages: bool)
                         }
                     }
                 }).children(choices).into_element()}}
+            {action_grid([
+                panel_button("signing-field-add","Add field","add",available&&has_pages,false,||command("signing-field-add")),
+                panel_button("signing-field-remove","Remove field","delete",available&&remove_id.is_some(),false,move ||{
+                    if let Some(id)=&remove_id{
+                        dispatch(json!({"type":"signing-field-remove","recipientId":remove_recipient,"id":id}));
+                    }
+                })
+            ],2)}
             {selected.map_or(Element::Empty,|index|field_editor(&string(recipient,"recipientId"),&fields[index]))}
         }
     }}
@@ -199,6 +211,7 @@ pub(super) fn panel(composer: &Value, available: bool, has_pages: bool) -> Eleme
     let selected = recipients
         .iter()
         .position(|recipient| recipient["recipientId"] == composer["selectedRecipientId"]);
+    let remove_id = selected.map(|index| string(&recipients[index], "recipientId"));
     let ids = recipients
         .iter()
         .map(|recipient| string(recipient, "recipientId"))
@@ -224,7 +237,6 @@ pub(super) fn panel(composer: &Value, available: bool, has_pages: bool) -> Eleme
     let editor = selected.map_or(Element::Empty,|index| {
         let recipient=&recipients[index];
         let id=string(recipient,"recipientId");
-        let remove_id=id.clone();
         rsx! {StackPanel{spacing:10.0,
             {recipient_input(recipient,"Recipient name","name")}
             {recipient_input(recipient,"Recipient email","email")}
@@ -232,11 +244,10 @@ pub(super) fn panel(composer: &Value, available: bool, has_pages: bool) -> Eleme
             {recipient_input(recipient,"Signing order","routingOrder")}
             {caption("Recipients with the same order act in parallel. Higher orders follow after earlier recipients finish.")}
             Border{is_visible:recipient["role"].as_str()==Some("signer"),{fields(composer,recipient,available,has_pages)}}
-            {named_button("signing-recipient-remove","Remove recipient","delete",available&&recipients.len()>1,false,move ||dispatch(json!({"type":"signing-recipient-remove","id":remove_id})))}
         }}
     });
     rsx! {StackPanel{spacing:10.0,is_enabled:available,
-        {heading(format!("Recipients ({})",recipients.len()))}
+        {icon_heading(format!("Recipients ({})",recipients.len()),"comments")}
         {if choices.is_empty(){Element::Empty}else{combo_box().name("signing-compose-recipient").automation_properties_name(Some("Recipient to edit".into()))
             .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).selected_index(selected.map_or(-1,|index|index as i32))
             .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -246,7 +257,14 @@ pub(super) fn panel(composer: &Value, available: bool, has_pages: bool) -> Eleme
                     }
                 }
             }).children(choices).into_element()}}
-        {named_button("signing-recipient-add","Add recipient","add",available,false,||command("signing-recipient-add"))}
+        {action_grid([
+            panel_button("signing-recipient-add","Add recipient","add",available,false,||command("signing-recipient-add")),
+            panel_button("signing-recipient-remove","Remove recipient","delete",available&&recipients.len()>1&&remove_id.is_some(),false,move ||{
+                if let Some(id)=&remove_id{
+                    dispatch(json!({"type":"signing-recipient-remove","id":id}));
+                }
+            })
+        ],2)}
         {editor}
         Border{is_visible:!flag(composer,"canCreate"),
             TextBlock{text:string(composer,"validation"),text_wrapping:TextWrapping::Wrap}
