@@ -220,6 +220,8 @@ pub struct StorageProvider {
     pub mode: String,
     pub capabilities: StorageCapabilities,
     pub message: String,
+    pub client_id: String,
+    pub tenant: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]

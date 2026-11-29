@@ -1,6 +1,6 @@
 //! Small composable controls; colors and control templates come from WinUI resources.
 
-use crate::{command, dispatch, icons};
+use crate::{command, design, dispatch, icons};
 use ferroui_base::layout::{HorizontalAlignment, Orientation, VerticalAlignment};
 use ferroui_base::media::{FontWeight, TextWrapping};
 use ferroui_base::BoxedValue;
@@ -13,7 +13,7 @@ use std::rc::Rc;
 pub fn caption(text: impl Into<String>) -> Element {
     text_block()
         .text(text.into())
-        .font_size(12.0)
+        .font_size(design::CAPTION_SIZE)
         .dynamic_resource(
             TextBlock::foreground_property(),
             "TextFillColorSecondaryBrush",
@@ -28,7 +28,7 @@ pub fn selection_caption(text: impl Into<String>, selected: bool) -> Element {
     if selected {
         text_block()
             .text(text.into())
-            .font_size(12.0)
+            .font_size(design::CAPTION_SIZE)
             .text_wrapping(TextWrapping::Wrap)
             .into_element()
     } else {
@@ -39,8 +39,60 @@ pub fn selection_caption(text: impl Into<String>, selected: bool) -> Element {
 pub fn heading(text: impl Into<String>) -> Element {
     text_block()
         .text(text.into())
-        .font_size(14.0)
+        .font_size(design::SECTION_TITLE_SIZE)
         .font_weight(FontWeight::SemiBold)
+        .text_wrapping(TextWrapping::Wrap)
+        .into_element()
+}
+
+pub fn page_header(title: impl Into<String>, description: impl Into<String>) -> Element {
+    stack_panel()
+        .spacing(6.0)
+        .children([
+            text_block()
+                .text(title.into())
+                .font_size(design::PAGE_TITLE_SIZE)
+                .font_weight(FontWeight::SemiBold)
+                .text_wrapping(TextWrapping::Wrap)
+                .into_element(),
+            caption(description),
+        ])
+        .into_element()
+}
+
+pub fn section_header(title: impl Into<String>, description: impl Into<String>) -> Element {
+    stack_panel()
+        .spacing(4.0)
+        .children([heading(title), caption(description)])
+        .into_element()
+}
+
+/// A native button with a consistent, wrapping workflow summary. Width excludes
+/// the six-pixel outer margin on each side, which keeps WrapPanel gutters even.
+pub fn workflow_card(
+    name: impl Into<String>,
+    title: impl Into<String>,
+    description: impl Into<String>,
+    icon: &str,
+    width: f64,
+    on_click: impl Fn() + 'static,
+) -> Element {
+    let title = title.into();
+    button()
+        .name(name.into())
+        .automation_properties_name(Some(title.clone()))
+        .width(width)
+        .min_height(120.0)
+        .margin(6.0)
+        .padding(16.0)
+        .horizontal_content_alignment(HorizontalAlignment::Stretch)
+        .vertical_content_alignment(VerticalAlignment::Top)
+        .on_click(move |_| on_click())
+        .child(stack_panel().spacing(design::ITEM_GAP).children([
+            icons::icon(icon, 22.0),
+            heading(title),
+            caption(description),
+        ]))
         .into_element()
 }
 
@@ -76,7 +128,10 @@ pub fn button_content(label: impl Into<String>, icon: &str) -> Element {
         .vertical_alignment(VerticalAlignment::Center)
         .children([
             icons::icon(icon, 18.0),
-            text_block().text(label.into()).into_element(),
+            text_block()
+                .text(label.into())
+                .font_size(design::BODY_SIZE)
+                .into_element(),
         ])
         .into_element()
 }
@@ -95,7 +150,7 @@ pub fn named_button(
         .automation_properties_name(Some(label.clone()))
         .tool_tip_tip(Some(Rc::new(label.clone()) as BoxedValue))
         .class(if selected { "accent" } else { "" })
-        .min_height(44.0)
+        .min_height(design::CONTROL_MIN)
         .is_enabled(enabled)
         .on_click(move |_| on_click())
         .child(button_content(label, icon))
@@ -116,8 +171,8 @@ pub fn compact_button(
         .automation_properties_name(Some(label.clone()))
         .tool_tip_tip(Some(Rc::new(label) as BoxedValue))
         .class(if selected { "accent" } else { "" })
-        .width(44.0)
-        .height(44.0)
+        .width(design::CONTROL_MIN)
+        .height(design::CONTROL_MIN)
         .is_enabled(enabled)
         .on_click(move |_| on_click())
         .child(icons::icon(icon, 18.0))
@@ -153,7 +208,7 @@ pub fn field(
                 .name(name.into())
                 .automation_properties_name(Some(label.into()))
                 .text(value.into())
-                .min_height(44.0)
+                .min_height(design::CONTROL_MIN)
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .on_changed(TextBox::text_property(), move |value| {
                     on_change(value.as_deref().unwrap_or_default())
@@ -180,7 +235,7 @@ pub fn select_field(
             caption(label),
             combo_box()
                 .name(name.into())
-                .min_height(44.0)
+                .min_height(design::CONTROL_MIN)
                 .automation_properties_name(Some(label.into()))
                 .horizontal_alignment(HorizontalAlignment::Stretch)
                 .selected_index(index)

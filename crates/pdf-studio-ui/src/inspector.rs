@@ -189,14 +189,15 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
 }
 
 pub fn ocr_panel(state: &UiSnapshot) -> Element {
-    rsx! {StackPanel{spacing:10.0,
-        {caption("Recognize searchable text from the processed page.")}
+    rsx! {StackPanel{spacing:16.0,
+        {section_header("Recognize this page","Choose a language, then turn the processed page into searchable text.")}
         {select_field("OCR language","ocr-option-language",&[("eng","English"),("pol","Polish"),("eng+pol","English + Polish")],&state.ocr_language,
             |value|dispatch(json!({"type":"ocr-option","key":"language","value":value})))}
-        {action("Recognize text","ocr",state.selected_id.is_some()&&!state.busy)}
+        {named_button("ocr","Recognize text","ocr",state.selected_id.is_some()&&!state.busy,true,||command("ocr"))}
+        Border{is_visible:!state.ocr_text.is_empty(),{section_header("Recognized text","Review the result before copying or exporting it.")}}
         TextBox{name:"ocr-text",text:state.ocr_text.clone(),is_read_only:true,accepts_return:true,
             min_height:100.0,max_height:220.0,text_wrapping:TextWrapping::Wrap,is_visible:!state.ocr_text.is_empty()}
-        {action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}
+        Border{is_visible:!state.ocr_text.is_empty(),{action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}}
     }}
 }
 
@@ -224,8 +225,9 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
     let available = !state.busy;
     let has_pages = !state.pages.is_empty();
     rsx! {
-        StackPanel { spacing: 13.0,
-            {caption(format!("{} pages · {} · {} DPI",state.pages.len(),state.export.paper,state.export.dpi as u32))}
+        StackPanel { spacing: 16.0,
+            {section_header("PDF document","Export your current edits and annotations to a PDF you can share.")}
+            {caption(format!("{} pages · {}",state.pages.len(),if state.export.paper=="original"{"Original page sizes".to_string()}else{format!("{} · {} DPI",state.export.paper,state.export.dpi as u32)}))}
             Button { name: "export-panel", class: "accent", min_height:44.0,is_enabled: has_pages && available,
                 on_click: |_| command("export"), {button_content("Export PDF","export")} }
             WrapPanel{
@@ -233,9 +235,18 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                 {action("Page as PNG", "export-png", state.selected_id.is_some() && available)}
             }
             {rule()}
+            {section_header("Editable project","Keep original sources, page order, adjustments and annotations so you can continue later.")}
+            WrapPanel{
+                {action("Save project", "save-project", has_pages && available)}
+                {action("Open project", "open-project", available)}
+            }
+            {caption("Project files use the .pdfstudio extension. Use Files to save to this browser or connected storage.")}
+            Expander{name:"export-options",header:"PDF export options",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+              StackPanel{spacing:16.0,margin:(0.0,12.0),
             {heading("Page setup")}
-            {choice("Page size","export-option","paper",&[("A4","A4 · 210 × 297 mm"),("Letter","US Letter"),("Legal","US Legal"),("A5","A5"),("A3","A3"),("original","Match image")],&state.export.paper)}
+            {choice("Page size","export-option","paper",&[("A4","A4 · 210 × 297 mm"),("Letter","US Letter"),("Legal","US Legal"),("A5","A5"),("A3","A3"),("original","Original page size")],&state.export.paper)}
             {choice("Orientation","export-option","orientation",&[("auto","Automatic"),("portrait","Portrait"),("landscape","Landscape")],&state.export.orientation)}
+            {caption("Keep original page sizes for an existing PDF, or choose a paper format to lay out your pages for printing.")}
             Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-page-group",header:"Margins & page numbers",is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {export_slider("Page margins (mm)","margins",state.export.margins,0.0,30.0)}
@@ -270,12 +281,7 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                 }
             }
             {caption("Export uses your processed pages, crop and document settings.")}
-            {rule()}
-            {heading("Editable project")}
-            {caption("Save originals, page order, crops, adjustments, and annotations together to continue later.")}
-            WrapPanel{
-                {action("Save project", "save-project", available)}
-                {action("Open project", "open-project", available)}
+              }
             }
         }
     }

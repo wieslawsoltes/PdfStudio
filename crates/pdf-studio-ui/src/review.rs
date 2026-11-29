@@ -8,7 +8,10 @@ use crate::{
 use ferroui_base::input::Key;
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::{TextTrimming, TextWrapping};
-use ferroui_controls::{primitives::ToggleButton, Button, TextBox};
+use ferroui_controls::{
+    primitives::{SelectingItemsControl, ToggleButton},
+    Button, TextBox,
+};
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
 use std::{cell::Cell, rc::Rc};
@@ -117,6 +120,72 @@ pub fn tool_catalog(state: &UiSnapshot) -> Element {
         {group("Text markup",&["highlight","underline","strikeout","squiggly"])}
         {group("Drawing",&["ink","line","arrow","rectangle","ellipse","polygon","polyline"])}
         {group("Stamps & redaction",&["stamp","redact"])}
+    }}
+}
+
+fn tool_picker(state: &UiSnapshot, enabled: bool) -> Element {
+    let active = if selected(state).is_some() {
+        "select"
+    } else {
+        state.tool.as_str()
+    };
+    let index = TOOLS
+        .iter()
+        .position(|(kind, _)| *kind == active)
+        .map_or(0, |index| index + 1);
+    let choices = std::iter::once(("select", "Select annotations"))
+        .chain(TOOLS.iter().copied())
+        .map(|(kind, label)| {
+            combo_box_item()
+                .child(button_content(label, kind))
+                .into_element()
+        })
+        .collect::<Vec<_>>();
+    let quick = [("note", "Note"), ("highlight", "Highlight"), ("ink", "Ink")]
+        .into_iter()
+        .map(|(kind, label)| {
+            border()
+                .margin((0.0, 0.0, 4.0, 4.0))
+                .child(named_button(
+                    format!("annotation-quick-{kind}"),
+                    label,
+                    kind,
+                    enabled,
+                    active == kind,
+                    move || dispatch(json!({"type":"tool","tool":kind})),
+                ))
+                .into_element()
+        })
+        .collect::<Vec<_>>();
+    rsx! {StackPanel{spacing:12.0,
+        {section_header("Markup tools","Choose a tool, then work directly on the page.")}
+        {combo_box().name("annotation-tool").automation_properties_name(Some("Annotation tool".into()))
+            .horizontal_alignment(HorizontalAlignment::Stretch).min_height(44.0).is_enabled(enabled)
+            .selected_index(index as i32)
+            .on_changed(SelectingItemsControl::selected_index_property(),|index| {
+                let kind = if *index == 0 { Some("select") } else {
+                    usize::try_from(*index - 1).ok().and_then(|index|TOOLS.get(index).map(|(kind,_)|*kind))
+                };
+                if let Some(kind) = kind {
+                    let current = crate::snapshot();
+                    let active = if selected(&current).is_some() {
+                        "select"
+                    } else {
+                        current.tool.as_str()
+                    };
+                    if active != kind {
+                        dispatch(json!({"type":"tool","tool":kind}));
+                    }
+                }
+            }).children(choices).into_element()}
+        WrapPanel{{quick}}
+        Expander{name:"annotation-tool-catalog",header:"All drawing and markup tools",
+            horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            StackPanel{spacing:12.0,margin:(0.0,12.0),{tool_catalog(state)}}
+        }
+        {caption(if matches!(state.tool.as_str(),"polygon"|"polyline") {
+            "Click to add vertices. Double-click or press Enter to finish; Escape cancels."
+        } else { "Notes, text and stamps use a click. Other tools use a drag. Select an existing mark to edit its properties." })}
     }}
 }
 
@@ -252,15 +321,9 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
     };
     let stamp = picked.map_or(state.annotation_stamp.clone(), |a| a.text.clone());
     let stamp_id = id.clone();
-    let catalog = rsx! {StackPanel{spacing:10.0,
-        {tool_catalog(state)}
-        {caption(if matches!(state.tool.as_str(),"polygon"|"polyline") {
-            "Click to add vertices. Double-click or press Enter to finish; Escape cancels."
-        } else { "Notes, text and stamps use a click. Other tools use a drag." })}
-    }};
     rsx! {
-        StackPanel { spacing:14.0,
-            {if picked.is_none(){catalog.clone()}else{Element::Empty}}
+        StackPanel { spacing:16.0,
+            {if picked.is_none(){tool_picker(state,can_edit)}else{Element::Empty}}
             {if picked.is_none(){rule()}else{Element::Empty}}
             {selection_actions}
             StackPanel { spacing:10.0,is_enabled:editable,
@@ -307,10 +370,18 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {caption("Redactions remove covered content in exported PDFs and images. Editable projects retain source originals.")}
             }
             {rule()}
-            {named_button("annotation-deselect","Clear selection","select",selected_id.is_some(),false,||dispatch(json!({"type":"annotation-select","id":null})))}
-            {action("Clear all page annotations","remove-annotations",can_edit&&!state.annotations.is_empty())}
+            Border{is_visible:selected_id.is_some(),
+                {named_button("annotation-deselect","Clear selection","select",selected_id.is_some(),false,||dispatch(json!({"type":"annotation-select","id":null})))}
+            }
+            Expander{name:"annotation-page-actions",header:"Page annotation actions",is_visible:!state.annotations.is_empty(),
+                horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                StackPanel{spacing:12.0,margin:(0.0,12.0),
+                    {caption("These actions apply to every annotation on the current page.")}
+                    {action("Clear page annotations","remove-annotations",can_edit&&!state.annotations.is_empty())}
+                }
+            }
             {if picked.is_some(){rule()}else{Element::Empty}}
-            {if picked.is_some(){catalog}else{Element::Empty}}
+            {if picked.is_some(){tool_picker(state,can_edit)}else{Element::Empty}}
         }
     }
 }

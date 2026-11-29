@@ -230,14 +230,17 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
             Border{is_visible:recipient["role"].as_str()==Some("signers"),{caption(format!("{field_count} signing fields · Review final placement in DocuSign"))}}
         }}
     }).collect::<Vec<_>>();
-    rsx! {StackPanel{spacing:14.0,
-        {caption("Create an agreement, prepare signing fields, and send it through DocuSign.")}
-        {connection(&signing,available)}
+    rsx! {StackPanel{spacing:16.0,
+        {section_header("Request signatures","Prepare your document and recipients, review the signing fields, then send through DocuSign.")}
+        Expander{name:"signing-account-section",header:if connected{"DocuSign account · Connected"}else{"Connect your DocuSign account"},is_expanded:!connected,
+            horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            StackPanel{spacing:12.0,margin:(0.0,12.0),{connection(&signing,available)}}
+        }
         Border{is_visible:!string(&signing,"status").is_empty(),{caption(string(&signing,"status"))}}
         Border{is_visible:connected,
             StackPanel{spacing:14.0,
                 {rule()}
-                Expander{name:"signing-create-section",header:"1. Create an envelope",is_expanded:envelopes.is_empty(),
+                Expander{name:"signing-create-section",header:"1. Prepare an agreement",is_expanded:envelopes.is_empty(),
                     horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
                         {caption("Attach the current PDF, choose recipients and their signing order, then create a draft for review.")}
@@ -248,7 +251,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                         {named_button("signing-draft","Create DocuSign draft","document",can_create,true,||command("signing-draft"))}
                     }
                 }
-                {heading("Your envelopes")}
+                {section_header("Agreements","Choose an envelope to review its fields, track delivery or download the completed PDF.")}
                 {named_button("signing-refresh","Refresh envelopes","refresh",available,false,||command("signing-refresh"))}
                 Border{is_visible:envelopes.is_empty(),{caption("No recent envelopes. Create a draft to begin.")}}
                 Border{is_visible:!envelopes.is_empty(),

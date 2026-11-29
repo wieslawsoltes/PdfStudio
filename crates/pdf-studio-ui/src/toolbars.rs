@@ -12,18 +12,6 @@ use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
 use serde_json::json;
 
-fn mode_toggle(name: &'static str, state: &UiSnapshot) -> Element {
-    let advanced = state.workspace_mode == "advanced";
-    named_button(
-        name,
-        if advanced { "Advanced" } else { "Guided" },
-        if advanced { "adjust" } else { "auto-prepare" },
-        !state.busy,
-        advanced,
-        move || dispatch(json!({"type":"ui-mode","value":if advanced{"guided"}else{"advanced"}})),
-    )
-}
-
 fn tool_button(kind: &'static str, label: &'static str, state: &UiSnapshot) -> Element {
     compact_button(
         format!("tool-{kind}"),
@@ -35,7 +23,12 @@ fn tool_button(kind: &'static str, label: &'static str, state: &UiSnapshot) -> E
     )
 }
 
-pub fn header(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Workspace>) -> Element {
+pub fn header(
+    state: &UiSnapshot,
+    layout: AdaptiveLayout,
+    workspace: Signal<Workspace>,
+    destination: Destination,
+) -> Element {
     let current = workspace.get();
     let navigation = if current.focus {
         compact_button(
@@ -49,98 +42,66 @@ pub fn header(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Work
     } else {
         compact_button(
             "toggle-navigation",
-            "Navigation",
+            if layout.navigation_expanded() {
+                "Collapse navigation"
+            } else {
+                "Open navigation"
+            },
             "menu",
             true,
             current.navigation_open,
-            move || workspace.update(|w| w.navigation_open = !w.navigation_open),
+            move || workspace.update(|w| w.toggle_navigation(layout)),
         )
     };
-    let title = if layout.phone && (state.pages.is_empty() || state.camera_open) {
-        text_block()
-            .text(if state.camera_open {
-                "Camera scan"
-            } else {
-                "Pdf Studio"
-            })
-            .font_size(16.0)
-            .font_weight(FontWeight::SemiBold)
-            .vertical_alignment(VerticalAlignment::Center)
-            .text_trimming(<dyn TextTrimming>::character_ellipsis())
-            .into_element()
-    } else if layout.phone {
-        button().name("document-actions").automation_properties_name(Some(format!("Document actions: {}",state.title)))
-            .min_height(44.0).min_width(0.0).padding((8.0,4.0))
+    let document = destination == Destination::Document && !state.camera_open;
+    let title = if document {
+        button().name("document-actions")
+            .automation_properties_name(Some(format!("Document actions: {}",state.title)))
+            .min_height(44.0).min_width(0.0).padding((12.0,4.0))
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .on_click(move |_|workspace.update(|w|w.open(Pane::Document)))
-            .child(rsx! {Grid{column_definitions:"*,20",
-                TextBlock{text:state.title.clone(),font_weight:FontWeight::SemiBold,
+            .child(rsx! {Grid{column_definitions:"*,20",column_spacing:8.0,
+                TextBlock{name:"document-title",text:state.title.clone(),font_size:16.0,font_weight:FontWeight::SemiBold,
                     text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
                 Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,{icons::icon("more",18.0)}}
             }}).into_element()
     } else {
-        text_box()
-            .name("document-title")
-            .automation_properties_name(Some("Document title".into()))
-            .text(state.title.clone())
-            .min_height(44.0)
-            .min_width(0.0)
-            .horizontal_alignment(HorizontalAlignment::Stretch)
-            .on_changed(TextBox::text_property(), |value| {
-                dispatch(json!({"type":"rename-document","value":value}))
+        text_block()
+            .text(if state.camera_open {
+                "Camera scan"
+            } else {
+                destination.title()
             })
+            .font_size(20.0)
+            .font_weight(FontWeight::SemiBold)
+            .vertical_alignment(VerticalAlignment::Center)
+            .text_trimming(<dyn TextTrimming>::character_ellipsis())
             .into_element()
     };
-    // Keep one Button and one key across empty, populated and destination states
-    // so native focus and the accessibility identity remain stable.
-    let export = button()
-        .name("export")
-        .key("header-export")
-        .automation_properties_name(Some("Export PDF".into()))
-        .class("accent")
-        .min_height(44.0)
-        .width(if layout.phone { 44.0 } else { 124.0 })
-        .is_enabled(!state.pages.is_empty() && !state.busy)
-        .on_click(|_| command("export"))
-        .child(if layout.phone {
-            icons::icon("export", 18.0)
-        } else {
-            button_content("Export PDF", "export")
-        })
-        .into_element();
-    rsx! {Grid{name:"document-header",height:layout.header_height,column_definitions:"44,Auto,*,Auto",margin:(6.0,0.0),
-        Border{vertical_alignment:VerticalAlignment::Center,{navigation}}
-        TextBlock{Grid.column:1,is_visible:layout.width>=1000.0,text:"Pdf Studio",font_size:17.0,font_weight:FontWeight::SemiBold,
-            margin:(12.0,0.0,16.0,0.0),vertical_alignment:VerticalAlignment::Center}
-        Border{Grid.column:2,margin:(6.0,0.0),vertical_alignment:VerticalAlignment::Center,{title}}
-        Border{Grid.column:3,vertical_alignment:VerticalAlignment::Center,{export}}
-    }}
-}
-
-pub fn commands(
-    state: &UiSnapshot,
-    layout: AdaptiveLayout,
-    _workspace: Signal<Workspace>,
-) -> Element {
-    let compact = layout.width < 900.0;
-    let can_open = !state.busy && !state.camera_open;
-    let item = |name: &'static str, label: &'static str, kind: &'static str, enabled: bool| {
-        if compact {
-            compact_button(name, label, kind, enabled, false, move || command(kind))
-        } else {
-            named_button(name, label, kind, enabled, false, move || command(kind))
-        }
+    let export = if document {
+        button()
+            .name("export")
+            .key("header-export")
+            .automation_properties_name(Some("Export PDF".into()))
+            .class("accent")
+            .min_height(44.0)
+            .width(if layout.phone { 44.0 } else { 124.0 })
+            .is_enabled(!state.pages.is_empty() && !state.busy)
+            .on_click(|_| command("export"))
+            .child(if layout.phone {
+                icons::icon("export", 18.0)
+            } else {
+                button_content("Export PDF", "export")
+            })
+            .into_element()
+    } else {
+        Element::Empty
     };
-    rsx! {Grid{name:"command-bar",height:48.0,column_definitions:"Auto,Auto,Auto,Auto,Auto,44,44,*,Auto",margin:(6.0,0.0),
-        Border{vertical_alignment:VerticalAlignment::Center,margin:(0.0,0.0,4.0,0.0),{item("new-document","New","new-document",can_open)}}
-        Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,margin:(0.0,0.0,4.0,0.0),{item("import","Import","import",can_open)}}
-        Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,margin:(0.0,0.0,4.0,0.0),{item("camera","Camera","camera",can_open)}}
-        Border{Grid.column:3,vertical_alignment:VerticalAlignment::Center,margin:(0.0,0.0,4.0,0.0),{item("command-open-project","Open","open-project",can_open)}}
-        Border{Grid.column:4,vertical_alignment:VerticalAlignment::Center,margin:(0.0,0.0,8.0,0.0),{item("command-save-project","Save","save-project",!state.busy&&!state.pages.is_empty())}}
-        Border{Grid.column:5,vertical_alignment:VerticalAlignment::Center,{compact_button("undo","Undo","undo",state.can_undo&&!state.busy,false,||command("undo"))}}
-        Border{Grid.column:6,vertical_alignment:VerticalAlignment::Center,{compact_button("redo","Redo","redo",state.can_redo&&!state.busy,false,||command("redo"))}}
-        Border{Grid.column:8,vertical_alignment:VerticalAlignment::Center,{mode_toggle("workspace-mode",state)}}
+    rsx! {Grid{name:"document-header",height:layout.header_height,column_definitions:"44,*,Auto",margin:(6.0,0.0),
+        Border{vertical_alignment:VerticalAlignment::Center,{navigation}}
+        Border{Grid.column:1,margin:(8.0,0.0),vertical_alignment:VerticalAlignment::Center,{title}}
+        Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,{export}}
     }}
 }
 
@@ -150,36 +111,38 @@ pub fn context(
     workspace: Signal<Workspace>,
 ) -> Element {
     let current = workspace.get();
-    let enabled = state.selected_id.is_some() && !state.busy;
-    let compare = !state.compare_original;
     let canvas_width = layout.width
         - layout.navigation_width
-        - layout.utility_width
         - if layout.docked && current.pane.is_some() {
             layout.panel_width
         } else {
             0.0
         };
-    let left = if layout.phone {
-        rsx! {Grid{column_definitions:"44,44",
-            {tool_button("select","Select annotations",state)}
-            Border{Grid.column:1,{tool_button("crop","Crop page",state)}}
-        }}
+    let scan = current.task == Pane::Scan;
+    let drawing = !matches!(state.tool.as_str(), "select" | "pan" | "crop");
+    let secondary_tool = if drawing {
+        compact_button(
+            "active-tool",
+            format!(
+                "{} tool active; annotation options",
+                crate::review::label(&state.tool)
+            ),
+            &state.tool,
+            state.selected_id.is_some() && !state.busy,
+            true,
+            move || workspace.update(|w| w.open(Pane::Annotate)),
+        )
     } else {
-        rsx! {Grid{column_definitions:"44,44,44",
-            {tool_button("select","Select annotations",state)}
-            Border{Grid.column:1,{tool_button("pan","Pan document",state)}}
-            Border{Grid.column:2,{tool_button("crop","Crop page",state)}}
-        }}
+        tool_button("pan", "Pan document", state)
     };
     let inspector = compact_button(
         "toggle-inspector",
         if current.pane.is_some() {
-            "Hide panel"
+            "Hide task panel"
         } else {
-            "Show tools"
+            "Show task panel"
         },
-        "settings",
+        "tools",
         true,
         current.pane.is_some(),
         move || workspace.update(|w| w.toggle(w.pane.unwrap_or(w.task))),
@@ -192,25 +155,21 @@ pub fn context(
         current.focus,
         move || workspace.update(Workspace::toggle_focus),
     );
-    let right = if layout.phone {
-        rsx! {Grid{column_definitions:"44,44,44,44",
+    rsx! {Grid{name:"document-context",height:48.0,column_definitions:"Auto,*,Auto",margin:(6.0,0.0),
+        Grid{column_definitions:if scan{"44,44,44"}else{"44,44"},vertical_alignment:VerticalAlignment::Center,
+            {tool_button("select","Select annotations",state)}
+            Border{Grid.column:1,{secondary_tool}}
+            {if scan {border().grid_column(2).child(tool_button("crop","Crop page",state)).into_element()} else {Element::Empty}}
+        }
+        TextBlock{Grid.column:1,is_visible:!layout.phone&&canvas_width>=620.0,
+            text:current.task.title(),font_size:13.0,margin:(12.0,0.0),
+            text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
+        Grid{Grid.column:2,column_definitions:"44,44,44,44",vertical_alignment:VerticalAlignment::Center,
             {compact_button("undo","Undo","undo",state.can_undo&&!state.busy,false,||command("undo"))}
             Border{Grid.column:1,{compact_button("redo","Redo","redo",state.can_redo&&!state.busy,false,||command("redo"))}}
             Border{Grid.column:2,{inspector}}
             Border{Grid.column:3,{focus}}
-        }}
-    } else {
-        rsx! {Grid{column_definitions:"44,44,44",
-            {compact_button("compare","Compare original","compare",enabled,state.compare_original,move ||dispatch(json!({"type":"compare","value":compare})))}
-            Border{Grid.column:1,{inspector}}
-            Border{Grid.column:2,{focus}}
-        }}
-    };
-    rsx! {Grid{name:"document-context",height:48.0,column_definitions:"Auto,*,Auto",margin:(6.0,0.0),
-        Border{vertical_alignment:VerticalAlignment::Center,{left}}
-        TextBlock{Grid.column:1,is_visible:!layout.phone&&canvas_width>=780.0,text:current.task.title(),font_size:12.0,
-            margin:(12.0,0.0),text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
-        Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,{right}}
+        }
     }}
 }
 
@@ -245,53 +204,23 @@ pub fn taskbar(
 ) -> Element {
     let current = workspace.get();
     let items = [
-        ("panel-adjust","Scan","adjust",Pane::Scan),
-        ("panel-annotate","Annotate","annotate",Pane::Annotate),
-        ("toggle-pages","Pages","pages",Pane::Pages),
-        ("panel-comments","Comments","comments",Pane::Comments),
-        ("open-all-tools","Tools","tools",Pane::Tools),
+        ("task-tools", "Tools", "tools", Pane::Tools),
+        ("task-pages", "Pages", "pages", Pane::Pages),
+        ("task-comments", "Comments", "comments", Pane::Comments),
+        ("task-view", "View", "view", Pane::View),
     ].into_iter().enumerate().map(|(index,(name,label,icon,pane))| {
         let control = button().name(name).automation_properties_name(Some(label.into()))
             .class(if current.pane==Some(pane){"accent"}else{""})
-            .min_width(0.0).min_height(44.0).height(56.0).padding((2.0,4.0))
+            .min_width(0.0).min_height(44.0).height(56.0).padding((4.0,4.0))
             .horizontal_alignment(HorizontalAlignment::Stretch)
-            .on_click(move |_|workspace.update(|w|if pane==Pane::Tools{w.open(Pane::Tools)}else{w.toggle(pane)}))
+            .on_click(move |_|workspace.update(|w|w.toggle(pane)))
             .child(rsx! {StackPanel{spacing:2.0,horizontal_alignment:HorizontalAlignment::Center,
                 Border{horizontal_alignment:HorizontalAlignment::Center,{icons::icon(icon,18.0)}}
-                TextBlock{text:label,font_size:10.0,horizontal_alignment:HorizontalAlignment::Center}
+                TextBlock{text:label,font_size:12.0,horizontal_alignment:HorizontalAlignment::Center}
             }}).into_element();
         rsx! {Border{Grid.column:index as i32,{control}}}
     }).collect::<Vec<_>>();
-    rsx! {Grid{name:"mobile-taskbar",height:56.0,column_definitions:"*,*,*,*,*",{items}}}
-}
-
-pub fn utility(
-    _state: &UiSnapshot,
-    _layout: AdaptiveLayout,
-    workspace: Signal<Workspace>,
-) -> Element {
-    let current = workspace.get();
-    let items = [
-        ("toggle-pages", "Organize pages", "pages", Pane::Pages),
-        ("panel-comments", "Comments", "comments", Pane::Comments),
-        ("panel-export", "Save and export", "export", Pane::Export),
-        ("panel-view", "View settings", "view", Pane::View),
-    ]
-    .into_iter()
-    .map(|(name, label, icon, pane)| {
-        compact_button(
-            name,
-            label,
-            icon,
-            true,
-            current.pane == Some(pane),
-            move || workspace.update(|w| w.toggle(pane)),
-        )
-    })
-    .collect::<Vec<_>>();
-    rsx! {StackPanel{name:"utility-rail",width:48.0,spacing:4.0,horizontal_alignment:HorizontalAlignment::Center,
-        vertical_alignment:VerticalAlignment::Top,{items}
-    }}
+    rsx! {Grid{name:"mobile-taskbar",height:56.0,column_definitions:"*,*,*,*",{items}}}
 }
 
 pub fn page_navigation(
@@ -311,7 +240,6 @@ pub fn page_navigation(
     let current = workspace.get();
     let canvas_width = layout.width
         - layout.navigation_width
-        - layout.utility_width
         - if layout.docked && current.pane.is_some() {
             layout.panel_width
         } else {
@@ -352,22 +280,26 @@ pub fn document_actions(
     workspace: Signal<Workspace>,
 ) -> Element {
     let can_open = !state.busy && !state.camera_open;
-    rsx! {StackPanel{spacing:14.0,
+    let can_save = !state.busy && !state.pages.is_empty();
+    rsx! {StackPanel{spacing:crate::design::SECTION_GAP,
         {field("Document name","document-name",state.title.clone(),|value|dispatch(json!({"type":"rename-document","value":value})))}
-        {heading("Document")}
-        WrapPanel{
-            {named_button("document-new","New","new-document",can_open,false,||command("new-document"))}
-            {named_button("document-open","Open project","open-project",can_open,false,||command("open-project"))}
-            {named_button("document-import","Import files","import",can_open,false,||command("import"))}
-            {named_button("document-camera","Camera","camera",can_open,false,||command("camera"))}
-            {named_button("document-save","Save project","save-project",!state.busy&&!state.pages.is_empty(),false,||command("save-project"))}
+        StackPanel{spacing:crate::design::ITEM_GAP,
+            {section_header("Open & add", "Open a project or add PDFs, images and camera scans to this document.")}
+            WrapPanel{
+                {named_button("document-new","New document","new-document",can_open,false,||command("new-document"))}
+                {named_button("document-open","Open project","open-project",can_open,false,||command("open-project"))}
+                {named_button("document-import","Import files","import",can_open,false,||command("import"))}
+                {named_button("document-camera","Camera scan","camera",can_open,false,||command("camera"))}
+            }
+            {named_button("document-files","Browse files","files",true,false,move ||workspace.update(|w|w.navigate(Destination::Files)))}
         }
-        {named_button("document-files","Browse files","files",true,false,move ||workspace.update(|w|w.navigate(Destination::Files)))}
-        {named_button("document-view","View settings","view",true,false,move ||workspace.update(|w|w.open(Pane::View)))}
-        {rule()}
-        {heading("Workspace mode")}
-        {mode_toggle("document-workspace-mode",state)}
-        {caption("Guided mode keeps common settings visible. Advanced mode opens more scan controls.")}
+        StackPanel{spacing:crate::design::ITEM_GAP,
+            {section_header("Save a copy", "Export a PDF for sharing, or keep the original sources and editable work in a project.")}
+            {named_button("document-export","Export PDF","export",can_save,true,||command("export"))}
+            {named_button("document-save","Save project","save-project",can_save,false,||command("save-project"))}
+            {named_button("document-export-settings","PDF export options","export",can_save,false,move ||workspace.update(|w|w.open(Pane::Export)))}
+        }
+        {named_button("document-display","View settings","view",true,false,move ||workspace.update(|w|w.open(Pane::View)))}
     }}
 }
 
@@ -438,7 +370,5 @@ fn ViewSettingsPane(
         {named_button("view-focus",if current.focus{"Exit focus mode"}else{"Focus on document"},"focus",true,current.focus,move ||workspace.update(Workspace::toggle_focus))}
         {rule()}
         {caption(if layout.phone{"Pinch with two fingers to zoom. Use Pan to move around the page; use Select to edit an annotation."}else{"Use the wheel to scroll, or zoom while holding Ctrl. Pan moves the page; Select edits annotations. Touch screens also support pinch to zoom."})}
-        {rule()}
-        {crate::appearance::settings("view-appearance")}
     }}
 }

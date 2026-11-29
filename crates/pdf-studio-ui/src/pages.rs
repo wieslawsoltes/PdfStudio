@@ -10,12 +10,12 @@ use ferroui_controls::{
 use ferroui_view::prelude::*;
 use serde_json::json;
 
-pub fn pane(state: &UiSnapshot, phone: bool) -> Element {
+pub fn pane(state: &UiSnapshot, _phone: bool) -> Element {
     let rows=state.pages.iter().enumerate().map(|(index,page)|{
         let id=page.id.clone();let select_id=id.clone();let checked_id=id.clone();
         let current=state.selected_id.as_deref()==Some(&id);
         let source=crate::thumbnail(&id);
-        let thumbnail=rsx! {Border{background:"White",width:if phone{64.0}else{124.0},height:if phone{72.0}else{144.0},corner_radius:3.0,
+        let thumbnail=rsx! {Border{background:"White",width:56.0,height:72.0,corner_radius:3.0,
             Grid{
                 TextBlock{is_visible:source.is_none(),text:format!("{}",index+1),font_size:24.0,
                     horizontal_alignment:HorizontalAlignment::Center,vertical_alignment:VerticalAlignment::Center}
@@ -27,28 +27,30 @@ pub fn pane(state: &UiSnapshot, phone: bool) -> Element {
             .class(if current{"accent"}else{""}).horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .on_click(move |_|dispatch(json!({"type":"select-page","id":select_id})))
-            .child(rsx!{Grid{column_definitions:if phone{"64,*"}else{"*"},row_definitions:if phone{"*"}else{"Auto,Auto"},
+            .child(rsx!{Grid{column_definitions:"56,*",
                 Border{horizontal_alignment:HorizontalAlignment::Center,{thumbnail}}
-                StackPanel{Grid.column:if phone{1}else{0},Grid.row:if phone{0}else{1},spacing:4.0,
-                    margin:if phone{(12.0,0.0,0.0,0.0)}else{(0.0,10.0,0.0,0.0)},vertical_alignment:VerticalAlignment::Center,
-                    TextBlock{text:format!("Page {}",index+1),font_size:12.0}
-                    TextBlock{text:page.name.clone(),font_size:11.0,text_wrapping:TextWrapping::Wrap,max_lines:2,
+                StackPanel{Grid.column:1,spacing:4.0,
+                    margin:(12.0,0.0,0.0,0.0),vertical_alignment:VerticalAlignment::Center,
+                    TextBlock{text:format!("Page {}",index+1),font_size:14.0}
+                    TextBlock{text:page.name.clone(),font_size:13.0,text_wrapping:TextWrapping::Wrap,max_lines:2,
                         text_trimming:<dyn TextTrimming>::character_ellipsis()}
-                    TextBlock{text:format!("{} × {}",page.width,page.height),font_size:10.0}
+                    TextBlock{text:format!("{} × {}",page.width,page.height),font_size:12.0}
                 }
             }}).into_element();
-        stack_panel().key(format!("page-row-{id}")).spacing(3.0).children([
-            row,
-            check_box().name(format!("select-{id}")).automation_properties_name(Some(format!("Select page {} for batch actions",index+1)))
+        rsx! {Grid{key:format!("page-row-{id}"),column_definitions:"44,*",
+            {check_box().name(format!("select-{id}")).automation_properties_name(Some(format!("Select page {} for batch actions",index+1)))
+                .vertical_alignment(VerticalAlignment::Center)
+                .min_width(44.0).width(44.0).max_width(44.0)
                 .min_height(44.0)
                 .is_checked(Some(page.selected)).on_changed(ToggleButton::is_checked_property(),move |value|{
                     dispatch(json!({"type":"select-page-toggle","id":checked_id,"value":value.unwrap_or(false)}));
-                }).child("Select for batch").into_element(),
-        ]).into_element()
+                }).into_element()}
+            Border{Grid.column:1,{row}}
+        }}
     }).collect::<Vec<_>>();
     rsx! {Grid{name:"pages-pane",
         ScrollViewer{name:"pages-scroll",horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
-            StackPanel{spacing:12.0,margin:12.0,
+            StackPanel{spacing:12.0,
                 Grid{column_definitions:"*,Auto",
                     StackPanel{spacing:3.0,
                         {heading(format!("Pages · {}",state.pages.len()))}
@@ -56,6 +58,7 @@ pub fn pane(state: &UiSnapshot, phone: bool) -> Element {
                     }
                     Border{Grid.column:1,{compact_button("select-all","Select all pages","pages",!state.pages.is_empty(),false,||crate::command("select-all"))}}
                 }
+                {caption("Choose a page to edit it. Use the checkboxes to select pages for export or batch adjustments.")}
                 {page_actions(state)}
                 WrapPanel{
                     {action("Add pages","import",!state.busy)}

@@ -3,38 +3,44 @@
 //! the host remains the sole owner of pages, annotations, files and undo history.
 
 use crate::canvas::DocumentCanvas;
-use crate::workspace::{AdaptiveLayout, Destination, Pane, Workspace as WorkspaceState};
+use crate::workspace::{
+    AdaptiveLayout, Destination, InspectionGate, NavigationPresentation, Pane,
+    Workspace as WorkspaceState,
+};
 use crate::{
-    catalog, edit, files, home, icons, inspector, pages, review, signing, toolbars, widgets::*,
+    catalog, edit, files, home, icons, inspector, pages, review, settings, signing, toolbars,
+    widgets::*,
 };
 use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
-use ferroui_base::media::TextTrimming;
+use ferroui_base::media::{FontWeight, TextTrimming};
 use ferroui_base::{BoxedValue, Ref};
 use ferroui_controls::automation::AutomationProperties;
 use ferroui_controls::primitives::ScrollBarVisibility;
 use ferroui_controls::{
     Border, Button, Control, ItemsSource, NavigationView, NavigationViewBackButtonVisible,
-    NavigationViewItem, NavigationViewItemSeparator, NavigationViewPaneDisplayMode, TextBox,
+    NavigationViewItem, NavigationViewItemHeader, NavigationViewPaneDisplayMode, TextBox,
 };
 use ferroui_view::prelude::*;
 use serde_json::json;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 const NAVIGATION: &[(&str, &str)] = &[
     ("home", "Home"),
-    ("tools", "All tools"),
     ("files", "Files"),
+    ("tools", "All tools"),
     ("document", "Document"),
-    ("adjust", "Scan & clean"),
-    ("annotate", "Annotate"),
     ("edit", "Edit PDF"),
-    ("forms", "Fill & prepare forms"),
+    ("annotate", "Annotate"),
+    ("comments", "Comments"),
+    ("forms", "Forms"),
     ("sign", "E-sign"),
+    ("adjust", "Scan & clean"),
     ("ocr", "Recognize text"),
     ("pages", "Organize pages"),
-    ("comments", "Comments"),
+    ("view", "View settings"),
     ("export", "Save & export"),
+    ("settings", "Settings"),
 ];
 
 fn navigate(workspace: Signal<WorkspaceState>, key: &str, temporary: bool) {
@@ -42,6 +48,7 @@ fn navigate(workspace: Signal<WorkspaceState>, key: &str, temporary: bool) {
         "home" => w.navigate(Destination::Home),
         "tools" => w.navigate(Destination::Tools),
         "files" => w.navigate(Destination::Files),
+        "settings" => w.navigate(Destination::Settings),
         "document" => w.show_document(temporary),
         _ => {
             if let Some(pane) = Pane::from_key(key) {
@@ -80,17 +87,24 @@ pub fn Workspace() -> Element {
     let editor = destination == Destination::Document;
     let operation = editor
         && (state.camera_open || matches!(state.tool.as_str(), "crop" | "polygon" | "polyline"));
-    let layout = AdaptiveLayout::new(width, height, intent.focus, editor, operation);
+    let layout = AdaptiveLayout::new(width, height, intent.focus, editor, operation)
+        .with_navigation(intent.navigation_compact);
+    let navigation_overlay = intent.navigation_overlay(layout);
     let temporary = layout.temporary_panes();
-    let pane_visible = editor
-        && !state.camera_open
-        && !intent.focus
-        && intent.pane.is_some()
-        && !(layout.phone && operation);
-    let pane = if pane_visible { intent.pane } else { None };
+    let pane = intent.presented_pane(destination, state.camera_open, operation, layout);
+    let pane_visible = pane.is_some();
     let layout = layout
         .with_panel(pane_visible)
+        .with_navigation_overlay(navigation_overlay)
         .expanded(intent.expanded_panel);
+    // A wide pinned pane and a phone overlay have different intent. Resizing
+    // to the pinned presentation consumes any transient opening, so returning
+    // to a phone never restores an old overlay over the document.
+    use_effect_with(layout.navigation_expanded(), move |expanded| {
+        if *expanded && workspace.get().navigation_open {
+            workspace.update(|w| w.navigation_open = false);
+        }
+    });
     // Moving between a transient sheet, its thread detail, and the canvas must
     // leave keyboard focus on a visible control. Otherwise hiding the invoking
     // button makes raw keys fall back to the top level rather than this view.
@@ -100,7 +114,7 @@ pub fn Workspace() -> Element {
         None
     };
     use_effect_with(
-        (editor, pane, intent.focus, intent.navigation_open, thread),
+        (editor, pane, intent.focus, navigation_overlay, thread),
         move |(editor, pane, _, navigation, _)| {
             if *editor && !*navigation {
                 if pane.is_some() {
@@ -114,6 +128,55 @@ pub fn Workspace() -> Element {
         },
     );
 
+    let inspection_gate = use_hook(|| Rc::new(RefCell::new(InspectionGate::default())));
+    use_effect_with(
+        (
+            pane,
+            state.pdf_editing["sourceId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            state.pdf_editing["pageIndex"].as_u64().unwrap_or(0),
+            state.pdf_editing["available"].as_bool().unwrap_or(false),
+            state.pdf_editing["loaded"].as_bool().unwrap_or(false),
+            state.busy,
+            state.storage.busy,
+        ),
+        move |_| {
+            let latest = crate::snapshot();
+            let current = workspace.get_untracked();
+            let operation = latest.camera_open
+                || matches!(latest.tool.as_str(), "crop" | "polygon" | "polyline");
+            let live_layout = AdaptiveLayout::new(
+                crate::WIDTH.with(|v| v.get()),
+                crate::HEIGHT.with(|v| v.get()),
+                current.focus,
+                current.destination == Destination::Document,
+                operation,
+            )
+            .with_navigation(current.navigation_compact);
+            let visible = current.presented_pane(
+                current.destination,
+                latest.camera_open,
+                operation,
+                live_layout,
+            );
+            let editing = &latest.pdf_editing;
+            let request = inspection_gate.borrow_mut().should_request(
+                editing["sourceId"].as_str().unwrap_or_default(),
+                editing["pageIndex"].as_u64().unwrap_or(0),
+                matches!(visible, Some(Pane::Edit | Pane::Forms))
+                    && editing["available"].as_bool().unwrap_or(false),
+                editing["loaded"].as_bool().unwrap_or(false),
+                latest.busy || latest.storage.busy,
+            );
+            // Release the request guard before a synchronous host publication.
+            if request {
+                crate::command("pdf-inspect");
+            }
+        },
+    );
+
     // Presentation follows commands even if the underlying document value does
     // not change (for example, choosing the already-selected drawing tool).
     crate::UI_INTENT.with(|slot| {
@@ -121,6 +184,17 @@ pub fn Workspace() -> Element {
             if let Some(kind) = command.get("type").and_then(|v| v.as_str()) {
                 let mut next = workspace.get();
                 next.before_command(kind, temporary);
+                if kind == "auto-crop"
+                    || (kind == "tool" && command["tool"].as_str() == Some("crop"))
+                {
+                    next.task = Pane::Scan;
+                } else if kind == "tool"
+                    && command["tool"]
+                        .as_str()
+                        .is_some_and(|tool| !matches!(tool, "select" | "pan" | "crop"))
+                {
+                    next.task = Pane::Annotate;
+                }
                 if kind == "storage-open"
                     && command
                         .get("id")
@@ -135,7 +209,7 @@ pub fn Workspace() -> Element {
                 {
                     // Reopening a saved project can preserve its selected page
                     // ID, so selection-change effects alone cannot route it.
-                    next.show_document(temporary);
+                    next.show_document(true);
                 }
                 workspace.set_if_changed(next);
             }
@@ -156,7 +230,11 @@ pub fn Workspace() -> Element {
             "destination":destination.key(),"task":intent.task.key(),
             "panel":intent.pane.map(Pane::key),"panelVisible":pane_visible,
             "panelPresentation":layout.presentation(pane),
-            "navigationOpen":intent.navigation_open,"focus":intent.focus,"expandedPanel":intent.expanded_panel,
+            "navigationOpen":layout.navigation_expanded()||navigation_overlay,
+            "navigationOverlayOpen":navigation_overlay,
+            "navigationPresentation":layout.navigation_presentation.key(),
+            "navigationWidth":layout.navigation_width,
+            "focus":intent.focus,"expandedPanel":intent.expanded_panel,
             "pageLayout":state.page_layout,"showCover":state.show_cover,
         })
     });
@@ -178,6 +256,28 @@ pub fn Workspace() -> Element {
         copy: use_signal(|| false),
         replace_id: use_signal(|| None),
     };
+    let provider_settings = state
+        .storage
+        .providers
+        .iter()
+        .find(|provider| provider.id == state.storage.active_provider)
+        .map(|provider| {
+            (
+                provider.id.clone(),
+                provider.client_id.clone(),
+                provider.tenant.clone(),
+            )
+        });
+    use_effect_with(provider_settings, move |provider| {
+        if let Some((_, client_id, tenant)) = provider {
+            file_inputs.client_id.set_if_changed(client_id.clone());
+            file_inputs.tenant.set_if_changed(if tenant.is_empty() {
+                "common".into()
+            } else {
+                tenant.clone()
+            });
+        }
+    });
     // A project opened from Files (or restored on startup) takes the user to
     // its page. Navigating Home/Files alone never mutates the selected page.
     use_effect_with(
@@ -188,7 +288,7 @@ pub fn Workspace() -> Element {
                 || (id.is_some()
                     && matches!(next.destination, Destination::Home | Destination::Files))
             {
-                next.show_document(temporary);
+                next.show_document(true);
                 workspace.set_if_changed(next);
             }
         },
@@ -208,31 +308,49 @@ pub fn Workspace() -> Element {
             })
             .collect()
     });
+    let nav_headers: Vec<Ref<NavigationViewItemHeader>> = use_hook(|| {
+        ["Edit & review", "Prepare & share"]
+            .into_iter()
+            .map(|label| {
+                let header = NavigationViewItemHeader::new();
+                header.set_content(Some(Rc::new(label.to_string())));
+                header
+            })
+            .collect()
+    });
     let nav_source: ItemsSource = use_hook({
         let items = nav_items.clone();
+        let headers = nav_headers.clone();
         move || {
             let mut controls: Vec<BoxedValue> = Vec::new();
-            for (index, item) in items.iter().enumerate() {
+            for (index, item) in items.iter().enumerate().take(NAVIGATION.len() - 1) {
                 if index == 4 {
-                    controls.push(Control::boxed(&NavigationViewItemSeparator::new()));
+                    controls.push(Control::boxed(&headers[0]));
+                } else if index == 9 {
+                    controls.push(Control::boxed(&headers[1]));
                 }
                 controls.push(Control::boxed(item));
             }
             controls.into()
         }
     });
+    let nav_footer: ItemsSource = use_hook({
+        let settings = nav_items.last().expect("settings navigation").clone();
+        move || vec![Control::boxed(&settings)].into()
+    });
+    for header in &nav_headers {
+        header.set_is_visible(editor);
+    }
     for (index, item) in nav_items.iter().enumerate() {
+        let global = index < 4 || index == NAVIGATION.len() - 1;
+        item.set_is_visible(global || editor);
         item.set_is_enabled(if state.camera_open {
             index == 3
         } else {
-            index < 3 || !state.pages.is_empty()
+            (global && index != 3) || !state.pages.is_empty()
         });
     }
-    let active_nav = if editor {
-        pane.map_or("document", Pane::key)
-    } else {
-        destination.key()
-    };
+    let active_nav = intent.navigation_selection(destination);
     let nav_selected = nav_items
         .iter()
         .find(|item| item.name().as_deref() == Some(&format!("nav-{active_nav}")))
@@ -247,7 +365,11 @@ pub fn Workspace() -> Element {
     };
     let selected_panel = intent.pane.unwrap_or(intent.task);
     let panel_content = match selected_panel {
-        Pane::Tools => catalog::contents(&state, (panel_width - 24.0).max(1.0), open.clone()),
+        Pane::Tools => catalog::contents(
+            &state,
+            (panel_width - 2.0 * (crate::design::COMPACT_GUTTER + 1.0)).max(1.0),
+            open.clone(),
+        ),
         Pane::Scan => inspector::adjust_panel(&state),
         Pane::Annotate => review::tools_panel(&state),
         Pane::Edit => edit::edit_panel(&state),
@@ -286,35 +408,27 @@ pub fn Workspace() -> Element {
             .child(panel_content)
             .into_element()
     };
-    let left_width = if pane.is_some_and(Pane::is_left) && layout.docked {
+    let right_width = if pane.is_some() && layout.docked {
         panel_width
     } else {
         0.0
     };
-    let right_width = if pane.is_some_and(|p| !p.is_left()) && layout.docked {
-        panel_width
-    } else {
-        0.0
-    };
-    let panel_column = if !layout.docked || selected_panel.is_left() {
-        0
-    } else {
-        2
-    };
+    let panel_column = if layout.docked { 1 } else { 0 };
     let panel = border().name("inspector-pane").grid_column(panel_column)
-        .grid_column_span(if layout.docked {1} else {4})
+        .grid_column_span(if layout.docked {1} else {2})
         .is_visible(pane_visible).width(panel_width)
         .max_width(if surface_size.get().0>0.0 {surface_size.get().0} else {f64::INFINITY})
         .max_height(if surface_size.get().1>0.0 {surface_size.get().1} else {f64::INFINITY})
         .height(if layout.docked {f64::NAN} else if intent.expanded_panel {layout.body_height()} else {layout.sheet_height()})
         .vertical_alignment(if layout.docked {VerticalAlignment::Stretch} else {VerticalAlignment::Bottom})
         .horizontal_alignment(if layout.docked {HorizontalAlignment::Stretch} else {HorizontalAlignment::Right})
-        .padding(12.0).border_thickness(1.0).corner_radius(if temporary {12.0} else {0.0})
+        .padding(crate::design::COMPACT_GUTTER).border_thickness(1.0).corner_radius(if temporary {12.0} else {0.0})
         .dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush")
         .dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush")
         .child(rsx! {Grid{row_definitions:"44,*",
             Grid{column_definitions:"*,44,44",
-                TextBlock{text:selected_panel.title(),font_size:14.0,text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
+                TextBlock{text:selected_panel.title(),font_size:crate::design::SECTION_TITLE_SIZE,font_weight:FontWeight::SemiBold,
+                    text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
                 Border{Grid.column:1,
                     {compact_button("expand-inspector",if intent.expanded_panel{"Restore drawer size"}else{"Expand drawer"},"fit",true,intent.expanded_panel,
                         move || workspace.update(|w|w.expanded_panel=!w.expanded_panel))}
@@ -330,7 +444,7 @@ pub fn Workspace() -> Element {
         }}).into_element();
     let backdrop = border()
         .name("pane-backdrop")
-        .grid_column_span(4)
+        .grid_column_span(2)
         .is_visible(pane_visible && temporary)
         .dynamic_resource(Border::background_property(), "SmokeFillColorDefaultBrush")
         .on_pointer_pressed(move |event| {
@@ -343,27 +457,24 @@ pub fn Workspace() -> Element {
     // widths and destinations; preview buffers and pointer capture stay intact.
     let body = rsx! {Grid{name:"workspace-surface",
         on_size_changed:move |event|surface_size.set_if_changed((event.new_size().width,event.new_size().height)),
-        Grid{is_visible:editor,column_definitions:format!("{left_width},*,{right_width},{}",layout.utility_width),
-            Grid{Grid.column:1,row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{56}else{0}),
+        Grid{is_visible:editor,column_definitions:format!("*,{right_width}"),
+            Grid{row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{56}else{0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
                 {El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref).grid_row(1)
-                    .is_enabled(!state.busy&&!intent.navigation_open&&!(temporary&&pane_visible)).into_element()}
+                    .is_enabled(!state.busy&&!navigation_overlay&&!(temporary&&pane_visible)).into_element()}
                 Border{Grid.row:2,is_visible:!operation&&layout.pagebar_height()>0.0,{toolbars::page_navigation(&state,layout,workspace)}}
                 Border{Grid.row:3,is_visible:operation,{toolbars::operation(&state,layout)}}
-            }
-            Border{Grid.column:3,is_visible:layout.utility_width>0.0,
-                border_thickness:(1.0,0.0,0.0,0.0),
-                dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush"),
-                {toolbars::utility(&state,layout,workspace)}
             }
             {backdrop}
             {panel}
         }
         Border{is_visible:destination==Destination::Home,{home::view(&state,layout,workspace)}}
-        Border{is_visible:destination==Destination::Files,{files::panel(&state,file_inputs,layout.phone)}}
+        Border{is_visible:destination==Destination::Files,
+            {files::panel(&state,file_inputs,(width-layout.navigation_width).max(1.0),layout.phone)}}
         Border{is_visible:destination==Destination::Tools,
             {catalog::catalog(&state,(width-layout.navigation_width).max(1.0),open)}
         }
+        Border{is_visible:destination==Destination::Settings,{settings::view(&state,layout)}}
     }};
     let navigation = navigation_view()
         .name("workspace-navigation")
@@ -372,21 +483,33 @@ pub fn Workspace() -> Element {
         .is_back_button_visible(NavigationViewBackButtonVisible::Collapsed)
         .always_show_header(false)
         .compact_pane_length(56.0)
-        .open_pane_length(244.0)
-        .pane_display_mode(if layout.phone || intent.focus {
-            NavigationViewPaneDisplayMode::LeftMinimal
-        } else {
-            NavigationViewPaneDisplayMode::LeftCompact
+        .open_pane_length(224.0)
+        .pane_display_mode(match layout.navigation_presentation {
+            NavigationPresentation::Expanded => NavigationViewPaneDisplayMode::Left,
+            NavigationPresentation::Compact => NavigationViewPaneDisplayMode::LeftCompact,
+            _ => NavigationViewPaneDisplayMode::LeftMinimal,
         })
         .is_pane_visible(!intent.focus)
         .is_pane_toggle_button_visible(false)
-        .is_pane_open(intent.navigation_open)
+        .is_pane_open(layout.navigation_expanded() || navigation_overlay)
         .menu_items_source(Some(nav_source))
+        .footer_menu_items_source(Some(nav_footer))
         .selected_item(nav_selected)
         .on_changed(NavigationView::is_pane_open_property(), move |value| {
             let mut next = workspace.get();
-            next.navigation_open = *value;
-            workspace.set_if_changed(next);
+            let live = AdaptiveLayout::new(
+                crate::WIDTH.with(|v| v.get()),
+                crate::HEIGHT.with(|v| v.get()),
+                next.focus,
+                true,
+                false,
+            );
+            // The header owns the pinned/compact desktop preference. Only
+            // dismissible navigation writes transient open state.
+            if live.width < 1280.0 || live.phone {
+                next.navigation_open = *value;
+                workspace.set_if_changed(next);
+            }
         })
         .with(move |nav| {
             nav.item_invoked(move |event| {
@@ -404,7 +527,8 @@ pub fn Workspace() -> Element {
                         current.focus,
                         true,
                         false,
-                    );
+                    )
+                    .with_navigation(current.navigation_compact);
                     navigate(workspace, &key, live_layout.temporary_panes());
                 }
             })
@@ -422,16 +546,15 @@ pub fn Workspace() -> Element {
             }
         },
         dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush"),
-        Grid{row_definitions:format!("{},{},*,{},{}",layout.header_height,layout.command_height,layout.taskbar_height,layout.status_height),
-            Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace)}}
-            Border{Grid.row:1,is_visible:layout.command_height>0.0,{toolbars::commands(&state,layout,workspace)}}
-            Border{Grid.row:2,{navigation}}
-            Border{Grid.row:3,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}
-            Border{Grid.row:4,is_visible:layout.status_height>0.0,padding:(10.0,2.0),border_thickness:(0.0,1.0,0.0,0.0),
+        Grid{row_definitions:format!("{},*,{},{}",layout.header_height,layout.taskbar_height,layout.status_height),
+            Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace,destination)}}
+            Border{Grid.row:1,{navigation}}
+            Border{Grid.row:2,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}
+            Border{Grid.row:3,is_visible:layout.status_height>0.0,padding:(10.0,2.0),border_thickness:(0.0,1.0,0.0,0.0),
                 dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush"),
                 Grid{column_definitions:"*,Auto",
-                    TextBlock{text:state.error.clone().unwrap_or_else(||state.status.clone()),font_size:11.0,vertical_alignment:VerticalAlignment::Center,text_trimming:<dyn TextTrimming>::character_ellipsis()}
-                    TextBlock{Grid.column:1,text:format!("{} pages",state.pages.len()),font_size:11.0,vertical_alignment:VerticalAlignment::Center,margin:(8.0,0.0,0.0,0.0)}
+                    TextBlock{text:state.error.clone().unwrap_or_else(||state.status.clone()),font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,text_trimming:<dyn TextTrimming>::character_ellipsis()}
+                    TextBlock{Grid.column:1,text:format!("{} pages",state.pages.len()),font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,margin:(8.0,0.0,0.0,0.0)}
                 }
             }
             ProgressBar{Grid.row:0,is_visible:state.busy,height:3.0,vertical_alignment:VerticalAlignment::Bottom,minimum:0.0,maximum:100.0,value:state.progress,is_indeterminate:state.progress<=0.0}

@@ -3,6 +3,7 @@
 pub mod appearance;
 mod canvas;
 mod catalog;
+mod design;
 mod edit;
 mod files;
 mod home;
@@ -12,6 +13,7 @@ mod interaction_geometry;
 pub mod page_layout;
 mod pages;
 mod review;
+mod settings;
 mod shell;
 mod signing;
 pub mod state;

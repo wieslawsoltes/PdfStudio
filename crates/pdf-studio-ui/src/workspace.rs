@@ -9,6 +9,7 @@ pub enum Destination {
     Tools,
     Files,
     Document,
+    Settings,
 }
 
 impl Destination {
@@ -18,6 +19,17 @@ impl Destination {
             Self::Tools => "tools",
             Self::Files => "files",
             Self::Document => "document",
+            Self::Settings => "settings",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Tools => "All tools",
+            Self::Files => "Files",
+            Self::Document => "Document",
+            Self::Settings => "Settings",
         }
     }
 }
@@ -73,19 +85,6 @@ impl Pane {
         }
     }
 
-    pub fn is_left(self) -> bool {
-        matches!(
-            self,
-            Self::Tools
-                | Self::Scan
-                | Self::Annotate
-                | Self::Ocr
-                | Self::Edit
-                | Self::Forms
-                | Self::Sign
-        )
-    }
-
     pub fn from_key(key: &str) -> Option<Self> {
         Some(match key {
             "adjust" => Self::Scan,
@@ -109,6 +108,9 @@ pub struct Workspace {
     pub task: Pane,
     pub pane: Option<Pane>,
     pub navigation_open: bool,
+    /// The user's wide-desktop rail preference is independent of transient
+    /// navigation. Rotating a phone never restores a stale open menu.
+    pub navigation_compact: bool,
     pub focus: bool,
     pub expanded_panel: bool,
     restore_pane: Option<Pane>,
@@ -118,9 +120,10 @@ impl Default for Workspace {
     fn default() -> Self {
         Self {
             destination: Destination::Document,
-            task: Pane::Scan,
-            pane: Some(Pane::Scan),
+            task: Pane::Edit,
+            pane: None,
             navigation_open: false,
+            navigation_compact: false,
             focus: false,
             expanded_panel: false,
             restore_pane: None,
@@ -174,6 +177,50 @@ impl Workspace {
         }
     }
 
+    pub fn toggle_navigation(&mut self, layout: AdaptiveLayout) {
+        if layout.width >= 1280.0 && !layout.phone && !layout.focus {
+            self.navigation_compact = !self.navigation_compact;
+            self.navigation_open = false;
+        } else {
+            self.navigation_open = !self.navigation_open;
+        }
+    }
+
+    pub fn navigation_overlay(self, layout: AdaptiveLayout) -> bool {
+        self.navigation_open && !layout.navigation_expanded() && !self.focus
+    }
+
+    /// Selection describes the retained destination, not whether its drawer is
+    /// temporarily covered. Changing selection can close a native overlay menu.
+    pub fn navigation_selection(self, destination: Destination) -> &'static str {
+        if destination == Destination::Document {
+            self.pane.map_or("document", Pane::key)
+        } else {
+            destination.key()
+        }
+    }
+
+    /// A transient navigation menu and a task sheet never compete for input.
+    /// Hiding either surface preserves the selected task and pane intent.
+    pub fn presented_pane(
+        self,
+        destination: Destination,
+        camera_open: bool,
+        operation: bool,
+        layout: AdaptiveLayout,
+    ) -> Option<Pane> {
+        if destination == Destination::Document
+            && !camera_open
+            && !self.focus
+            && !self.navigation_overlay(layout)
+            && !(layout.phone && operation)
+        {
+            self.pane
+        } else {
+            None
+        }
+    }
+
     /// Escape closes exactly one presentation level. The host handles the
     /// active document operation only when this returns false.
     #[cfg(test)]
@@ -206,10 +253,7 @@ impl Workspace {
                 self.show_document(true);
             }
             "sample" | "import" | "open-project" | "add-blank" => {
-                self.show_document(temporary_panes);
-                if !temporary_panes && self.pane.is_none() {
-                    self.pane = Some(self.task);
-                }
+                self.show_document(true);
             }
             "tool" | "auto-crop" | "page-layout" | "view-cover" => {
                 self.show_document(temporary_panes)
@@ -222,18 +266,69 @@ impl Workspace {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NavigationPresentation {
+    Expanded,
+    Compact,
+    Overlay,
+    Hidden,
+}
+
+/// Lazily inspect the currently selected immutable PDF revision. Failed reads
+/// require an explicit retry; returning through history resets the request only
+/// when the source/page identity has actually changed in between.
+#[derive(Debug, Default)]
+pub struct InspectionGate {
+    identity: Option<(String, u64)>,
+    requested: bool,
+}
+
+impl InspectionGate {
+    pub fn should_request(
+        &mut self,
+        source: &str,
+        page: u64,
+        active: bool,
+        loaded: bool,
+        busy: bool,
+    ) -> bool {
+        let identity = (!source.is_empty()).then(|| (source.to_owned(), page));
+        if identity != self.identity {
+            self.identity = identity;
+            self.requested = false;
+        }
+        if active && self.identity.is_some() && !loaded && !busy && !self.requested {
+            self.requested = true;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl NavigationPresentation {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Expanded => "expanded",
+            Self::Compact => "compact",
+            Self::Overlay => "overlay",
+            Self::Hidden => "hidden",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AdaptiveLayout {
     pub width: f64,
     pub height: f64,
     pub phone: bool,
+    pub focus: bool,
     pub short_height: bool,
     pub docked: bool,
     pub navigation_width: f64,
-    pub utility_width: f64,
+    pub navigation_presentation: NavigationPresentation,
     pub panel_width: f64,
     pub header_height: f64,
-    pub command_height: f64,
     pub status_height: f64,
     pub taskbar_height: f64,
 }
@@ -244,27 +339,39 @@ impl AdaptiveLayout {
         let height = finite_dimension(height, 900.0);
         let short_height = height < 500.0;
         let phone = width < 640.0 || (short_height && width < 1000.0);
-        let navigation_width = if phone || focus { 0.0 } else { 56.0 };
-        let utility_width = if phone || focus || !editor { 0.0 } else { 48.0 };
-        let available = (width - navigation_width - utility_width).max(0.0);
+        let navigation_presentation = if focus {
+            NavigationPresentation::Hidden
+        } else if phone {
+            NavigationPresentation::Overlay
+        } else if width >= 1280.0 {
+            NavigationPresentation::Expanded
+        } else {
+            NavigationPresentation::Compact
+        };
+        let navigation_width = match navigation_presentation {
+            NavigationPresentation::Expanded => 224.0,
+            NavigationPresentation::Compact => 56.0,
+            _ => 0.0,
+        };
+        let available = (width - navigation_width).max(0.0);
         let docked = !phone && width >= 760.0 && height >= 560.0;
         Self {
             width,
             height,
             phone,
+            focus,
             short_height,
             docked,
             navigation_width,
-            utility_width,
+            navigation_presentation,
             panel_width: (available * 0.34).clamp(292.0, 360.0).min(available),
             header_height: if focus || short_height { 48.0 } else { 56.0 },
-            command_height: if phone || focus { 0.0 } else { 48.0 },
             status_height: if focus || short_height {
                 0.0
             } else if phone {
                 20.0
             } else {
-                26.0
+                24.0
             },
             taskbar_height: if phone && editor && !focus && !operation {
                 60.0
@@ -272,6 +379,27 @@ impl AdaptiveLayout {
                 0.0
             },
         }
+    }
+
+    pub fn with_navigation(mut self, compact: bool) -> Self {
+        if compact && self.navigation_presentation == NavigationPresentation::Expanded {
+            self.navigation_presentation = NavigationPresentation::Compact;
+            self.navigation_width = 56.0;
+            let available = (self.width - self.navigation_width).max(0.0);
+            self.panel_width = (available * 0.34).clamp(292.0, 360.0).min(available);
+        }
+        self
+    }
+
+    pub fn navigation_expanded(self) -> bool {
+        self.navigation_presentation == NavigationPresentation::Expanded
+    }
+
+    pub fn with_navigation_overlay(mut self, open: bool) -> Self {
+        if open && self.phone {
+            self.taskbar_height = 0.0;
+        }
+        self
     }
 
     pub fn size_class(self) -> &'static str {
@@ -307,7 +435,7 @@ impl AdaptiveLayout {
     /// retaining at least 360 logical pixels for the document when docked.
     pub fn expanded(mut self, expanded: bool) -> Self {
         if expanded && self.docked {
-            let available = self.width - self.navigation_width - self.utility_width;
+            let available = self.width - self.navigation_width;
             self.panel_width = (available * 0.54)
                 .clamp(360.0, 680.0)
                 .min((available - 360.0).max(292.0));
@@ -316,7 +444,7 @@ impl AdaptiveLayout {
     }
 
     /// The page bar is secondary chrome on a short viewport. View settings
-    /// remain in Document actions on phones and in the desktop utility rail.
+    /// remain in Document actions and the application navigation.
     pub fn pagebar_height(self) -> f64 {
         if self.short_height {
             0.0
@@ -326,12 +454,7 @@ impl AdaptiveLayout {
     }
 
     pub fn body_height(self) -> f64 {
-        (self.height
-            - self.header_height
-            - self.command_height
-            - self.status_height
-            - self.taskbar_height)
-            .max(0.0)
+        (self.height - self.header_height - self.status_height - self.taskbar_height).max(0.0)
     }
 
     pub fn sheet_height(self) -> f64 {
@@ -356,13 +479,7 @@ impl AdaptiveLayout {
     pub fn presentation(self, pane: Option<Pane>) -> &'static str {
         match pane {
             None => "none",
-            Some(pane) if self.docked => {
-                if pane.is_left() {
-                    "left"
-                } else {
-                    "right"
-                }
-            }
+            Some(_) if self.docked => "right",
             Some(_) if self.short_height || !self.phone => "side-sheet",
             Some(_) => "bottom-sheet",
         }
@@ -397,7 +514,7 @@ mod tests {
             assert!(l.sheet_height() <= l.body_height());
             assert!(l.sheet_width() + l.navigation_width <= w);
             if l.docked {
-                assert!(w - l.navigation_width - l.utility_width - l.panel_width >= 360.0);
+                assert!(w - l.navigation_width - l.panel_width >= 360.0);
             }
             assert!(l.body_height() > 0.0);
         }
@@ -407,10 +524,7 @@ mod tests {
     fn expanded_drawers_preserve_document_room_and_close_restores_intent() {
         for width in [760.0, 1024.0, 1280.0, 1920.0] {
             let layout = AdaptiveLayout::new(width, 900.0, false, true, false).expanded(true);
-            assert!(
-                width - layout.navigation_width - layout.utility_width - layout.panel_width
-                    >= 360.0
-            );
+            assert!(width - layout.navigation_width - layout.panel_width >= 360.0);
         }
         let mut workspace = Workspace::default();
         workspace.open(Pane::View);
@@ -458,6 +572,7 @@ mod tests {
     #[test]
     fn hidden_pane_does_not_consume_escape_from_an_active_operation() {
         let mut workspace = Workspace::default();
+        workspace.open(Pane::Scan);
         assert!(!workspace.dismiss_visible(false));
         assert_eq!(workspace.pane, Some(Pane::Scan));
         workspace.navigation_open = true;
@@ -488,7 +603,7 @@ mod tests {
             AdaptiveLayout::new(1600., 1000., false, true, false).presentation(w.pane),
             "none"
         );
-        assert_eq!(w.task, Pane::Scan);
+        assert_eq!(w.task, Pane::Edit);
     }
 
     #[test]
@@ -516,7 +631,7 @@ mod tests {
         assert!(!w.focus);
         assert_eq!(w.pane, Some(Pane::Comments));
         w.navigate(Destination::Files);
-        assert_eq!(w.task, Pane::Scan);
+        assert_eq!(w.task, Pane::Edit);
         w.show_document(true);
         assert_eq!(w.destination, Destination::Document);
         assert_eq!(w.pane, None);
@@ -527,5 +642,136 @@ mod tests {
         let l = AdaptiveLayout::new(f64::NAN, f64::INFINITY, false, true, false);
         assert_eq!((l.width, l.height), (1280., 900.));
         assert!(l.body_height().is_finite());
+    }
+
+    #[test]
+    fn navigation_adapts_without_losing_the_desktop_preference() {
+        let wide = AdaptiveLayout::new(1280.0, 900.0, false, true, false);
+        assert_eq!(
+            wide.navigation_presentation,
+            NavigationPresentation::Expanded
+        );
+        assert_eq!(wide.navigation_width, 224.0);
+        let medium = AdaptiveLayout::new(1024.0, 768.0, false, true, false);
+        assert_eq!(
+            medium.navigation_presentation,
+            NavigationPresentation::Compact
+        );
+        assert_eq!(medium.navigation_width, 56.0);
+        let phone = AdaptiveLayout::new(390.0, 844.0, false, true, false);
+        assert_eq!(
+            phone.navigation_presentation,
+            NavigationPresentation::Overlay
+        );
+        assert_eq!(phone.navigation_width, 0.0);
+        assert_eq!(
+            AdaptiveLayout::new(1600.0, 1000.0, true, true, false).navigation_presentation,
+            NavigationPresentation::Hidden
+        );
+
+        let mut workspace = Workspace::default();
+        workspace.toggle_navigation(wide);
+        assert!(workspace.navigation_compact && !workspace.navigation_open);
+        let compact = wide.with_navigation(workspace.navigation_compact);
+        assert_eq!(compact.navigation_width, 56.0);
+        workspace.navigate(Destination::Settings);
+        workspace.toggle_navigation(phone);
+        assert!(workspace.navigation_overlay(phone));
+        assert!(workspace.navigation_compact);
+        assert!(workspace.dismiss_visible(false));
+        assert!(!workspace.navigation_open && workspace.navigation_compact);
+        workspace.toggle_navigation(compact);
+        assert!(!workspace.navigation_compact && !workspace.navigation_open);
+    }
+
+    #[test]
+    fn overlay_navigation_hides_the_sheet_and_restores_its_intent() {
+        let mut workspace = Workspace::default();
+        workspace.open(Pane::Comments);
+        let phone = AdaptiveLayout::new(390.0, 844.0, false, true, false);
+        assert_eq!(
+            workspace.presented_pane(Destination::Document, false, false, phone),
+            Some(Pane::Comments)
+        );
+        workspace.toggle_navigation(phone);
+        assert_eq!(
+            workspace.presented_pane(Destination::Document, false, false, phone),
+            None
+        );
+        assert_eq!(
+            workspace.navigation_selection(Destination::Document),
+            "comments"
+        );
+        assert_eq!(
+            phone
+                .with_navigation_overlay(workspace.navigation_overlay(phone))
+                .taskbar_height,
+            0.0
+        );
+        assert_eq!(workspace.pane, Some(Pane::Comments));
+        assert!(workspace.dismiss_visible(false));
+        assert_eq!(
+            workspace.navigation_selection(Destination::Document),
+            "comments"
+        );
+        assert_eq!(
+            workspace.presented_pane(Destination::Document, false, false, phone),
+            Some(Pane::Comments)
+        );
+        assert_eq!(
+            workspace.presented_pane(Destination::Files, false, false, phone),
+            None
+        );
+        assert_eq!(
+            workspace.presented_pane(Destination::Settings, false, false, phone),
+            None
+        );
+    }
+
+    #[test]
+    fn opening_content_starts_with_the_document_and_all_drawers_share_one_side() {
+        for command in ["sample", "import", "open-project", "add-blank"] {
+            for temporary in [false, true] {
+                let mut workspace = Workspace::default();
+                workspace.open(Pane::Document);
+                workspace.before_command(command, temporary);
+                assert_eq!(workspace.destination, Destination::Document);
+                assert_eq!(workspace.pane, None);
+            }
+        }
+        let desktop = AdaptiveLayout::new(1280.0, 900.0, false, true, false);
+        for pane in [
+            Pane::Tools,
+            Pane::Scan,
+            Pane::Annotate,
+            Pane::Edit,
+            Pane::Forms,
+            Pane::Sign,
+            Pane::Ocr,
+            Pane::Pages,
+            Pane::Comments,
+            Pane::Export,
+            Pane::Document,
+            Pane::View,
+        ] {
+            assert_eq!(desktop.presentation(Some(pane)), "right");
+        }
+    }
+
+    #[test]
+    fn inspection_waits_for_visible_idle_work_and_does_not_retry_failed_reads() {
+        let mut gate = InspectionGate::default();
+        assert!(!gate.should_request("source-a", 0, false, false, false));
+        assert!(!gate.should_request("source-a", 0, true, false, true));
+        assert!(gate.should_request("source-a", 0, true, false, false));
+        assert!(!gate.should_request("source-a", 0, true, false, false));
+        assert!(!gate.should_request("source-a", 0, false, false, false));
+        assert!(!gate.should_request("source-a", 0, true, false, false));
+        // Applying an edit can populate a new revision while the host is busy.
+        // Undo must inspect the original revision again even if it was seen before.
+        assert!(!gate.should_request("source-b", 0, true, true, true));
+        assert!(gate.should_request("source-a", 0, true, false, false));
+        assert!(gate.should_request("source-a", 1, true, false, false));
+        assert!(!gate.should_request("", 0, true, false, false));
     }
 }
