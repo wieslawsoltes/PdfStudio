@@ -12,7 +12,7 @@ use ferroui_base::{BoxedValue, Ref};
 use ferroui_controls::automation::AutomationProperties;
 use ferroui_controls::primitives::ScrollBarVisibility;
 use ferroui_controls::{
-    Border, Control, ItemsSource, NavigationView, NavigationViewBackButtonVisible,
+    Border, Button, Control, ItemsSource, NavigationView, NavigationViewBackButtonVisible,
     NavigationViewItem, NavigationViewItemSeparator, NavigationViewPaneDisplayMode, TextBox,
 };
 use ferroui_view::prelude::*;
@@ -54,6 +54,8 @@ pub fn Workspace() -> Element {
     let revision = use_signal(|| 0u64);
     let workspace = use_signal(WorkspaceState::default);
     let surface_size = use_signal(|| (0.0_f64, 0.0_f64));
+    let canvas_ref = use_hook(NodeRef::<DocumentCanvas>::new);
+    let close_ref = use_hook(NodeRef::<Button>::new);
     crate::STATE_SIGNAL.with(|slot| slot.set(Some(state_signal)));
     crate::WIDTH_SIGNAL.with(|slot| slot.set(Some(width_signal)));
     crate::HEIGHT_SIGNAL.with(|slot| slot.set(Some(height_signal)));
@@ -82,6 +84,28 @@ pub fn Workspace() -> Element {
         && !(layout.phone && operation);
     let pane = if pane_visible { intent.pane } else { None };
     let layout = layout.with_panel(pane_visible);
+    // Moving between a transient sheet, its thread detail, and the canvas must
+    // leave keyboard focus on a visible control. Otherwise hiding the invoking
+    // button makes raw keys fall back to the top level rather than this view.
+    let thread = if pane == Some(Pane::Comments) {
+        state.selected_annotation_id.clone()
+    } else {
+        None
+    };
+    use_effect_with(
+        (editor, pane, intent.focus, intent.navigation_open, thread),
+        move |(editor, pane, _, navigation, _)| {
+            if *editor && !*navigation {
+                if pane.is_some() {
+                    if let Some(close) = close_ref.get_untracked() {
+                        close.focus();
+                    }
+                } else if let Some(canvas) = canvas_ref.get_untracked() {
+                    canvas.focus();
+                }
+            }
+        },
+    );
 
     // Presentation follows commands even if the underlying document value does
     // not change (for example, choosing the already-selected drawing tool).
@@ -279,7 +303,10 @@ pub fn Workspace() -> Element {
             Grid{column_definitions:"*,44",
                 Border{vertical_alignment:VerticalAlignment::Center,{heading(selected_panel.title())}}
                 Border{Grid.column:1,
-                    {compact_button("close-inspector","Close panel","close",true,false,move ||workspace.update(|w|w.pane=None))}
+                    {button().name("close-inspector").node_ref(close_ref)
+                        .automation_properties_name(Some("Close panel".into())).width(44.0).height(44.0)
+                        .on_click(move |_|workspace.update(|w|w.pane=None))
+                        .child(icons::icon("close",18.0)).into_element()}
                 }
             }
             {panel_body}
@@ -302,7 +329,7 @@ pub fn Workspace() -> Element {
         Grid{is_visible:editor,column_definitions:format!("{left_width},*,{right_width},{}",layout.utility_width),
             Grid{Grid.column:1,row_definitions:format!("{},*,{}",if operation||intent.focus{0}else{48},if operation{56}else{0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
-                {El::<DocumentCanvas>::new().name("document-canvas").grid_row(1)
+                {El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref).grid_row(1)
                     .is_enabled(!state.busy&&!intent.navigation_open&&!(temporary&&pane_visible)).into_element()}
                 Border{Grid.row:2,is_visible:operation,{toolbars::operation(&state,layout)}}
             }
