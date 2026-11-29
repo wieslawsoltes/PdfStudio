@@ -1,7 +1,7 @@
 use super::{
-    invalid, DejaVuReviewMetrics, ReviewAnnotation, ReviewBounds, ReviewError, ReviewId,
-    ReviewPageSize, ReviewPoint, ReviewReply, ReviewResult, ReviewStatus, ReviewTextMetrics,
-    ReviewTimestamp,
+    invalid, DejaVuReviewMetrics, ReplyPatch, ReviewAnnotation, ReviewBounds, ReviewError,
+    ReviewId, ReviewPageSize, ReviewPoint, ReviewReply, ReviewResult, ReviewStatus,
+    ReviewTextMetrics, ReviewTimestamp,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
@@ -166,6 +166,11 @@ pub enum ReviewCommand {
         id: ReviewId,
         reply_id: ReviewId,
     },
+    UpdateReply {
+        id: ReviewId,
+        reply_id: ReviewId,
+        patch: ReplyPatch,
+    },
     Resolve {
         id: ReviewId,
         resolved: bool,
@@ -274,6 +279,14 @@ impl ReviewCommand {
             Self::RemoveReply { id, reply_id } => {
                 let current = layer.annotation_mut(&id)?;
                 *current = current.without_reply(&reply_id, at.clone())?;
+            }
+            Self::UpdateReply {
+                id,
+                reply_id,
+                patch,
+            } => {
+                let current = layer.annotation_mut(&id)?;
+                *current = current.with_updated_reply(&reply_id, &patch, at.clone())?;
             }
             Self::Resolve { id, resolved } => {
                 let current = layer.annotation_mut(&id)?;

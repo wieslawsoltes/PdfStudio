@@ -374,6 +374,54 @@ export function addReply(
   validateAnnotations([updated]);
   return updated;
 }
+
+/** Immutable reply text edit. Identity, ancestry and unknown source data survive.
+ * `expected` optionally guards a draft against changes made after it was opened.
+ */
+export function updateReply(annotation, replyId, patch, { now = isoNow(), expected } = {}) {
+  validateAnnotations([annotation]);
+  if (
+    !patch ||
+    typeof patch !== 'object' ||
+    Array.isArray(patch) ||
+    Object.keys(patch).some((key) => !['author', 'contents'].includes(key))
+  )
+    throw new Error('Unsupported reply update. Only author and contents can be edited.');
+  if (!validDate(now)) throw new Error('Invalid reply modification timestamp.');
+  for (const [key, value] of Object.entries(patch)) {
+    if (typeof value !== 'string') throw new Error(`Invalid reply ${key}.`);
+    text(value, key === 'author' ? 1000 : 100000, `reply ${key}`);
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value))
+      throw new Error(`Invalid control character in reply ${key}.`);
+  }
+  if (Object.hasOwn(patch, 'contents') && !patch.contents.trim())
+    throw new Error('A comment reply must contain text.');
+  const index = annotation.replies?.findIndex((reply) => reply.id === replyId) ?? -1;
+  if (index < 0) throw new Error('The comment reply no longer exists.');
+  const reply = annotation.replies[index];
+  if (expected !== undefined) {
+    if (
+      !expected ||
+      typeof expected !== 'object' ||
+      Array.isArray(expected) ||
+      Object.entries(expected).some(
+        ([key, value]) =>
+          !['author', 'contents', 'modifiedAt'].includes(key) || typeof value !== 'string',
+      )
+    )
+      throw new Error('Invalid reply revision guard.');
+    if (Object.entries(expected).some(([key, value]) => (reply[key] ?? '') !== value))
+      throw new Error('This reply changed while you were editing. Reload it before saving.');
+  }
+  if (Object.entries(patch).every(([key, value]) => (reply[key] ?? '') === value))
+    return annotation;
+  const updated = structuredClone(annotation);
+  Object.assign(updated.replies[index], patch, { modifiedAt: now });
+  updated.modifiedAt = now;
+  validateAnnotations([updated]);
+  return updated;
+}
+
 export function setAnnotationResolved(annotation, resolved, options) {
   return updateAnnotation(
     annotation,

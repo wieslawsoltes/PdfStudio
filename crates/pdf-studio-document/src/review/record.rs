@@ -1,7 +1,7 @@
 use super::{invalid, ReviewError, ReviewResult};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
 };
 
@@ -424,7 +424,52 @@ pub struct ReviewReply {
     pub created_at: ReviewTimestamp,
     pub modified_at: ReviewTimestamp,
     pub in_reply_to: ReviewId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_annotation_id: Option<String>,
+    /// Provider/source provenance is opaque to the review editor and survives edits.
+    #[serde(default, flatten)]
+    pub extensions: BTreeMap<String, serde_json::Value>,
 }
+
+/// Only editable reply text belongs in a patch. Identity, creation time, parent
+/// links and imported-source provenance are immutable through this API.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplyPatch {
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "reply_patch_text"
+    )]
+    pub author: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "reply_patch_text"
+    )]
+    pub contents: Option<String>,
+}
+
+fn reply_patch_text<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    // Omitted fields mean no change; explicit null is not a text edit.
+    String::deserialize(deserializer).map(Some)
+}
+
+impl ReplyPatch {
+    pub fn validate(&self) -> ReviewResult<()> {
+        if let Some(author) = &self.author {
+            validate_text(author, 1000)?;
+        }
+        if let Some(contents) = &self.contents {
+            validate_text(contents, 100_000)?;
+            if contents.trim().is_empty() {
+                return Err(invalid("a comment reply must contain text"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ReviewReply {
     pub fn new(
         id: ReviewId,
@@ -439,6 +484,8 @@ impl ReviewReply {
             created_at: at.clone(),
             modified_at: at,
             in_reply_to: parent,
+            source_annotation_id: None,
+            extensions: BTreeMap::new(),
         }
     }
     pub fn validate(&self) -> ReviewResult<()> {
@@ -447,7 +494,45 @@ impl ReviewReply {
         self.created_at.validate()?;
         self.modified_at.validate()?;
         validate_text(&self.author, 1000)?;
-        validate_text(&self.contents, 100_000)
+        validate_text(&self.contents, 100_000)?;
+        if let Some(source) = &self.source_annotation_id {
+            validate_text(source, 200)?;
+        }
+        for key in self.extensions.keys() {
+            validate_text(key, 200)?;
+            if matches!(
+                key.as_str(),
+                "id" | "author"
+                    | "contents"
+                    | "createdAt"
+                    | "modifiedAt"
+                    | "inReplyTo"
+                    | "sourceAnnotationId"
+            ) {
+                return Err(invalid(
+                    "reply provenance cannot shadow a standard record field",
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub fn patched(&self, patch: &ReplyPatch, at: ReviewTimestamp) -> ReviewResult<Self> {
+        self.validate()?;
+        patch.validate()?;
+        at.validate()?;
+        let mut next = self.clone();
+        if let Some(author) = &patch.author {
+            next.author = author.clone();
+        }
+        if let Some(contents) = &patch.contents {
+            next.contents = contents.clone();
+        }
+        if next == *self {
+            return Ok(next);
+        }
+        next.modified_at = at;
+        next.validate()?;
+        Ok(next)
     }
 }
 
@@ -589,6 +674,30 @@ impl ReviewAnnotation {
         next.validate()?;
         Ok(next)
     }
+    /// Edit a reply without changing its identity, creation time, ancestry or
+    /// provenance. Locked annotation geometry does not lock its discussion.
+    pub fn with_updated_reply(
+        &self,
+        id: &ReviewId,
+        patch: &ReplyPatch,
+        at: ReviewTimestamp,
+    ) -> ReviewResult<Self> {
+        self.validate()?;
+        let index = self
+            .replies
+            .iter()
+            .position(|reply| &reply.id == id)
+            .ok_or_else(|| ReviewError::MissingAnnotation(id.to_string()))?;
+        let updated = self.replies[index].patched(patch, at.clone())?;
+        let mut next = self.clone();
+        if updated == self.replies[index] {
+            return Ok(next);
+        }
+        next.replies[index] = updated;
+        next.modified_at = at;
+        next.validate()?;
+        Ok(next)
+    }
     pub fn without_reply(&self, id: &ReviewId, at: ReviewTimestamp) -> ReviewResult<Self> {
         self.validate()?;
         at.validate()?;
@@ -664,6 +773,7 @@ impl ReviewAnnotation {
             reply.in_reply_to = map[&reply.in_reply_to].clone();
             reply.created_at = at.clone();
             reply.modified_at = at.clone();
+            reply.source_annotation_id = None;
         }
         next.validate()?;
         Ok(next)

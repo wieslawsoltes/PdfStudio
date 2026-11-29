@@ -6,6 +6,7 @@ import { readNativeAnnotations } from '../web/lib/pdf-annotations.js';
 import { reconcileNativeAnnotations } from '../web/lib/pdf-review-save.js';
 import { saveOriginalPdf } from '../web/lib/pdf-native-save.js';
 import { newDocument, newPage, rotatePage } from '../web/lib/model.js';
+import { updateReply } from '../web/lib/annotations.js';
 
 const key = PDFName.of;
 const geometry = { left: 0, bottom: 0, width: 300, height: 400, pageWidth: 300, pageHeight: 400 };
@@ -120,6 +121,39 @@ test('changing only a reply comment keeps its source icon, rectangle and popup',
   assert.equal(savedReply.lookup(key('AP'))?.get(key('N'))?.toString(), replyAppearance.toString());
   assert.equal(savedReply.get(key('Rect')).toString(), oldRect);
   assert.equal(savedReply.get(key('Popup')).toString(), popup.toString());
+});
+
+test('the reusable reply editor saves Unicode content through stable native reply references', async () => {
+  const { pdf, page, reply, popup, replyAppearance, imported } = await fixture();
+  const existing = imported.annotations[0].replies[0];
+  const updated = updateReply(
+    imported.annotations[0],
+    existing.id,
+    { author: 'Wiesław', contents: 'Poprawiona odpowiedź — Ελληνικά' },
+    {
+      now: '2026-11-29T10:00:00.000Z',
+      expected: { contents: existing.contents, modifiedAt: existing.modifiedAt },
+    },
+  );
+  await reconcileNativeAnnotations(
+    page,
+    [updated],
+    geometry,
+    () => {
+      throw new Error('Reply metadata does not need a font');
+    },
+    { baseline: imported.annotations, importedIds: imported.importedIds },
+  );
+  const saved = await PDFDocument.load(await pdf.save({ updateFieldAppearances: false }));
+  const result = readNativeAnnotations(saved.getPage(0), viewport).annotations[0].replies[0];
+  assert.equal(result.id, existing.id);
+  assert.equal(result.sourceAnnotationId, reply.toString());
+  assert.equal(result.contents, 'Poprawiona odpowiedź — Ελληνικά');
+  assert.equal(result.author, 'Wiesław');
+  const node = saved.context.lookup(reply);
+  assert.equal(node.lookup(key('AP')).get(key('N')).toString(), replyAppearance.toString());
+  assert.equal(node.get(key('Popup')).toString(), popup.toString());
+  assert.equal(node.get(key('VendorData')).decodeText(), 'retain reply extension');
 });
 
 test('rotating a PDF page preserves native source annotation appearances', async () => {

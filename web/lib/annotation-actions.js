@@ -6,6 +6,7 @@ import {
   duplicateAnnotation,
   deleteAnnotation,
   addReply,
+  updateReply,
   deleteReply,
   setAnnotationResolved,
   moveAnnotation,
@@ -212,6 +213,12 @@ export function dispatchAnnotation(studio, command) {
       updated = deleteReply(annotation, command.replyId);
       label = 'Delete comment reply';
       break;
+    case 'annotation-reply-update':
+      updated = updateReply(annotation, command.replyId, command.patch, {
+        ...(command.expected !== undefined ? { expected: command.expected } : {}),
+      });
+      label = 'Edit comment reply';
+      break;
     case 'annotation-resolve':
       updated = setAnnotationResolved(annotation, command.value);
       label = command.value ? 'Resolve comment' : 'Reopen comment';
@@ -219,12 +226,25 @@ export function dispatchAnnotation(studio, command) {
     default:
       throw new Error('Unsupported annotation action.');
   }
+  if (updated === annotation) return;
+  const replyEdit = type === 'annotation-reply-update';
+  if (replyEdit) {
+    const scope = JSON.stringify([studio.document.id, page.id, id, command.replyId]);
+    // A continuous editor may opt into 700 ms history coalescing, but edits to
+    // different replies must never collapse into the same undo entry. Native
+    // inline Save sends one complete patch and keeps its own atomic undo step.
+    if (command.coalesce !== true || studio.replyEditContext !== scope) studio.lastEdit = null;
+    studio.replyEditContext = scope;
+  } else studio.replyEditContext = null;
   studio.change(
     label,
     (doc) => {
       const target = doc.pages.find((p) => p.id === page.id);
       target.annotations[target.annotations.findIndex((a) => a.id === id)] = updated;
     },
-    { coalesce: type === 'annotation-update' },
+    {
+      coalesce: type === 'annotation-update' || (replyEdit && command.coalesce === true),
+      ...(replyEdit ? { render: false } : {}),
+    },
   );
 }

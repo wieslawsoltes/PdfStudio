@@ -144,6 +144,12 @@ All commands carry `type`. These have no additional fields: `new-document`, `imp
 | `annotation-reply`                          | `id`, `contents`, `author`                                                                                                                                                                                                                                                |
 | `annotation-resolve`                        | `id`, `value`: resolved boolean                                                                                                                                                                                                                                           |
 
+`annotation-reply-update` accepts `id`, `replyId`, and a `patch` containing optional
+`author`/`contents`, with optional `expected` values for optimistic conflict detection and
+`coalesce` for explicitly continuous editing. `annotation-reply-delete` accepts `id` and
+`replyId` and removes the selected reply and its descendants. Native reply drafts commit
+one undoable update when Save is chosen. See the [reply editing contract](../../docs/reply-editing.md).
+
 Crop gestures are validated for convexity locally; the processing core still validates geometry
 at the trust boundary. Source originals stay in the host. Every image sent to the UI is a bounded
 preview; exporting must render from the original at the requested DPI.

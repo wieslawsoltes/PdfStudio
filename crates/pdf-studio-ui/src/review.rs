@@ -2,14 +2,16 @@
 
 use crate::{
     dispatch,
-    state::{Annotation, UiSnapshot},
+    state::{Annotation, AnnotationReply, UiSnapshot},
     widgets::*,
 };
+use ferroui_base::input::Key;
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::{TextTrimming, TextWrapping};
-use ferroui_controls::{primitives::ToggleButton, TextBox};
+use ferroui_controls::{primitives::ToggleButton, Button, TextBox};
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
+use std::{cell::Cell, rc::Rc};
 
 pub const TOOLS: &[(&str, &str)] = &[
     ("note", "Note"),
@@ -320,6 +322,167 @@ pub struct CommentInputs {
     pub reply: Signal<String>,
 }
 
+#[derive(Clone, PartialEq)]
+struct ReplyDraft {
+    original: AnnotationReply,
+    author: String,
+    contents: String,
+    submitted: bool,
+}
+
+impl ReplyDraft {
+    fn new(reply: AnnotationReply) -> Self {
+        Self {
+            author: reply.author.clone(),
+            contents: reply.contents.clone(),
+            original: reply,
+            submitted: false,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        let valid_text = |value: &str, maximum| {
+            value.encode_utf16().count() <= maximum
+                && !value
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        };
+        !self.contents.trim().is_empty()
+            && valid_text(&self.author, 1000)
+            && valid_text(&self.contents, 100_000)
+    }
+
+    fn conflicts(&self, reply: &AnnotationReply) -> bool {
+        self.original.author != reply.author
+            || self.original.contents != reply.contents
+            || self.original.modified_at != reply.modified_at
+    }
+}
+
+fn edit_reply_draft(draft: Signal<Option<ReplyDraft>>, key: &str, value: String) {
+    let mut next = draft.get_untracked();
+    if let Some(current) = &mut next {
+        if key == "author" {
+            current.author = value;
+        } else {
+            current.contents = value;
+        }
+    }
+    draft.set_if_changed(next);
+}
+
+fn save_reply_draft(annotation_id: &str, reply_id: &str, draft: Signal<Option<ReplyDraft>>) {
+    let Some(mut current) = draft.get_untracked() else {
+        return;
+    };
+    if !current.valid() || current.submitted {
+        return;
+    }
+    let command = json!({
+        "type":"annotation-reply-update", "id":annotation_id, "replyId":reply_id,
+        "patch":{"author":current.author,"contents":current.contents},
+        "expected":{"author":current.original.author,"contents":current.original.contents,
+                    "modifiedAt":current.original.modified_at},
+        "coalesce":false,
+    });
+    current.submitted = true;
+    draft.set(Some(current));
+    dispatch(command);
+}
+
+/// Each keyed reply owns its draft; typing never writes document history.
+#[component(rerender)]
+fn ReplyCard(
+    annotation_id: String,
+    reply: AnnotationReply,
+    busy: bool,
+    error: Option<String>,
+) -> Element {
+    let draft = use_signal(|| None::<ReplyDraft>);
+    let editor = use_hook(NodeRef::<TextBox>::new);
+    let edit_button = use_hook(NodeRef::<Button>::new);
+    let was_editing = use_hook(|| Rc::new(Cell::new(false)));
+    use_effect_with((reply.clone(), error), move |(reply, error)| {
+        let Some(mut current) = draft.get_untracked() else {
+            return;
+        };
+        if current.submitted {
+            if current.author == reply.author && current.contents == reply.contents {
+                draft.set(None);
+            } else if error.is_some() || current.conflicts(reply) {
+                // Keep a rejected draft available instead of discarding typed text.
+                current.submitted = false;
+                draft.set(Some(current));
+            }
+        }
+    });
+    let value = draft.get();
+    let editing = value.is_some();
+    use_effect_with(editing, move |editing| {
+        if was_editing.replace(*editing) && !*editing {
+            if let Some(button) = edit_button.get_untracked() {
+                button.focus();
+            }
+        }
+    });
+    let edited = reply.modified_at != reply.created_at;
+    let edit_reply = reply.clone();
+    let delete_root = annotation_id.clone();
+    let delete_reply = reply.id.clone();
+    let editor_view = if let Some(value) = value {
+        let conflicts = value.conflicts(&reply);
+        let changed = value.author != reply.author || value.contents != reply.contents;
+        let valid = value.valid();
+        let pending = value.submitted;
+        let save_root = annotation_id.clone();
+        let save_reply = reply.id.clone();
+        rsx! {StackPanel{spacing:8.0,
+            Border{is_enabled:!busy&&!pending,
+                {field("Author",format!("comment-reply-author-{}",reply.id),value.author,
+                    move |value|edit_reply_draft(draft,"author",value.to_string()))}}
+            {text_box().name(format!("comment-reply-editor-{}",reply.id)).node_ref(editor)
+                .automation_properties_name(Some("Edit reply text".into()))
+                .text(value.contents).accepts_return(true).min_height(80.0).max_height(180.0)
+                .text_wrapping(TextWrapping::Wrap).is_enabled(!busy&&!pending)
+                .on_loaded(move |_|{if let Some(editor)=editor.get_untracked(){editor.focus();}})
+                .on_changed(TextBox::text_property(),move |value|edit_reply_draft(draft,"contents",value.clone().unwrap_or_default()))
+                .on_key_down(move |event|{if event.key==Key::Escape{event.set_handled(true);draft.set(None);}})
+                .into_element()}
+            Border{is_visible:conflicts,{caption("This reply changed while you were editing. Cancel to load its latest text.")}}
+            Border{is_visible:!valid,{caption("Enter reply text before saving (up to 100,000 characters).")}}
+            WrapPanel{
+                {named_button(format!("comment-reply-save-{}",reply.id),if pending{"Saving…"}else{"Save reply"},"accept",
+                    !busy&&!pending&&!conflicts&&changed&&valid,true,
+                    move ||save_reply_draft(&save_root,&save_reply,draft))}
+                {named_button(format!("comment-reply-cancel-{}",reply.id),"Cancel","close",true,false,move ||draft.set(None))}
+            }
+        }}
+    } else {
+        Element::Empty
+    };
+    surface(
+        rsx! {StackPanel{spacing:6.0,
+            Grid{column_definitions:"*,Auto,Auto",
+                StackPanel{spacing:2.0,
+                    {caption(if reply.author.is_empty(){"You".to_string()}else{reply.author.clone()})}
+                    {caption(format!("{}{}",reply.created_at.split('T').next().unwrap_or(""),if edited{" · edited"}else{""}))}
+                }
+                Border{Grid.column:1,is_visible:!editing,
+                    {button().name(format!("comment-reply-edit-{}",reply.id)).node_ref(edit_button)
+                        .automation_properties_name(Some("Edit reply".into())).width(44.0).height(44.0).is_enabled(!busy)
+                        .on_click(move |_|draft.set(Some(ReplyDraft::new(edit_reply.clone()))))
+                        .child(crate::icons::icon("edit",18.0)).into_element()}}
+                Border{Grid.column:2,is_visible:!editing,
+                    {compact_button(format!("comment-reply-delete-{}",reply.id),"Delete reply and nested replies","delete",!busy,false,
+                        move ||dispatch(json!({"type":"annotation-reply-delete","id":delete_root,"replyId":delete_reply})))}}
+            }
+            TextBlock{is_visible:!editing,text:reply.contents.clone(),text_wrapping:TextWrapping::Wrap}
+            {editor_view}
+        }},
+        10.0,
+    )
+}
+
 pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
     let source = if state.comments.is_empty() {
         &state.annotations
@@ -374,10 +537,9 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
         let contents_id = a.id.clone();
         let reply_id = a.id.clone();
         let author = state.annotation_author.clone();
-        let replies=a.replies.iter().map(|r|surface(rsx! {StackPanel{spacing:5.0,
-            {caption(format!("{} · {}",r.author,r.created_at.split('T').next().unwrap_or("")))}
-            TextBlock{text:r.contents.clone(),text_wrapping:TextWrapping::Wrap}
-        }},10.0)).collect::<Vec<_>>();
+        let replies=a.replies.iter().map(|r|rsx! {ReplyCard{key:format!("{}:{}",a.id,r.id),
+            annotation_id:a.id.clone(),reply:r.clone(),busy:state.busy,error:state.error.clone()
+        }}).collect::<Vec<_>>();
         rsx! {StackPanel{spacing:12.0,
             {named_button("comment-back","Back to comments","up",true,false,||dispatch(json!({"type":"annotation-select","id":null})))}
             TextBlock{text:format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),font_size:16.0,text_wrapping:TextWrapping::Wrap}
