@@ -123,10 +123,20 @@ try {
       `${label}: the browser host overflows its viewport: ${JSON.stringify(host)}`,
     );
     const names = ['document-header', 'workspace-navigation'];
+    if (snapshot.phone && snapshot.shortHeight && snapshot.panelVisible)
+      assert(
+        !elements.some((element) => element.name === 'mobile-taskbar'),
+        `${label}: the background taskbar consumes space needed by the short-height sheet`,
+      );
     if (snapshot.destination === 'document') {
       names.push('document-canvas');
       if (snapshot.panelVisible) names.push('inspector-pane');
-      if (snapshot.phone && !snapshot.focus && (await state()).tool !== 'crop')
+      if (
+        snapshot.phone &&
+        !snapshot.focus &&
+        (await state()).tool !== 'crop' &&
+        !(snapshot.shortHeight && snapshot.panelVisible)
+      )
         names.push('mobile-taskbar');
     }
     const bounds = {};
