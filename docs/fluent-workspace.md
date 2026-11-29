@@ -30,6 +30,10 @@ row and duplicated right utility rail have been removed. One contextual toolbar 
 selection, the active drawing tool or pan, history, task options and focus mode. The current
 annotation tool remains identifiable after its drawer closes.
 
+The status footer follows the active destination, retaining errors and in-progress feedback.
+In the document page bar, multipage reading shows the currently visible range independently
+of the editing selection; previous/next navigation starts from that range.
+
 See [adaptive-workspace.md](adaptive-workspace.md) for the exact breakpoint, geometry,
 focus and diagnostic contracts.
 
@@ -55,9 +59,11 @@ Each editing workflow puts its immediate action before optional controls:
   arrangement and page-wide actions remain available in focused groups.
 - **Comments:** list/search/filter and thread detail share the task drawer. Reply editing
   retains local Save/Cancel drafts and existing conflict protection.
-- **Pages:** compact thumbnail rows use an inline batch checkbox, preserving room for page
-  names and actions at both desktop and phone widths. Page preview and batch selection are
-  separate input targets.
+- **Pages:** a finite native ListBox virtualizes and recycles compact thumbnail rows, with
+  an additional half-viewport cache on each side. Page preview and batch selection are
+  separate input targets. Counts, Select all and Page actions stay in the compact header;
+  a bounded action subview contains organization, import and naming controls. Back to pages
+  restores the retained list and scroll position.
 - **Scan / OCR:** the main preparation or recognition action is followed by language,
   crop/paper/color details and optional advanced adjustments. Settings controls the default
   Guided/Advanced expansion policy.
@@ -65,6 +71,25 @@ Each editing workflow puts its immediate action before optional controls:
   Agreement preparation, field review and sending keep their existing explicit stages.
 - **Save & export:** PDF output and editable-project output are presented together near the
   top; page layout, quality, annotation flattening and metadata live in PDF export options.
+
+## Reading and scrolling
+
+The retained canvas is the direct content of the native `document-scroll` ScrollViewer.
+Its logical-scroll contract exposes the full document extent while the physical canvas stays
+viewport-sized. FerroUI owns wheel/trackpad movement, scrollbars and touch inertia; the app
+owns page-anchored zoom and deliberate editing captures. Scroll chaining is disabled at the
+document and Pages-list boundaries.
+
+With canvas focus, PageUp/PageDown move the reading viewport in Continuous, Facing and Grid,
+and Home/End move to the beginning/end. Single mode retains page-selection navigation.
+Window/drawer reflow preserves the document anchor, and modal surfaces prevent background
+scrolling. These view operations do not create document-history entries.
+
+Readable previews are limited to twelve cached bitmaps and 64 MiB of decoded pixels, with
+at most 1200 pixels per side. Gallery thumbnails fit within 130 × 195 pixels. Their delivery
+refreshes the canvas and mounted row hosts for that page, without replacing the list source
+or scrolling back to the selected page. `studioPageView()` and `studioPagesView()` expose
+the native scrolling and realization diagnostics described in the [host contract](../apps/pdf-studio/HOST-CONTRACT.md).
 
 ## Clear file operations
 
@@ -92,7 +117,8 @@ provider protocols or turn navigation into a remote write operation.
 
 `crates/pdf-studio-ui/src/design.rs` defines application layout and typography values.
 `widgets.rs` provides wrapping page/section headers, native workflow cards, fields, actions,
-captions and themed surfaces.
+captions and themed surfaces. Workflow icons align with their titles. The `action_row` helper
+uses native WrapPanel item/line spacing so independent commands remain separated when wrapping.
 
 | Shared value | Logical pixels |
 | --- | ---: |
@@ -100,6 +126,7 @@ captions and themed surfaces.
 | Compact page gutter | 16 |
 | Section spacing | 24 |
 | Item spacing | 12 |
+| Action item / wrapped-line gap | 8 |
 | Common control minimum | 44 |
 | Maximum page-content width | 1120 |
 | Maximum Settings page width | 800 |

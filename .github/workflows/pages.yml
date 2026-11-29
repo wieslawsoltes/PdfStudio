@@ -55,6 +55,10 @@ jobs:
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
           /tmp/pdf-studio-workspace-tests
+      - name: Verify native scroll inertia
+        run: cargo test --locked -p ferroui-base --lib scroll_inertia_ -- --test-threads=1
+      - name: Verify reading-footer signal lifecycle
+        run: node scripts/verify-reading-footer.mjs
       - run: npm ci
       - run: npm run format:check
       - run: npm test
@@ -82,6 +86,7 @@ jobs:
           mkdir -p dist/screenshots
           cp tmp/*editor.png dist/screenshots/
           cp tmp/responsive-layout.json dist/screenshots/
+          cp tmp/scroll-performance.json dist/screenshots/
       - name: Save browser verification screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -90,6 +95,7 @@ jobs:
           path: |
             tmp/*editor.png
             tmp/responsive-layout.json
+            tmp/scroll-performance.json
           if-no-files-found: ignore
       - name: Save browser failure screenshot
         if: failure()
@@ -99,6 +105,8 @@ jobs:
           path: |
             tmp/browser-failure.png
             tmp/browser-failure-layout.json
+            tmp/scroll-failure.png
+            tmp/scroll-performance.json
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:

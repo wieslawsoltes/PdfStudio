@@ -19,9 +19,10 @@ viewport lifecycle, and validation scope.
 | `studioSetState(json)`                                    | Apply the camelCase `UiSnapshot` from `crates/pdf-studio-ui/src/state.rs`. Missing fields take defaults.                                                                                                                                             |
 | `studioSetPreview(rgba, width, height)`                   | Set the currently visible image, maximum 8192 × 8192; RGBA length must match.                                                                                                                                                                        |
 | `studioClearPreview()`                                    | Release the current preview.                                                                                                                                                                                                                         |
-| `studioSetThumbnail(id, rgba, width, height)`             | Update one gallery preview.                                                                                                                                                                                                                          |
+| `studioSetThumbnail(id, rgba, width, height)`             | Update one current-page gallery thumbnail; removed page IDs are ignored. The reference host fits thumbnails within 130 × 195 pixels. Delivery refreshes mounted rows for that ID rather than the whole workspace. |
 | `studioSetPagePreview(id, revision, rgba, width, height)` | Supply one visible-page preview, at most 1200 pixels per side. RGBA length must match. Results for an old revision or removed page are ignored.                                                                                                      |
-| `studioPageView()`                                        | Read page-view diagnostics as a JSON string: effective mode, visible page IDs/indices/bounds, extent, scroll offsets, preview revision and cache count. Single mode reports its mode, revision and cache count.                                      |
+| `studioPageView()`                                        | Read canvas diagnostics as a JSON string: effective mode, visible page bounds/range, native extent/viewport/offset, preview count/bytes, layout/render/request/delivery counters and gesture/inertia state. See the field contract below. |
+| `studioPagesView()`                                       | Read native Pages ListBox diagnostics as a JSON string: realization, selected index, extent/viewport/offset, inertia/chaining configuration, and source/reveal/render counters. Returns `null` when the list is unmounted. |
 | `studioSetViewport(width, height)`                        | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                                                  |
 | `studioResize(width)`                                     | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                                           |
 | `studioDismiss()`                                         | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                                       |
@@ -141,19 +142,48 @@ positions the cover on a separate right-hand page in facing mode. `pages[].width
 are independent of saved PDF page objects. Layout, cover choice and zoom remain view
 preferences, outside document history.
 
+The native `DocumentCanvas` is the **direct content** of `document-scroll`, a FerroUI
+ScrollViewer. Keep this relationship when embedding: the presenter discovers the canvas's
+`IScrollable`/`ILogicalScrollable` contract from its content. The physical canvas remains
+viewport-sized while its logical extent describes the full document. Native scrollbars,
+wheel/trackpad input, touch scrolling and inertia share that offset; scroll chaining is
+disabled. Ctrl/Cmd-wheel and pinch retain page-anchored zoom, and annotation/crop captures
+remain under canvas control. The browser does not supply a second document scroll surface
+or a separate momentum loop.
+
+With canvas keyboard focus, PageUp/PageDown move the viewport in Continuous, Facing and
+Grid; Home/End move to the native scroll extent's beginning/end. They leave the selected
+editing page unchanged. Single mode retains previous/next-page and first/last-page selection.
+The page-navigation footer reports the current visible range in multipage views, independently
+of the selected editing page, and its previous/next buttons navigate from that reading position.
+Scrolling updates this small native footer without replacing the document snapshot.
+
 `previewRevision` is a monotonically increasing JavaScript-safe integer. Increment it when
 the document object changes, including undo/redo and opening another project; keep it stable
 for selection, scrolling and view changes. The native canvas emits `view-pages` with the
-current revision and at most twelve `{id, maxSide}` requests. The host processes those pages
-sequentially, prioritizes the most recently requested viewport, and delivers RGBA through
-`studioSetPagePreview`. The reference `PagePreviewScheduler` discards late results from old
-documents. Gallery thumbnails remain the immediate fallback while readable previews load.
+current revision and at most twelve `{id, maxSide}` requests. An optional `cached` array carries
+at most twelve page IDs currently resident in the native preview cache. That inventory is
+authoritative when supplied: an evicted ID must invalidate its previous delivered-resolution
+record. Omitting it preserves compatibility with the older viewport-only scheduling behavior.
+The host processes requests sequentially, prioritizes the most recently requested viewport,
+and delivers RGBA through `studioSetPagePreview`. The reference `PagePreviewScheduler` discards
+late results from old documents and retains bounded resolution metadata, not a second RGBA
+cache. Gallery thumbnails remain the immediate fallback while readable previews load.
 
-Native multipage storage holds at most twelve additional bitmaps, with at most 1200 × 1200
-RGBA pixels each: a worst-case raw pixel budget of 69,120,000 bytes (about 65.9 MiB), excluding
-the existing active preview, thumbnails and renderer overhead. The setter enforces the
-1200-pixel edge limit. The active-page host preview is separately bounded to 1500 pixels per
-side by the reference controller; `studioSetPreview` retains its existing 8192-pixel API limit.
+Native multipage storage enforces **both** a twelve-bitmap limit and a **64 MiB decoded-pixel
+limit** (`67,108,864` bytes), evicting least-recently-used entries until both hold. Each side is
+limited to 1200 pixels. These limits exclude the active preview, gallery thumbnails and renderer
+overhead. The reference controller separately bounds its active preview to 1500 pixels per
+side and fits gallery thumbnails inside 130 × 195 pixels while preserving aspect ratio;
+`studioSetPreview` retains its existing 8192-pixel API limit.
+
+The host's `pixelBytes` helper preserves an existing typed array's exact buffer, byte offset
+and byte length when creating the byte view passed to the runtime. This removes redundant
+JavaScript typed-array copies; it does **not** make the Wasm/native bitmap boundary zero-copy.
+Thumbnail delivery updates the shared cache and notifies mounted Pages rows for that ID.
+It invalidates the canvas only when a visible page is using that thumbnail as its fallback.
+Offscreen delivery does not rebuild geometry, repaint the document, replace the list source,
+reveal selection or rebuild the shell.
 
 `studioPageView().visible` bounds use local **DocumentCanvas** coordinates, while
 `studioLayout()` and `studioImageBounds()` use the `#out` coordinate system. Add the canvas
@@ -166,6 +196,43 @@ active page remains the annotation-editing target in all layouts. Grid double-cl
 single-page editing. Crop, camera and original comparison temporarily force single mode
 without overwriting `pageLayout`. The drawer expansion control updates presentation only;
 expanded docked drawers preserve at least 360 logical pixels for the document.
+
+`studioPageView()` reports these read-only fields (indices are zero-based):
+
+| Fields | Meaning |
+| --- | --- |
+| `backend`, `mode`, `totalPages`, `selectedIndex`, `revision` | Native backend `ferroui-logical-scroll`, effective mode and document identity/selection context. |
+| `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`, `extentWidth`, `extentHeight` | Native logical scroll metrics in pixels. |
+| `visible`, `firstVisibleIndex`, `lastVisibleIndex` | Visible page records and range; each record has ID, index and local canvas bounds. Single mode uses an empty `visible` array and the selected index for its range. |
+| `cachedPages`, `cachedBytes`, `cacheLimit`, `cacheByteLimit` | Current readable-preview cache occupancy and both enforced limits. |
+| `layoutBuilds`, `renderedPages`, `previewRequests`, `previewDeliveries`, `scrollUpdates` | Geometry-build counter, last rendered page count, emitted request counter, accepted native preview-delivery counter, and native offset-update counter. |
+| `thumbnailInvalidations` | Canvas repaint requests caused by a thumbnail that is currently a visible fallback; offscreen and higher-resolution resident pages are excluded. |
+| `gestureActive`, `inertiaActive`, `gesturesEnded` | Observed native scroll gesture/inertia state and completed-gesture counter. |
+
+Counters belong to the retained canvas lifetime; they are not document-history entries or
+performance guarantees. Reading diagnostics does not force layout, preview delivery or scrolling.
+
+### Virtualized Pages list
+
+`pages-list` is a native ListBox with a finite viewport, a VirtualizingStackPanel, and a
+recycling data template. Its cache extends half a viewport above and below visible rows
+(`cacheLength: 0.5`). The native internal ScrollViewer is named `pages-scroll`; do not wrap the
+list in another unbounded scroll surface. Row controls are created when realized, retaining
+`page-{id}` for page selection and `select-{id}` for the separate batch checkbox.
+
+The fixed header contains `select-all` and `page-options`. The latter toggles a compact
+Page actions view in `page-actions-scroll`, containing the existing page-operation IDs and
+`page-details`/`page-name`. Back to pages restores the retained list and scroll position.
+Checkbox commands come from clicks, not recycled property assignment. Selected-page identity
+changes request native reveal; metadata and thumbnail changes preserve the item source.
+
+`studioPagesView()` reports `visible`, `count`, `virtualizing`, `cacheLength`, `realizedCount`,
+`realizedIndices`, `firstRealizedIndex`, `lastRealizedIndex`, and `selectedIndex`, plus native
+`offset: {x,y}`, `extent: {width,height}` and `viewport: {width,height}`. Indices are zero-based;
+an empty realized range uses `null` first/last indices. `inertia` and `chaining` report native
+configuration. `sourceRevision`, `selectionReveals` and `rowRenders` are counters for that mounted
+list, useful for detecting source resets or unnecessary work during thumbnail delivery. Reading
+this export does not realize offscreen controls or change selection.
 
 See [multipage workspace](../../docs/multipage-workspace.md) for layout and input details.
 
@@ -204,7 +271,7 @@ All commands carry `type`. These have no additional fields: `new-document`, `imp
 | `zoom`                                      | `value`: fit-relative factor, 0.25–8                                                                                                                                                                                                                                      |
 | `page-layout`                               | `value`: `single`, `continuous`, `facing`, or `grid`; persisted separately from document history.                                                                                                                                                                         |
 | `view-cover`                                | `value`: boolean; show the first page separately in facing mode.                                                                                                                                                                                                          |
-| `view-pages`                                | `revision`: current safe integer; `pages`: up to twelve `{id, maxSide}` requests generated by the native visible-page canvas.                                                                                                                                             |
+| `view-pages`                                | `revision`: current safe integer; `pages`: up to twelve `{id, maxSide}` requests generated by the native visible-page canvas; optional `cached`: up to twelve currently resident native preview IDs. |
 | `compare`                                   | `value`: show unprocessed original                                                                                                                                                                                                                                        |
 | `crop-change`, `apply-crop`                 | `points`: four normalized clockwise points, TL/TR/BR/BL                                                                                                                                                                                                                   |
 | `crop-aspect`                               | `value`: auto, a4, a4-landscape, letter, or letter-landscape                                                                                                                                                                                                              |

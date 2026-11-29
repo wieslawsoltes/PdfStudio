@@ -455,6 +455,8 @@ try {
   console.log('ok  Wasm edge detection, perspective crop, and document processing');
 
   await navigate('pages');
+  await click('page-options');
+  await scrollControlTo('duplicate', 'page-actions-scroll');
   await click('duplicate');
   await settled('s.pages.length===2');
   await click('undo');
@@ -917,6 +919,18 @@ try {
     await closePanel();
     await page.waitFor(`${pageViewExpression}.mode===${JSON.stringify(mode)}`, 15_000);
   }
+  async function selectPageNumber(number) {
+    // Editing selection is explicit. The multipage footer navigates from the
+    // visible range and can be at a boundary while another page is selected.
+    await closePanel();
+    await click('document-view');
+    await expectPanel('view');
+    await editText('view-page-number', String(number));
+    await scrollInspectorTo('view-go-page');
+    await click('view-go-page');
+    await settled(`s.selectedId===s.pages[${number - 1}].id`);
+    await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+  }
   await closePanel();
   await click('document-view');
   await expectPanel('view');
@@ -933,7 +947,7 @@ try {
   await click('expand-inspector');
   await page.waitFor(`!${workspaceExpression}.expandedPanel`, 15_000);
   await closePanel();
-  if ((await state()).selectedId !== (await state()).pages[0].id) await click('previous-page');
+  if ((await state()).selectedId !== (await state()).pages[0].id) await selectPageNumber(1);
   await choosePageLayout('grid');
   await page.waitFor(
     `${pageViewExpression}.visible.length===2 && ${pageViewExpression}.cachedPages>=1`,
@@ -949,7 +963,7 @@ try {
   );
   await settled('s.selectedId===s.pages[1].id');
   await captureSettled('tmp/multipage-grid-editor.png');
-  await click('previous-page');
+  await selectPageNumber(1);
   await settled('s.selectedId===s.pages[0].id');
   await choosePageLayout('facing');
   pageView = await page.evaluate(pageViewExpression);
@@ -978,11 +992,14 @@ try {
     520,
   );
   await page.waitFor(`${pageViewExpression}.scrollY>0`, 15_000);
-  await click('next-page');
+  await selectPageNumber(2);
   await settled('s.selectedId===s.pages[1].id');
   await page.waitFor(`${pageViewExpression}.visible.some(item=>item.index===1)`, 15_000);
   await captureSettled('tmp/multipage-continuous-editor.png');
-  if ((await state()).selectedId !== originalSelection) await click('previous-page');
+  if ((await state()).selectedId !== originalSelection) {
+    const originalIndex = (await state()).pages.findIndex((item) => item.id === originalSelection);
+    await selectPageNumber(originalIndex + 1);
+  }
   await choosePageLayout('single');
   assert(
     documentIdentity(await state()) === multipageDocument,
@@ -1143,7 +1160,6 @@ try {
 
       await tap('task-pages');
       await expectPanel('pages');
-      await scrollControlTo('select-all', 'pages-scroll');
       await controlBounds('select-all');
       await scrollControlTo(`page-${workspaceRestored.selectedId}`, 'pages-scroll');
       if (viewport.name === 'mobile') await captureSettled('tmp/mobile-pages-editor.png');

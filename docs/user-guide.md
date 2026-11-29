@@ -28,6 +28,8 @@ Choose **Open files** on Home, **Add files** when a document is already open, or
 
 The browser file picker provides access to files and the photo gallery. On phones, its available sources may include the camera. Supported image types follow the browser's decoders; JPEG, PNG, and WebP are portable choices. PDFs are previewed using PDF.js while their original bytes are kept for vector-preserving assembly.
 
+Use **View** for Single page, Continuous, Facing pages or Page grid. In multipage views, the page bar shows the visible page range and its previous/next buttons continue from that reading position. With the document focused, Page Up/Down move the viewport and Home/End go to the beginning/end; Single page uses those keys to select previous/next or first/last pages. Scrolling does not change the page selected for editing. Choosing a page or **Go to page** brings that page back into view, including when it is already selected.
+
 ## Capture with a camera
 
 Choose **Scan with camera** on Home or **Camera scan** in Document actions. Grant camera access when the browser asks and position the entire page in view. **Switch** changes between front and rear cameras where available. **Capture** adds a page while leaving the camera open for the next capture. **Done** closes the stream and returns to review. The camera also stops when the application goes into the background.
@@ -68,7 +70,7 @@ Adjust brightness, contrast, saturation, illumination correction, denoise, sharp
 
 ## Organize and annotate
 
-Open **Pages** from the phone task bar or **Organize pages** from navigation to see thumbnails and page actions. Checkboxes support batch actions. Use **Move up/down**, **Duplicate**, **Rotate**, and **Delete** to assemble the order. Undo and redo retain source references rather than copying large photographs.
+Open **Pages** from the phone task bar or **Organize pages** from navigation to browse thumbnails. The list uses native scrolling and touch momentum, loading visible rows as you move through long documents. Tap a page to edit it; use its separate checkbox or **Select all pages** for batch selection. **Page actions** in the list header opens **Move up/down**, **Duplicate**, **Rotate**, **Delete**, adding pages, and **Selected page** naming controls. **Back to pages** restores the list and its scroll position. Undo and redo retain source references rather than copying large photographs.
 
 The Annotate drawer provides quick **Note**, **Highlight**, and **Ink** actions, a tool selector, and a collapsible catalog of all drawing and markup tools. The catalog includes notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and redaction. Click to place notes/text/stamps; drag for lines, boxes, and ink. Polygon/polyline tools collect vertices and expose **Finish** and **Cancel** in the operation strip. Selecting a tool on a phone closes its sheet so you can work on the page.
 

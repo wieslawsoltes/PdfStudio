@@ -37,7 +37,9 @@ The host remains the sole owner of document contents, history, processing and st
 `workspace.rs` owns presentation intent; `shell.rs` maps that intent to the retained tree.
 Resizing never changes pages, annotations, the selected editing tool or undo history. Closed
 drawers stay closed. The named `DocumentCanvas` stays at one stable position in the tree across
-destinations and sizes, retaining its preview buffers, pan/zoom state and pointer interaction.
+destinations and sizes inside the native `document-scroll` ScrollViewer, retaining its preview
+buffers, pan/zoom state and pointer interaction. Its physical control is viewport-sized; native
+logical-scroll metrics represent the full document extent.
 
 ## Document workflow
 
@@ -73,6 +75,12 @@ opens the same task catalogue used elsewhere, including Edit PDF, Forms, E-sign,
 and OCR. Page selection closes the Pages sheet. View opens page layout, zoom and navigation.
 Application appearance and Guided/Advanced scan detail belong to Settings, independent of the
 current document and its history.
+
+The Pages drawer reserves its body for a virtualized thumbnail list. A fixed compact header
+contains counts, Select all and **Page actions**. Page actions opens a bounded action view;
+**Back to pages** returns to the retained list. Batch checkboxes remain separate from page
+selection, and selecting a different editing page requests native selection reveal. The list
+does not jump back to the current page as thumbnails arrive.
 
 ## Exact adaptive policy
 
@@ -113,6 +121,10 @@ its own close button and input remain reachable. Closing the sheet restores the 
 View remains reachable from navigation, the document menu and the mobile View shortcut when
 the secondary page bar is hidden.
 
+The status footer follows the active destination while retaining global errors and in-progress
+feedback. Document page counts appear in Document, so a prior scan result or page count does not
+remain beneath unrelated Home, Files or Settings content.
+
 ### One supporting panel
 
 Every docked task drawer uses the right side. Its normal width is 34% of the space remaining
@@ -124,6 +136,14 @@ Portrait phone sheets use the full available width. Short-height or non-phone te
 use up to 380 pixels. Normal sheet height is 78% of the workspace body, clamped to 240–620 pixels
 and bounded by available height; short-height sheets use the available body. Native ScrollViewers
 own content scrolling. There is one visible inspector and one close/expand header.
+
+Most task content uses the drawer's `inspector-scroll`. Pages owns its bounded `pages-list`
+ListBox instead of nesting that list inside another ScrollViewer. The standard native template
+supplies `pages-scroll`, with a VirtualizingStackPanel, recycling data template, half-viewport
+cache on each side, inertia enabled and scroll chaining disabled. Only realized rows have
+controls and thumbnail subscriptions. Metadata changes reuse the item source; page identity or
+order changes replace it. The alternate `page-actions-scroll` shares the same bounded body and
+keeps all page operations reachable in short-height layouts.
 
 The Files destination adapts independently: when its usable content is at least 900 pixels wide,
 browsing and contextual actions have separate columns and scroll owners. The file list uses
@@ -144,6 +164,32 @@ Focus mode hides navigation, drawers and secondary chrome. Exiting focus restore
 pane intent. Opening/closing a temporary surface moves keyboard focus to its visible close
 button or back to the retained canvas. Navigation handlers read the current viewport at invocation
 time rather than capturing the layout that existed when the control was first mounted.
+
+### Document scroll ownership
+
+`document-scroll` owns scrollbars, wheel/trackpad movement and native touch inertia. The canvas
+implements `IScrollable`/`ILogicalScrollable` with pixel-based extent, viewport and offset,
+while retaining a viewport-sized drawing surface and drawing only visible page records.
+It publishes complete metric updates under a feedback guard, so native offset coercion does
+not overwrite a newly anchored view. Drawer/window reflow preserves the multipage viewport's
+document anchor.
+
+Ctrl/Cmd-wheel and pinch zoom keep their page anchor. Annotation drawing/manipulation, crop
+handles and mouse pan explicitly own their captures. A temporary task sheet or navigation
+overlay disables the document scroll host and canvas; captured editing gestures also reject
+native scroll updates. Ordinary touch scrolling uses FerroUI's recognizer and momentum rather
+than a separate application timer. Scroll chaining is disabled, so reaching a document/list edge
+does not scroll the surrounding application page.
+
+With canvas focus, PageUp/PageDown move the viewport in Continuous, Facing and Grid, and
+Home/End use the native scroll beginning/end. Single mode retains page-selection navigation.
+The document page bar subscribes to the visible reading range without updating the host snapshot
+or rerendering the full shell. Its previous/next actions navigate from that range and explicitly
+reveal the destination, including an already-selected editing page that has scrolled out of view.
+
+Thumbnail arrival is a targeted presentation update: the cache changes, the canvas is
+invalidated, and any mounted Pages row for that identity refreshes. It does not replace the
+workspace snapshot or ItemsSource and does not request selection reveal.
 
 ## Browser viewport integration
 
@@ -170,9 +216,9 @@ iOS/Android verification of browser chrome, keyboards, camera permissions or fil
 ## Embedding, commands, and diagnostic exports
 
 The native `pdf-studio-ui` API exposes `create_view`, `install_command_handler`, `set_state`,
-`set_viewport`, legacy `resize`, `dismiss`, `workspace_state`, `image_bounds`, and separate
-pixel-buffer preview/thumbnail setters. Native command dispatch updates presentation intent
-before calling the host handler; it does not create another document model.
+`set_viewport`, legacy `resize`, `dismiss`, `workspace_state`, `image_bounds`, `page_view_state`,
+`pages_view_state`, and separate pixel-buffer preview/thumbnail setters. Native command dispatch
+updates presentation intent before calling the host handler; it does not create another document model.
 
 | API                                        | Contract                                                                                                                                                     |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -186,13 +232,21 @@ before calling the host handler; it does not create another document model.
 | `runtime.studioState()`                    | Native UI snapshot as JSON.                                                                                                                                  |
 | `runtime.studioLayout()`                   | Visible positive-sized retained controls: name, text where available, type and bounds.                                                                       |
 | `runtime.studioImageBounds()`              | Displayed document image bounds as JSON, or `null`.                                                                                                          |
-| `runtime.studioPageView()`                 | Page mode, visible bounds, extent, scrolling and preview cache diagnostics.                                                                                  |
+| `runtime.studioPageView()`                 | Canvas mode, visible bounds, native extent/viewport/offset, preview count/bytes and layout/render/request/gesture diagnostics.                                  |
+| `runtime.studioPagesView()`                | Pages ListBox realization, native extent/viewport/offset, selected index, inertia/chaining, source revision and row/reveal counters; `null` before mounting. |
 
 Navigation diagnostics distinguish `navigationPresentation` (`expanded`, `compact`, `overlay`,
 `hidden`), reserved `navigationWidth`, effective `navigationOpen`, and transient
 `navigationOverlayOpen`. A pinned desktop navigation pane is open without being a modal overlay.
 `panel` describes intent; `panelVisible` describes what is actually presented. These distinctions
 let embedding hosts and tests observe responsive presentation without changing document state.
+
+Pages-list diagnostics expose `count`, `realizedCount`, `realizedIndices`, first/last realized
+indices, `selectedIndex`, `cacheLength`, `offset`, `extent`, `viewport`, `inertia`, `chaining`,
+`sourceRevision`, `selectionReveals` and `rowRenders`. These describe the native list itself;
+they do not create missing rows or change selection. Document diagnostics identify the backend
+as `ferroui-logical-scroll` and distinguish preview-cache size, actual rendered page count and
+active native gesture/inertia state.
 
 Diagnostic bounds use native top-level logical coordinates. Browser consumers should account
 for `#out.getBoundingClientRect()` and any safe-area/visual-viewport offset. Runtime JSON exports
@@ -223,6 +277,12 @@ persisted preference reloads. Successful screenshot captures wait for the native
 navigation selection animation to finish; semantic selection is checked separately. Browser
 checks must pass against the newly compiled application
 before a release is described as rendered-verified; adding a test does not establish its outcome.
+
+The native scrolling refactor additionally needs acceptance evidence for bounded 200–1000-page
+list realization, native wheel and scrollbar movement, touch momentum after release, capture
+and modal isolation, resize anchoring, and correct batch/page actions after recycling. Targeted
+thumbnail updates must preserve source/reveal counters and current scroll position. These are
+acceptance requirements, not claims that the new build has already passed them.
 
 [GitHub Actions](https://github.com/wieslawsoltes/PdfStudio/actions) records the exact verified
 revision and publishes the screenshots. The deployed

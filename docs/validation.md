@@ -16,6 +16,8 @@ rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-
 /tmp/pdf-studio-page-layout-tests
 rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
 /tmp/pdf-studio-workspace-tests
+cargo test --locked -p ferroui-base --lib scroll_inertia_ -- --test-threads=1
+node scripts/verify-reading-footer.mjs
 npm ci
 scripts/build-web.sh
 PDF_STUDIO_REQUIRE_WASM=1 npm test
@@ -44,6 +46,19 @@ dictionaries, and saves/reopens a complete project from the browser Files worksp
 The project check compares page identities, dimensions,
 the Document preset, crop aspect, and all four crop coordinates. Unexpected request failures or
 browser errors fail the check. It does not use the user's browser profile or camera.
+
+The browser command also runs `tests/browser-scroll.mjs`. That gate imports a separate
+authored 500-page editable project through Open project, then exercises native document
+scrollbars, wheel input, viewport keys, touch inertia and page-list virtualization. It records
+actual native extent/offset, realized rows, cache occupancy and work counters in
+`tmp/scroll-performance.json`, with desktop and phone captures. The fixture shares one
+small source image, so its purpose is to expose work proportional to page count and input
+regressions; it is not a PDF-decoding throughput benchmark.
+
+The footer lifecycle script compiles the actual registration functions and tests against
+FerroUI's actual signal/owner runtime using native thread-local storage and an absent render
+owner. It verifies deduplication, disposal and replacement without compiling the renderer.
+Native mounting, layout and input are covered separately by the rendered browser workflows.
 
 ## Engines and document correctness
 
