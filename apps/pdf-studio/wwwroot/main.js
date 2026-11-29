@@ -1,8 +1,9 @@
 import { FerroExports } from './ferroui.js';
 import { loadModule } from './ferroui-loader.js';
-import { setupHost, setupViewport } from './host.js';
+import { setupHost, setupViewport, setupAppearance } from './host.js';
 
 let viewport;
+const appearance = setupAppearance();
 try {
   const stage = document.getElementById('out');
   const loaded = await loadModule({
@@ -13,7 +14,8 @@ try {
     const runtime = await loaded.createRuntime();
     FerroExports.attach(runtime);
     globalThis.pdfStudio = runtime;
-    const host = await setupHost(runtime);
+    appearance.attach(runtime);
+    const host = await setupHost(runtime, { appearance });
     if (host && !globalThis.pdfStudioHost) globalThis.pdfStudioHost = host;
     runtime.runMain(globalThis.location.search);
     viewport = setupViewport(runtime, stage);
@@ -22,6 +24,7 @@ try {
   }
 } catch (error) {
   viewport?.dispose();
+  appearance.dispose();
   console.error('Pdf Studio failed to start', error);
   const out = document.getElementById('out');
   out.replaceChildren();

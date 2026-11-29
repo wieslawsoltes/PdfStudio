@@ -4,7 +4,9 @@
 
 use crate::canvas::DocumentCanvas;
 use crate::workspace::{AdaptiveLayout, Destination, Pane, Workspace as WorkspaceState};
-use crate::{catalog, files, home, icons, inspector, pages, review, toolbars, widgets::*};
+use crate::{
+    catalog, edit, files, home, icons, inspector, pages, review, signing, toolbars, widgets::*,
+};
 use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::TextTrimming;
@@ -26,6 +28,9 @@ const NAVIGATION: &[(&str, &str)] = &[
     ("document", "Document"),
     ("adjust", "Scan & clean"),
     ("annotate", "Annotate"),
+    ("edit", "Edit PDF"),
+    ("forms", "Fill & prepare forms"),
+    ("sign", "E-sign"),
     ("ocr", "Recognize text"),
     ("pages", "Organize pages"),
     ("comments", "Comments"),
@@ -240,6 +245,9 @@ pub fn Workspace() -> Element {
         Pane::Tools => catalog::contents(&state, (panel_width - 24.0).max(1.0), open.clone()),
         Pane::Scan => inspector::adjust_panel(&state),
         Pane::Annotate => review::tools_panel(&state),
+        Pane::Edit => edit::edit_panel(&state),
+        Pane::Forms => edit::forms_panel(&state),
+        Pane::Sign => signing::panel(&state),
         Pane::Ocr => inspector::ocr_panel(&state),
         Pane::Comments => review::comments_panel(&state, comment_inputs),
         Pane::Export => inspector::export_panel(&state),

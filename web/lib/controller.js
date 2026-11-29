@@ -15,6 +15,9 @@ import { Processor } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
 import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
+import { saveOriginalPdf } from './pdf-native-save.js';
+import { PdfEditingWorkspace } from './pdf-editing.js';
+import { SigningWorkspace } from './signing-workspace.js';
 import {
   paintAnnotations,
   hasRedactions,
@@ -62,6 +65,8 @@ export class StudioController {
     this.scanReports = new Map();
     this.documentLocations = new Map();
     this.storageSaveOperation = null;
+    this.pdfEditing = new PdfEditingWorkspace(this);
+    this.signing = new SigningWorkspace(this);
     this.workspaceMode = 'guided';
     try {
       if (localStorage.getItem('pdf-studio-workspace-mode') === 'advanced')
@@ -112,6 +117,9 @@ export class StudioController {
       busy: this.busy || !!storage?.busy,
       progress: this.progress * 100,
       error: this.error,
+      pdfEditing: this.pdfEditing?.snapshot() || null,
+      signing: this.signing?.snapshot() || null,
+      canPasteAnnotation: !!this.annotationClipboard,
       pages: this.document.pages.map((p) => ({
         id: p.id,
         name: p.name,
@@ -361,18 +369,22 @@ export class StudioController {
     this.publish();
     console.error(error);
   }
-  async run(label, action) {
-    if (this.busy) return;
+  async run(label, action, { rethrow = false } = {}) {
+    if (this.busy) {
+      if (rethrow) throw new Error('Wait for the current document operation to finish.');
+      return;
+    }
     this.busy = true;
     this.error = null;
     this.status = label;
     this.progress = 0;
     this.publish();
     try {
-      await action();
+      return await action();
     } catch (error) {
       if (error?.name !== 'AbortError' && error?.kind !== 'cancelled') this.fail(error);
       else this.status = 'Operation cancelled';
+      if (rethrow) throw error;
     } finally {
       this.busy = false;
       this.progress = 0;
@@ -445,11 +457,20 @@ export class StudioController {
       }
     }
     if (imported.length) {
+      const firstPdf =
+        this.document.pages.length === 0 &&
+        files.length === 1 &&
+        imported.every((page) => page.pdfSourceId);
       normalizeReviewIdentities(imported, this.document.pages);
       this.change(
         'Import pages',
         (doc) => {
           doc.pages.push(...imported);
+          if (firstPdf) {
+            doc.title = String(files[0].name || 'Document').replace(/\.pdf$/i, '');
+            doc.export.paper = 'original';
+            doc.export.margins = 0;
+          }
         },
         { render: false },
       );
@@ -693,36 +714,56 @@ export class StudioController {
   async createPdf(selectedOnly = false) {
     const document = clone(this.document);
     if (selectedOnly) document.pages = document.pages.filter((p) => this.selection.has(p.id));
-    const blob = await assemblePdf(
-      document,
-      this.assets,
-      async (page) => {
-        const image = page.pdfSourceId
-          ? await rasterizePdfPage(page, this.assets, document.export.dpi)
-          : await decodeImage(await this.assets.get(page.sourceId));
-        const plan = pipelinePlan(page, image.width, image.height),
-          output = await this.processor.call('process', image, plan.settings);
-        const odd = page.rotation % 180 !== 0,
-          [logicalWidth, logicalHeight] = plan.logicalSize;
-        if (image.natural) {
-          output.physicalWidth =
-            logicalWidth *
-            (odd ? image.natural.height / image.height : image.natural.width / image.width);
-          output.physicalHeight =
-            logicalHeight *
-            (odd ? image.natural.width / image.width : image.natural.height / image.height);
-        } else {
-          const sourceScale = Math.min(
-            image.originalWidth / image.width,
-            image.originalHeight / image.height,
-          );
-          output.physicalWidth = (logicalWidth * sourceScale * 72) / document.export.dpi;
-          output.physicalHeight = (logicalHeight * sourceScale * 72) / document.export.dpi;
-        }
-        return output;
-      },
-      this.progressUpdate,
-    );
+    const preserve =
+      !selectedOnly &&
+      !document.export.flattenAnnotations &&
+      document.export.paper === 'original' &&
+      document.export.margins === 0 &&
+      !document.export.watermark &&
+      !document.export.pageNumbers;
+    const original = preserve
+      ? await saveOriginalPdf(document, this.assets, {
+          loadFont: async () => {
+            const response = await fetch(
+              new URL('vendor/DejaVuSans.ttf', globalThis.document.baseURI),
+            );
+            if (!response.ok) throw new Error('The annotation font could not be loaded.');
+            return new Uint8Array(await response.arrayBuffer());
+          },
+        })
+      : null;
+    const blob =
+      original ||
+      (await assemblePdf(
+        document,
+        this.assets,
+        async (page) => {
+          const image = page.pdfSourceId
+            ? await rasterizePdfPage(page, this.assets, document.export.dpi)
+            : await decodeImage(await this.assets.get(page.sourceId));
+          const plan = pipelinePlan(page, image.width, image.height),
+            output = await this.processor.call('process', image, plan.settings);
+          const odd = page.rotation % 180 !== 0,
+            [logicalWidth, logicalHeight] = plan.logicalSize;
+          if (image.natural) {
+            output.physicalWidth =
+              logicalWidth *
+              (odd ? image.natural.height / image.height : image.natural.width / image.width);
+            output.physicalHeight =
+              logicalHeight *
+              (odd ? image.natural.width / image.width : image.natural.height / image.height);
+          } else {
+            const sourceScale = Math.min(
+              image.originalWidth / image.width,
+              image.originalHeight / image.height,
+            );
+            output.physicalWidth = (logicalWidth * sourceScale * 72) / document.export.dpi;
+            output.physicalHeight = (logicalHeight * sourceScale * 72) / document.export.dpi;
+          }
+          return output;
+        },
+        this.progressUpdate,
+      ));
     return {
       blob,
       document,

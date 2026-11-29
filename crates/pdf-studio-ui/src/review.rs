@@ -196,6 +196,10 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         let lock = annotation.id.clone();
         let locked = annotation.locked;
         let hidden_id = annotation.id.clone();
+        let copy = annotation.id.clone();
+        let cut = annotation.id.clone();
+        let front = annotation.id.clone();
+        let back = annotation.id.clone();
         rsx! {
             StackPanel { spacing:8.0,
                 {heading(format!("Selected {}{}",label(&annotation.kind).to_lowercase(),if annotation.hidden{" · hidden"}else{""}))}
@@ -208,12 +212,24 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                     .on_changed(ToggleButton::is_checked_property(),move |value|update(Some(hidden_id.clone()),"hidden",json!(value.unwrap_or(false))))
                     .child("Hide annotation").into_element()}
                 {caption("Drag inside the selection to move. Drag a handle to resize. Delete removes it; arrow keys nudge it.")}
+                Expander{name:"annotation-arrangement",header:"Clipboard & arrangement",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    StackPanel{spacing:8.0,
+                        WrapPanel{
+                            {named_button("annotation-copy","Copy","duplicate",can_edit,false,move ||dispatch(json!({"type":"annotation-copy","id":copy})))}
+                            {named_button("annotation-cut","Cut","crop",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-cut","id":cut})))}
+                            {action("Paste","annotation-paste",can_edit&&state.can_paste_annotation)}
+                        }
+                        {named_button("annotation-front","Bring to front","up",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":front,"direction":"front"})))}
+                        {named_button("annotation-back","Send to back","down",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-layer","id":back,"direction":"back"})))}
+                        {caption("Copy, cut, and paste work between pages in this workspace. Use Ctrl/Cmd+C, X, or V.")}
+                    }}
             }
         }
     } else {
         rsx! { StackPanel { spacing:7.0,
             {heading("Drawing properties")}
             {caption("Choose a tool, then draw on the page. Use Select to edit an existing mark.")}
+            {action("Paste annotation","annotation-paste",can_edit&&state.can_paste_annotation)}
         } }
     };
     let line_endings = if let Some(annotation) =

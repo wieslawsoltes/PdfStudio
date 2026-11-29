@@ -587,3 +587,45 @@ test('OCR close settles hanging recognition and permits a fresh queued job', asy
   assert.equal(stops, 1);
   await engine.close();
 });
+
+test('annotation clipboard preserves discussion identity and cross-page paste shares undo history', () => {
+  const { studio, dispatch, events } = editor(2);
+  dispatch({ type: 'annotate', kind: 'note', point: [0.2, 0.3] });
+  const original = studio.page.annotations[0];
+  dispatch({ type: 'annotation-reply', id: original.id, contents: 'Discuss this' });
+  dispatch({ type: 'annotation-copy', id: original.id });
+  assert.ok(studio.snapshot().canPasteAnnotation);
+  dispatch({ type: 'select-page', id: studio.document.pages[1].id });
+  dispatch({ type: 'annotation-paste' });
+  const pasted = studio.page.annotations[0];
+  assert.notEqual(pasted.id, original.id);
+  assert.equal(pasted.replies[0].contents, 'Discuss this');
+  assert.equal(pasted.replies[0].inReplyTo, pasted.id);
+  assert.notEqual(pasted.replies[0].id, studio.document.pages[0].annotations[0].replies[0].id);
+  dispatch({ type: 'undo' });
+  assert.equal(studio.page.annotations.length, 0);
+  assert.equal(studio.document.pages[0].annotations.length, 1);
+  assert.equal(events.errors.length, 0);
+});
+
+test('annotation layer changes are reversible and locked cut never changes the clipboard', () => {
+  const { studio, dispatch, events } = editor();
+  for (const x of [0.1, 0.2, 0.3]) dispatch({ type: 'annotate', kind: 'note', point: [x, 0.2] });
+  const ids = studio.page.annotations.map((a) => a.id);
+  dispatch({ type: 'annotation-layer', id: ids[0], direction: 'front' });
+  assert.deepEqual(
+    studio.page.annotations.map((a) => a.id),
+    [ids[1], ids[2], ids[0]],
+  );
+  dispatch({ type: 'undo' });
+  assert.deepEqual(
+    studio.page.annotations.map((a) => a.id),
+    ids,
+  );
+  dispatch({ type: 'annotation-copy', id: ids[1] });
+  dispatch({ type: 'annotation-update', id: ids[0], patch: { locked: true } });
+  dispatch({ type: 'annotation-cut', id: ids[0] });
+  assert.match(events.errors.at(-1).message, /Unlock/);
+  assert.equal(studio.annotationClipboard.id, ids[1]);
+  assert.equal(studio.page.annotations.length, 3);
+});

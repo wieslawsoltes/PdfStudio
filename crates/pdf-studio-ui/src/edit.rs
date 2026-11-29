@@ -143,7 +143,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
         {heading("Edit existing text")}
         {caption(if runs.is_empty(){"No editable text was found on this page. For a scan, use Recognize text to extract its words.".to_string()}else{format!("{} text segments on this page",runs.len())})}
         Border{is_visible:!runs.is_empty(),
-            {combo_box().name("pdf-text-run").automation_properties_name(Some("Text segment to edit".into()))
+            {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-text-run").automation_properties_name(Some("Text segment to edit".into()))
                 .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
                 .selected_index(selected_index).is_enabled(!state.busy)
                 .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -153,7 +153,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
                             dispatch(json!({"type":"pdf-select-run","index":index}));
                         }
                     }
-                }).children(choices).into_element()}
+                }).children(choices).into_element()}}
         }
         Border{is_visible:run.is_some(),
             StackPanel{spacing:10.0,
@@ -204,7 +204,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
         StackPanel{spacing:10.0,margin:(0.0,10.0),
             {caption(if images.is_empty(){"No embedded images were found on this page.".to_string()}else{format!("{} embedded images on this page",images.len())})}
             Border{is_visible:!images.is_empty(),
-                {combo_box().name("pdf-image").automation_properties_name(Some("PDF image to replace".into()))
+                {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-image").automation_properties_name(Some("PDF image to replace".into()))
                     .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
                     .is_enabled(!state.busy).selected_index(selected_index)
                     .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -213,7 +213,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
                                 dispatch(json!({"type":"pdf-select-image","name":name}));
                             }
                         }
-                    }).children(choices).into_element()}
+                    }).children(choices).into_element()}}
             }
             Border{is_visible:!reason.is_empty(),{caption(reason)}}
             Border{is_visible:selected.is_some_and(|image|flag(image,"has_soft_mask")),
@@ -501,7 +501,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                 {caption(if fields.is_empty(){"This PDF has no interactive form fields. Create a field below to make the page fillable.".to_string()}else{format!("{} fields in this document · * required",fields.len())})}
                 Border{is_visible:flag(&editing["info"],"has_xfa"),{caption("This document includes an XFA form. Fields that need the original XFA form engine are shown as read-only.")}}
                 Border{is_visible:!fields.is_empty(),
-                    {combo_box().name("pdf-form-field").automation_properties_name(Some("Form field to fill".into()))
+                    {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-form-field").automation_properties_name(Some("Form field to fill".into()))
                         .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).is_enabled(!state.busy)
                         .selected_index(selected_index)
                         .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -510,7 +510,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                                     dispatch(json!({"type":"pdf-select-field","name":name}));
                                 }
                             }
-                        }).children(choices).into_element()}
+                        }).children(choices).into_element()}}
                 }
                 {selected_editor}
                 {rule()}

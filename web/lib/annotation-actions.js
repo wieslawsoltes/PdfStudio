@@ -63,6 +63,18 @@ export function annotationDefaults(studio, key, value) {
 
 export function dispatchAnnotation(studio, command) {
   const { type, id } = command;
+  if (type === 'annotation-paste') {
+    if (!studio.page || !studio.annotationClipboard || studio.compare) return;
+    const copied = moveAnnotation(duplicateAnnotation(studio.annotationClipboard), 0.02, 0.02);
+    const pageId = studio.page.id;
+    studio.change('Paste annotation', (doc) =>
+      doc.pages.find((p) => p.id === pageId).annotations.push(copied),
+    );
+    studio.selectedAnnotationId = copied.id;
+    studio.tool = 'select';
+    studio.publish();
+    return;
+  }
   if (type === 'annotate') {
     if (!studio.page || studio.compare || !ANNOTATION_KINDS.includes(command.kind)) return;
     const annotation = createAnnotation(command.kind, {
@@ -118,6 +130,41 @@ export function dispatchAnnotation(studio, command) {
   }
   let updated, label;
   switch (type) {
+    case 'annotation-copy':
+    case 'annotation-cut': {
+      if (type === 'annotation-cut' && annotation.locked)
+        throw new Error('Unlock the annotation before cutting it.');
+      studio.annotationClipboard = structuredClone(annotation);
+      if (type === 'annotation-cut')
+        studio.change('Cut annotation', (doc) => {
+          const target = doc.pages.find((p) => p.id === page.id);
+          target.annotations = deleteAnnotation(target.annotations, id);
+        });
+      studio.status =
+        type === 'annotation-copy' ? 'Annotation copied within Pdf Studio' : 'Annotation cut';
+      studio.publish();
+      return;
+    }
+    case 'annotation-layer': {
+      if (annotation.locked) throw new Error('Unlock the annotation before arranging it.');
+      if (!['front', 'back', 'forward', 'backward'].includes(command.direction))
+        throw new Error('Invalid annotation arrangement.');
+      studio.change('Arrange annotation', (doc) => {
+        const items = doc.pages.find((p) => p.id === page.id).annotations;
+        const from = items.findIndex((a) => a.id === id);
+        const to =
+          command.direction === 'front'
+            ? items.length - 1
+            : command.direction === 'back'
+              ? 0
+              : Math.max(
+                  0,
+                  Math.min(items.length - 1, from + (command.direction === 'forward' ? 1 : -1)),
+                );
+        if (from !== to) items.splice(to, 0, items.splice(from, 1)[0]);
+      });
+      return;
+    }
     case 'annotation-update': {
       const patch = { ...command.patch };
       if (patch.fill === 'none') patch.fill = null;

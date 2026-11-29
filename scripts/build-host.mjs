@@ -92,6 +92,10 @@ await copyFile(
 const licenses = join(vendor, 'licenses');
 await mkdir(licenses, { recursive: true });
 await copyFile(
+  join(root, 'crates/pdf-studio-docusign/api/LICENSE-DOCUSIGN'),
+  join(licenses, 'DocuSign-OpenAPI-LICENSE'),
+);
+await copyFile(
   join(root, 'crates/pdf-studio-document/assets/FONT-LICENSE.txt'),
   join(licenses, 'DejaVuSans.txt'),
 );

@@ -1,0 +1,403 @@
+import { importPdf } from './pdf.js';
+import { isEdited, clone } from './model.js';
+import { decodeImage, imageDataCanvas, canvasBlob } from './images.js';
+
+const DEFAULT_DRAFT = Object.freeze({
+  text: '',
+  size: '12',
+  x: '72',
+  y: '720',
+  color: '#202020',
+  selectedRun: '',
+  replacement: '',
+  fieldName: '',
+  fieldValue: '',
+  fieldKind: 'text',
+  fieldWidth: '200',
+  fieldHeight: '28',
+  cropLeft: '0',
+  cropBottom: '0',
+  cropRight: '0',
+  cropTop: '0',
+  metadataTitle: '',
+  metadataAuthor: '',
+  metadataSubject: '',
+  bookmarkTitle: '',
+  selectedImage: '',
+  imageWidth: '200',
+  imageHeight: '150',
+});
+
+function numeric(value, label, min = -100000, max = 100000) {
+  const number = Number(value);
+  if (String(value).trim() === '' || !Number.isFinite(number) || number < min || number > max)
+    throw new Error(`${label} must be a number between ${min} and ${max}.`);
+  return number;
+}
+function color(value) {
+  if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error('Use a six-digit hexadecimal text color.');
+  return [1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16) / 255);
+}
+
+/** Original PDF edits are immutable source revisions in the same project history. */
+export class PdfEditingWorkspace {
+  constructor(studio) {
+    this.studio = studio;
+    this.sourceId = null;
+    this.pageIndex = -1;
+    this.info = null;
+    this.runs = [];
+    this.images = [];
+    this.draft = { ...DEFAULT_DRAFT };
+    this.font = null;
+    this.epoch = 0;
+  }
+  snapshot() {
+    const page = this.studio.page;
+    const loaded =
+      !!page?.pdfSourceId && this.sourceId === page.pdfSourceId && this.pageIndex === page.pdfPage;
+    return {
+      available: !!page?.pdfSourceId,
+      loaded,
+      editable: loaded && !this.info.has_signatures && !isEdited(page),
+      sourceId: page?.pdfSourceId || '',
+      pageIndex: page?.pdfPage ?? 0,
+      info: loaded ? this.info : null,
+      runs: loaded ? this.runs : [],
+      images: loaded ? this.images : [],
+      draft: { ...this.draft },
+    };
+  }
+  option(key, value) {
+    if (!(key in DEFAULT_DRAFT)) throw new Error('Unknown PDF editing option.');
+    this.draft[key] = String(value).slice(0, 32000);
+    this.studio.publish();
+  }
+  async refresh() {
+    const page = this.studio.page;
+    if (!page?.pdfSourceId) throw new Error('Open an existing PDF to use its text and form tools.');
+    const epoch = ++this.epoch,
+      sourceId = page.pdfSourceId,
+      index = page.pdfPage;
+    const result = await this.studio.processor.request('pdf-inspect', {
+      bytes: new Uint8Array(await (await this.studio.assets.get(sourceId)).arrayBuffer()),
+      page: index,
+    });
+    if (
+      epoch !== this.epoch ||
+      this.studio.page?.pdfSourceId !== sourceId ||
+      this.studio.page?.pdfPage !== index
+    )
+      return;
+    this.sourceId = sourceId;
+    this.pageIndex = index;
+    this.info = result.info;
+    this.runs = result.runs;
+    this.images = result.images || [];
+    const run =
+      this.runs.find((item) => String(item.index) === this.draft.selectedRun) ||
+      this.runs.find((item) => item.editable) ||
+      this.runs[0];
+    this.draft.selectedRun = run ? String(run.index) : '';
+    this.draft.replacement = run?.text || '';
+    const field =
+      this.info.fields.find((item) => item.name === this.draft.fieldName) ||
+      this.info.fields.find((item) => item.editable) ||
+      this.info.fields[0];
+    this.draft.fieldName = field?.name || '';
+    this.draft.fieldValue = Array.isArray(field?.value.value)
+      ? field.value.value.join('\n')
+      : String(field?.value.value ?? '');
+    this.draft.selectedImage =
+      this.images.find((item) => item.resource_name === this.draft.selectedImage)?.resource_name ||
+      this.images[0]?.resource_name ||
+      '';
+    this.draft.metadataTitle = result.info.metadata.Title || '';
+    this.draft.metadataAuthor = result.info.metadata.Author || '';
+    this.draft.metadataSubject = result.info.metadata.Subject || '';
+    this.studio.status = `PDF details · ${this.runs.length} text segments · ${this.info.fields.length} form fields`;
+    this.studio.publish();
+    return result;
+  }
+  async fontBytes() {
+    if (!this.font) {
+      const response = await fetch(new URL('vendor/DejaVuSans.ttf', globalThis.document.baseURI));
+      if (!response.ok) throw new Error('The PDF editing font could not be loaded.');
+      this.font = new Uint8Array(await response.arrayBuffer());
+    }
+    return this.font;
+  }
+  async apply(commands, label = 'Edit PDF', image = {}) {
+    const studio = this.studio,
+      page = studio.page;
+    if (!page?.pdfSourceId || isEdited(page))
+      throw new Error('Use an original PDF page without scan effects for native content editing.');
+    const sourceId = page.pdfSourceId;
+    const before = studio.document;
+    const supported = new Set([
+      'add_text',
+      'replace_text_run',
+      'set_crop_box',
+      'reset_crop_box',
+      'set_metadata',
+      'add_annotation',
+      'update_annotation',
+      'replace_annotation',
+      'delete_annotation',
+      'set_field_value',
+      'add_field',
+      'set_bookmarks',
+    ]);
+    if (!Array.isArray(commands) || commands.some((command) => !supported.has(command.type)))
+      throw new Error(
+        'Use Organize pages for structural changes. The reusable PDF engine exposes structural batch editing separately.',
+      );
+    const geometric = commands.some((command) =>
+      ['set_crop_box', 'reset_crop_box'].includes(command.type),
+    );
+    if (geometric && before.pages.some((p) => p.pdfSourceId === sourceId && p.annotations.length))
+      throw new Error(
+        'Remove review annotations before changing native page geometry; undo can restore them.',
+      );
+    const result = await studio.processor.request('pdf-edit', {
+      bytes: new Uint8Array(await (await studio.assets.get(sourceId)).arrayBuffer()),
+      font: await this.fontBytes(),
+      page: page.pdfPage,
+      commands,
+      ...image,
+    });
+    const imported = await importPdf(
+      new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
+      studio.assets,
+      studio.progressUpdate,
+    );
+    if (studio.document !== before)
+      throw new Error('The document changed while editing. Try again.');
+    // This app path edits existing pages. Structural batch APIs are exposed by
+    // the reusable engine; the Organize pages workspace owns app page ordering.
+    if (imported.length !== result.info.pages.length)
+      throw new Error('The edited PDF page count is inconsistent.');
+    const annotationEdits = commands.some((command) => /annotation/.test(command.type));
+    studio.change(
+      label,
+      (document) => {
+        document.pages = document.pages.map((old) => {
+          if (old.pdfSourceId !== sourceId) return old;
+          const revised = imported[old.pdfPage];
+          if (!revised) throw new Error('Use Organize pages to remove or reorder pages.');
+          return {
+            ...revised,
+            id: old.id,
+            name: old.name,
+            rotation: old.rotation,
+            crop: old.crop,
+            cropAspect: old.cropAspect,
+            adjustments: old.adjustments,
+            annotations: annotationEdits ? revised.annotations : clone(old.annotations),
+          };
+        });
+      },
+      { render: false },
+    );
+    this.sourceId = null;
+    await studio.renderPreview();
+    void studio.refreshThumbnails();
+    await this.refresh();
+    studio.status = label;
+    studio.publish();
+    return result;
+  }
+  async image(file, replace = false) {
+    if (!file || file.size > 64 * 1024 * 1024)
+      throw new Error('Choose an image smaller than 64 MB.');
+    if (!this.snapshot().loaded) await this.refresh();
+    const resource = replace ? this.draft.selectedImage : '';
+    if (replace && !this.images.some((item) => item.resource_name === resource))
+      throw new Error('Select an image resource on this page to replace.');
+    const decoded = await decodeImage(file, 8000);
+    const canvas = imageDataCanvas(decoded);
+    try {
+      const context = canvas.getContext('2d');
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const bytes = new Uint8Array(
+        await (await canvasBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer(),
+      );
+      const x = numeric(this.draft.x, 'X'),
+        y = numeric(this.draft.y, 'Y');
+      return this.apply([], replace ? 'Replace PDF image' : 'Add PDF image', {
+        imageBytes: bytes,
+        imageResource: resource,
+        imageRect: [
+          x,
+          y,
+          x + numeric(this.draft.imageWidth, 'Image width', 1, 20000),
+          y + numeric(this.draft.imageHeight, 'Image height', 1, 20000),
+        ],
+      });
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  }
+  async action(type, command = {}) {
+    if (type === 'pdf-inspect') return this.refresh();
+    if (!this.snapshot().loaded) await this.refresh();
+    const page = this.studio.page.pdfPage,
+      d = this.draft;
+    switch (type) {
+      case 'pdf-select-image':
+        if (!this.images.some((item) => item.resource_name === command.name))
+          throw new Error('This image resource is no longer available.');
+        this.draft.selectedImage = command.name;
+        this.studio.publish();
+        return;
+      case 'pdf-add-text':
+        if (!d.text.trim()) throw new Error('Enter text to add.');
+        return this.apply(
+          [
+            {
+              type: 'add_text',
+              page,
+              text: d.text,
+              at: [numeric(d.x, 'X'), numeric(d.y, 'Y')],
+              size: numeric(d.size, 'Font size', 1, 500),
+              color: color(d.color),
+            },
+          ],
+          'Add PDF text',
+        );
+      case 'pdf-select-run': {
+        const run = this.runs.find((run) => run.index === Number(command.index));
+        if (!run) throw new Error('This text run is no longer available.');
+        this.draft.selectedRun = String(run.index);
+        this.draft.replacement = run.text || '';
+        this.studio.publish();
+        return;
+      }
+      case 'pdf-replace-text': {
+        const run = this.runs.find((run) => String(run.index) === d.selectedRun);
+        if (!run?.editable)
+          throw new Error(run?.unsupported_reason || 'Select an editable text run.');
+        return this.apply(
+          [
+            {
+              type: 'replace_text_run',
+              page,
+              run: run.index,
+              expected_text: run.text,
+              text: d.replacement,
+            },
+          ],
+          'Replace PDF text',
+        );
+      }
+      case 'pdf-select-field': {
+        const field = this.info.fields.find((field) => field.name === command.name);
+        if (!field) throw new Error('This form field is no longer available.');
+        d.fieldName = field.name;
+        d.fieldValue = Array.isArray(field.value.value)
+          ? field.value.value.join('\n')
+          : String(field.value.value ?? '');
+        this.studio.publish();
+        return;
+      }
+      case 'pdf-set-field': {
+        const field = this.info.fields.find((field) => field.name === d.fieldName);
+        if (!field?.editable)
+          throw new Error(field?.unsupported_reason || 'Select an editable form field.');
+        const value =
+          field.field_type === 'Btn'
+            ? !(field.flags & (1 << 15)) && !(field.flags & (1 << 16))
+              ? { kind: 'checked', value: d.fieldValue === 'true' }
+              : { kind: 'name', value: d.fieldValue }
+            : field.field_type === 'Ch'
+              ? { kind: 'choices', value: d.fieldValue.split('\n').filter(Boolean) }
+              : { kind: 'text', value: d.fieldValue };
+        return this.apply([{ type: 'set_field_value', name: field.name, value }], 'Fill PDF form');
+      }
+      case 'pdf-add-field': {
+        const x = numeric(d.x, 'X'),
+          y = numeric(d.y, 'Y');
+        const kind =
+          d.fieldKind === 'checkbox'
+            ? { kind: 'checkbox', checked: false }
+            : { kind: 'text', value: d.fieldValue, multiline: d.fieldKind === 'multiline' };
+        return this.apply(
+          [
+            {
+              type: 'add_field',
+              page,
+              field: {
+                name: d.fieldName,
+                rect: [
+                  x,
+                  y,
+                  x + numeric(d.fieldWidth, 'Width', 1, 20000),
+                  y + numeric(d.fieldHeight, 'Height', 1, 20000),
+                ],
+                kind,
+              },
+            },
+          ],
+          'Create PDF form field',
+        );
+      }
+      case 'pdf-crop-page': {
+        const box = this.info.pages[page].media_box;
+        const rect = [
+          box[0] + numeric(d.cropLeft, 'Left inset', 0),
+          box[1] + numeric(d.cropBottom, 'Bottom inset', 0),
+          box[2] - numeric(d.cropRight, 'Right inset', 0),
+          box[3] - numeric(d.cropTop, 'Top inset', 0),
+        ];
+        return this.apply([{ type: 'set_crop_box', page, rect }], 'Crop PDF page box');
+      }
+      case 'pdf-reset-crop':
+        return this.apply([{ type: 'reset_crop_box', page }], 'Reset PDF page box');
+      case 'pdf-metadata':
+        return this.apply(
+          [
+            {
+              type: 'set_metadata',
+              metadata: {
+                title: d.metadataTitle,
+                author: d.metadataAuthor,
+                subject: d.metadataSubject,
+              },
+            },
+          ],
+          'Update PDF properties',
+        );
+      case 'pdf-bookmark': {
+        const convert = (b) => ({
+          title: b.title,
+          page: b.page ?? 0,
+          open: true,
+          children: b.children.map(convert),
+        });
+        return this.apply(
+          [
+            {
+              type: 'set_bookmarks',
+              bookmarks: [
+                ...this.info.bookmarks.map(convert),
+                { title: d.bookmarkTitle, page, open: true, children: [] },
+              ],
+            },
+          ],
+          'Add PDF bookmark',
+        );
+      }
+      default:
+        throw new Error('Unknown PDF editing action.');
+    }
+  }
+}
+
+export function dispatchPdfEditing(studio, command) {
+  if (command.type === 'pdf-option') return studio.pdfEditing.option(command.key, command.value);
+  if (command.type.startsWith('pdf-select-'))
+    return studio.pdfEditing.action(command.type, command).catch((error) => studio.fail(error));
+  return studio.run('Editing PDF…', () => studio.pdfEditing.action(command.type, command));
+}

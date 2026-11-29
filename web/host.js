@@ -1,12 +1,15 @@
 import { StudioController } from './lib/controller.js';
 import { installCommands } from './lib/commands.js';
 import { storageApi } from './lib/storage-actions.js';
+import { PdfSignatureService } from './lib/pdf-signatures.js';
+export { setupAppearance } from './lib/appearance.js';
 
 export { setupViewport } from './lib/viewport.js';
 
 /** Browser capabilities adapter. Every visible editor control is rendered by FerroUI. */
-export async function setupHost(runtime) {
+export async function setupHost(runtime, { appearance } = {}) {
   const studio = new StudioController(runtime);
+  studio.appearance = appearance;
   function picker(accept, multiple) {
     const input = document.createElement('input');
     input.type = 'file';
@@ -18,8 +21,27 @@ export async function setupHost(runtime) {
   }
   const files = picker('image/*,application/pdf,.pdfstudio,.xfdf', true),
     project = picker('.pdfstudio,application/zip', false),
-    comments = picker('.xfdf,application/vnd.adobe.xfdf', false);
-  const dispatch = installCommands(studio, { files, project, comments });
+    comments = picker('.xfdf,application/vnd.adobe.xfdf', false),
+    pdfImage = picker('image/*', false);
+  const dispatch = installCommands(studio, { files, project, comments, pdfImage });
+  pdfImage.addEventListener('change', () => {
+    const file = pdfImage.files[0],
+      request = studio.pdfImageRequest;
+    pdfImage.value = '';
+    studio.pdfImageRequest = null;
+    if (file && request)
+      void studio.run('Editing PDF image…', async () => {
+        if (
+          studio.document.id !== request.documentId ||
+          studio.page?.id !== request.pageId ||
+          studio.page?.pdfSourceId !== request.sourceId
+        )
+          throw new Error(
+            'The selected document changed. Choose the image again for the current PDF page.',
+          );
+        await studio.pdfEditing.image(file, request.replace);
+      });
+  });
   comments.addEventListener('change', () => {
     const picked = comments.files[0];
     comments.value = '';
@@ -69,6 +91,19 @@ export async function setupHost(runtime) {
     }
     if (modifier) {
       const key = event.key.toLowerCase();
+      if (!editing && ['c', 'x'].includes(key) && studio.selectedAnnotationId) {
+        event.preventDefault();
+        dispatch({
+          type: key === 'c' ? 'annotation-copy' : 'annotation-cut',
+          id: studio.selectedAnnotationId,
+        });
+        return;
+      }
+      if (!editing && key === 'v' && studio.annotationClipboard && studio.page) {
+        event.preventDefault();
+        dispatch({ type: 'annotation-paste' });
+        return;
+      }
       if (!editing && key === 'd' && studio.selectedAnnotationId) {
         event.preventDefault();
         dispatch({ type: 'annotation-duplicate', id: studio.selectedAnnotationId });
@@ -132,6 +167,15 @@ export async function setupHost(runtime) {
     ready: () => studio.ready(),
     snapshot: () => studio.snapshot(),
     storage: storageApi(studio.storage),
+    pdf: {
+      inspect: () =>
+        studio.run('Inspecting PDF…', () => studio.pdfEditing.refresh(), { rethrow: true }),
+      apply: (commands) =>
+        studio.run('Editing PDF…', () => studio.pdfEditing.apply(commands), { rethrow: true }),
+      save: () => studio.run('Saving PDF…', () => studio.createPdf(), { rethrow: true }),
+    },
+    signing: studio.signing.client,
+    signatures: new PdfSignatureService(studio.processor),
   };
   // Exposed for application integrations and deterministic end-to-end testing.
   globalThis.pdfStudioHost = host;

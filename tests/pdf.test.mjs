@@ -783,7 +783,6 @@ test('native standard style edits override private metadata and custom stamp art
   }
 });
 
-
 test('original-document save preserves exact untouched bytes, interactive forms and unknown catalog data', async () => {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([420, 600]);
@@ -795,20 +794,31 @@ test('original-document save preserves exact untouched bytes, interactive forms 
   await pdf.attach(new Uint8Array([1, 2, 3]), 'evidence.bin');
   const bytes = await pdf.save();
   const assets = new AssetStore();
-  const imported = await importPdf(new File([bytes], 'Form.pdf', { type: 'application/pdf' }), assets);
+  const imported = await importPdf(
+    new File([bytes], 'Form.pdf', { type: 'application/pdf' }),
+    assets,
+  );
   const doc = documentFor(imported[0]);
   assert.ok(originalSaveCandidate(doc));
   const untouched = await saveOriginalPdf(doc, assets);
   assert.deepEqual(new Uint8Array(await untouched.arrayBuffer()), bytes);
-  doc.pages[0].annotations.push(createAnnotation('note', { point: [0.3, 0.3], contents: 'Review this field' }));
+  doc.pages[0].annotations.push(
+    createAnnotation('note', { point: [0.3, 0.3], contents: 'Review this field' }),
+  );
   const saved = await saveOriginalPdf(doc, assets, { loadFont: async () => fontBytes });
   const parsed = await PDFDocument.load(await saved.arrayBuffer());
   assert.equal(parsed.getForm().getTextField('customer.name').getText(), 'Ada Lovelace');
   assert.equal(parsed.catalog.get(PDFName.of('PrivateExtension')).decodeText(), 'preserve-me');
   assert.ok(parsed.catalog.get(PDFName.of('Names')));
   assert.match(await textOf(saved), /Native editable source text/);
-  const roundtrip = await importPdf(new File([saved], 'Reviewed.pdf', { type: 'application/pdf' }), assets);
-  assert.equal(roundtrip[0].annotations.find((a) => a.kind === 'note').contents, 'Review this field');
+  const roundtrip = await importPdf(
+    new File([saved], 'Reviewed.pdf', { type: 'application/pdf' }),
+    assets,
+  );
+  assert.equal(
+    roundtrip[0].annotations.find((a) => a.kind === 'note').contents,
+    'Review this field',
+  );
 });
 
 test('original-document annotation coordinates survive rotated pages and nonzero page origins', async () => {
@@ -819,12 +829,25 @@ test('original-document annotation coordinates survive rotated pages and nonzero
   page.setRotation(degrees(90));
   page.drawText('Rotated original', { x: 80, y: 700 });
   const assets = new AssetStore();
-  const imported = await importPdf(new File([await pdf.save()], 'Rotated.pdf', { type: 'application/pdf' }), assets);
+  const imported = await importPdf(
+    new File([await pdf.save()], 'Rotated.pdf', { type: 'application/pdf' }),
+    assets,
+  );
   const doc = documentFor(imported[0]);
-  const marker = createAnnotation('rectangle', { points: [[0.15, 0.2], [0.45, 0.5]], color: '#ff0000', width: 0.002 });
+  const marker = createAnnotation('rectangle', {
+    points: [
+      [0.15, 0.2],
+      [0.45, 0.5],
+    ],
+    color: '#ff0000',
+    width: 0.002,
+  });
   doc.pages[0].annotations.push(marker);
   const output = await saveOriginalPdf(doc, assets, { loadFont: async () => fontBytes });
-  const roundtrip = await importPdf(new File([output], 'Rotated-review.pdf', { type: 'application/pdf' }), assets);
+  const roundtrip = await importPdf(
+    new File([output], 'Rotated-review.pdf', { type: 'application/pdf' }),
+    assets,
+  );
   const actual = roundtrip[0].annotations.find((a) => a.id === marker.id);
   assert.ok(actual);
   const sorted = actual.points.slice().sort((a, b) => a[0] - b[0]);
@@ -838,13 +861,53 @@ test('original-document annotation coordinates survive rotated pages and nonzero
 test('original-document saving refuses signed-content changes and raster redactions use export', async () => {
   const pdf = await PDFDocument.create();
   pdf.addPage([300, 400]);
-  pdf.catalog.set(PDFName.of('TestSignature'), pdf.context.register(pdf.context.obj({ Type: 'Sig', ByteRange: [0, 1, 2, 3], Contents: PDFHexString.of('00') })));
+  pdf.catalog.set(
+    PDFName.of('TestSignature'),
+    pdf.context.register(
+      pdf.context.obj({ Type: 'Sig', ByteRange: [0, 1, 2, 3], Contents: PDFHexString.of('00') }),
+    ),
+  );
   const assets = new AssetStore();
-  const imported = await importPdf(new File([await pdf.save()], 'Signed.pdf', { type: 'application/pdf' }), assets);
+  const imported = await importPdf(
+    new File([await pdf.save()], 'Signed.pdf', { type: 'application/pdf' }),
+    assets,
+  );
   const doc = documentFor(imported[0]);
   assert.ok(await saveOriginalPdf(doc, assets));
-  doc.pages[0].annotations.push(createAnnotation('note', { point: [0.2, 0.2], contents: 'Change' }));
-  await assert.rejects(saveOriginalPdf(doc, assets, { loadFont: async () => fontBytes }), /digital signature/);
-  doc.pages[0].annotations = [createAnnotation('redact', { points: [[0.1, 0.1], [0.3, 0.3]] })];
+  doc.pages[0].annotations.push(
+    createAnnotation('note', { point: [0.2, 0.2], contents: 'Change' }),
+  );
+  await assert.rejects(
+    saveOriginalPdf(doc, assets, { loadFont: async () => fontBytes }),
+    /digital signature/,
+  );
+  doc.pages[0].annotations = [
+    createAnnotation('redact', {
+      points: [
+        [0.1, 0.1],
+        [0.3, 0.3],
+      ],
+    }),
+  ];
   assert.equal(originalSaveCandidate(doc), false);
+});
+
+test('OCR on an original PDF takes the searchable composed-export path', async () => {
+  const page = newPage('preview', 'OCR page', 300, 400, {
+    pdfSourceId: 'original',
+    pdfPage: 0,
+    pdfAnnotationBaseline: '[]',
+  });
+  const doc = documentFor(page);
+  assert.equal(originalSaveCandidate(doc), true);
+  page.ocr = [{ text: 'Recovered scan text', bounds: [0.1, 0.1, 0.4, 0.1] }];
+  assert.equal(originalSaveCandidate(doc), false);
+  assert.equal(
+    await saveOriginalPdf(doc, {
+      get() {
+        throw new Error('Native save must not read a source for OCR export');
+      },
+    }),
+    null,
+  );
 });

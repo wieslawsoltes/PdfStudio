@@ -3,9 +3,13 @@
 
 mod composer;
 mod imaging;
+mod editor;
+mod signing;
 
 pub use composer::PdfComposer;
 pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
+pub use editor::PdfEditorSession;
+pub use signing::PdfSigningSession;
 
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;

@@ -144,7 +144,7 @@ fn connection(signing: &Value, available: bool) -> Element {
         Border{is_visible:connected&&accounts.len()>1,
             StackPanel{spacing:5.0,
                 {caption("Signing account")}
-                {combo_box().name("signing-account").automation_properties_name(Some("DocuSign account".into()))
+                {if account_choices.is_empty() { Element::Empty } else { combo_box().name("signing-account").automation_properties_name(Some("DocuSign account".into()))
                     .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
                     .selected_index(selected_account).is_enabled(available)
                     .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -153,7 +153,7 @@ fn connection(signing: &Value, available: bool) -> Element {
                                 dispatch(json!({"type":"signing-account","id":id}));
                             }
                         }
-                    }).children(account_choices).into_element()}
+                    }).children(account_choices).into_element()}}
             }
         }
         Expander{name:"signing-connection-settings",header:"Connection settings",is_expanded:!configured,
@@ -252,7 +252,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                 {named_button("signing-refresh","Refresh envelopes","refresh",available,false,||command("signing-refresh"))}
                 Border{is_visible:envelopes.is_empty(),{caption("No recent envelopes. Create a draft to begin.")}}
                 Border{is_visible:!envelopes.is_empty(),
-                    {combo_box().name("signing-envelope").automation_properties_name(Some("Envelope to manage".into()))
+                    {if choices.is_empty() { Element::Empty } else { combo_box().name("signing-envelope").automation_properties_name(Some("Envelope to manage".into()))
                         .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).is_enabled(available)
                         .selected_index(selected_index)
                         .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
@@ -262,7 +262,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                                     dispatch(json!({"type":"signing-select","id":id}));
                                 }
                             }
-                        }).children(choices).into_element()}
+                        }).children(choices).into_element()}}
                 }
                 Border{is_visible:envelope.is_some(),
                     StackPanel{spacing:12.0,

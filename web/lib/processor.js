@@ -46,6 +46,31 @@ export class Processor {
   ready() {
     return this.call('ready');
   }
+  /** Typed binary request for reusable PDF editing services, serialized with imaging. */
+  request(operation, payload = {}) {
+    const run = () =>
+      new Promise((resolve, reject) => {
+        if (this.failure) return reject(this.failure);
+        const id = ++this.sequence;
+        this.pending.set(id, { resolve, reject });
+        const data = { ...payload, id, operation };
+        const transfer = [];
+        for (const name of ['bytes', 'font', 'imageBytes', 'cms'])
+          if (data[name]) {
+            data[name] = new Uint8Array(data[name]).slice().buffer;
+            transfer.push(data[name]);
+          }
+        try {
+          this.worker.postMessage(data, transfer);
+        } catch (error) {
+          this.pending.delete(id);
+          reject(error);
+        }
+      });
+    const task = this.serial.then(run, run);
+    this.serial = task.catch(() => {});
+    return task;
+  }
   close() {
     this.failure = new Error('Processing cancelled.');
     this.worker.terminate();

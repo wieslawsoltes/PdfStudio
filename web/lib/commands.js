@@ -12,6 +12,8 @@ import { annotationTool, annotationDefaults, dispatchAnnotation } from './annota
 import { dispatchStorage } from './storage-actions.js';
 import { cropMargin, reliableSkew } from './scan-workflow.js';
 import { validOcrLanguage } from './ocr.js';
+import { dispatchPdfEditing } from './pdf-editing.js';
+import { dispatchSigning } from './signing-workspace.js';
 
 /** UI commands, keyboard shortcuts, and integrations share the same dispatcher. */
 export function installCommands(studio, pickers) {
@@ -45,12 +47,29 @@ export function installCommands(studio, pickers) {
       if (!command || typeof command !== 'object' || typeof command.type !== 'string')
         throw new Error('Invalid editor command.');
       const { type, value, key } = command;
+      if (type === 'appearance') {
+        studio.appearance?.setPreference(value);
+        return;
+      }
       if (
         (studio.busy || studio.storage?.busy) &&
         !['camera-close', 'crop-cancel', 'storage-cancel'].includes(type)
       )
         return;
       if (type.startsWith('storage-')) return dispatchStorage(studio, command);
+      if (type === 'pdf-add-image' || type === 'pdf-replace-image') {
+        if (!studio.page?.pdfSourceId) throw new Error('Open an existing PDF first.');
+        studio.pdfImageRequest = {
+          documentId: studio.document.id,
+          pageId: studio.page.id,
+          sourceId: studio.page.pdfSourceId,
+          replace: type === 'pdf-replace-image',
+        };
+        pickers.pdfImage.click();
+        return;
+      }
+      if (type.startsWith('pdf-')) return dispatchPdfEditing(studio, command);
+      if (type.startsWith('signing-')) return dispatchSigning(studio, command);
       if (type === 'annotate' || type.startsWith('annotation-'))
         return dispatchAnnotation(studio, command);
       switch (type) {

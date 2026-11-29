@@ -27,6 +27,9 @@ pub enum Pane {
     Tools,
     Scan,
     Annotate,
+    Edit,
+    Forms,
+    Sign,
     Ocr,
     Pages,
     Comments,
@@ -41,6 +44,9 @@ impl Pane {
             Self::Tools => "tools",
             Self::Scan => "adjust",
             Self::Annotate => "annotate",
+            Self::Edit => "edit",
+            Self::Forms => "forms",
+            Self::Sign => "sign",
             Self::Ocr => "ocr",
             Self::Pages => "pages",
             Self::Comments => "comments",
@@ -55,6 +61,9 @@ impl Pane {
             Self::Tools => "All tools",
             Self::Scan => "Scan & clean",
             Self::Annotate => "Annotate",
+            Self::Edit => "Edit PDF",
+            Self::Forms => "Fill & prepare forms",
+            Self::Sign => "E-sign",
             Self::Ocr => "Recognize text",
             Self::Pages => "Organize pages",
             Self::Comments => "Comments",
@@ -65,13 +74,25 @@ impl Pane {
     }
 
     pub fn is_left(self) -> bool {
-        matches!(self, Self::Tools | Self::Scan | Self::Annotate | Self::Ocr)
+        matches!(
+            self,
+            Self::Tools
+                | Self::Scan
+                | Self::Annotate
+                | Self::Ocr
+                | Self::Edit
+                | Self::Forms
+                | Self::Sign
+        )
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
         Some(match key {
             "adjust" => Self::Scan,
             "annotate" => Self::Annotate,
+            "edit" => Self::Edit,
+            "forms" => Self::Forms,
+            "sign" => Self::Sign,
             "ocr" => Self::Ocr,
             "pages" => Self::Pages,
             "comments" => Self::Comments,
@@ -115,7 +136,10 @@ impl Workspace {
 
     pub fn open(&mut self, pane: Pane) {
         self.navigate(Destination::Document);
-        if matches!(pane, Pane::Scan | Pane::Annotate | Pane::Ocr) {
+        if matches!(
+            pane,
+            Pane::Scan | Pane::Annotate | Pane::Ocr | Pane::Edit | Pane::Forms | Pane::Sign
+        ) {
             self.task = pane;
         }
         self.pane = Some(pane);

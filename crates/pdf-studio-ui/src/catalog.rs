@@ -25,6 +25,30 @@ struct Tool {
 
 const DOCUMENT_TOOLS: &[Tool] = &[
     Tool {
+        name: "tool-edit",
+        title: "Edit PDF",
+        description: "Edit document text, page boxes, properties, and bookmarks.",
+        keywords: "existing original content text font native vector",
+        icon: "text",
+        target: Target::Pane(Pane::Edit),
+    },
+    Tool {
+        name: "tool-forms",
+        title: "Fill & prepare forms",
+        description: "Fill existing forms or create interactive fields.",
+        keywords: "acroform checkbox input field required",
+        icon: "forms",
+        target: Target::Pane(Pane::Forms),
+    },
+    Tool {
+        name: "tool-sign",
+        title: "E-sign",
+        description: "Prepare, send, and track DocuSign envelopes.",
+        keywords: "signature sign agreement certificate docusign",
+        icon: "sign",
+        target: Target::Pane(Pane::Sign),
+    },
+    Tool {
         name: "tool-scan",
         title: "Scan & clean",
         description: "Crop, straighten, and improve scanned pages.",

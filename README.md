@@ -1,6 +1,6 @@
 # Pdf Studio
 
-**Scan, refine, organize, and create PDFs on your device.**
+**Scan, edit, annotate, prepare forms, and sign PDFs in a native FerroUI workspace.**
 
 [Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Adaptive workspace](docs/adaptive-workspace.md) · [Architecture](docs/architecture.md)
 
@@ -8,7 +8,7 @@ Pdf Studio is a document creation and review workspace built with **FerroUI**, i
 
 ## A guided start and an advanced workspace
 
-The Home screen offers photo/PDF import, camera scanning, project restoration, Files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode expands the additional scan controls. One native FerroUI NavigationView connects **Home, All tools, Files, and Document**, with task entries for scanning, annotation, OCR, pages, comments, and export. All tools has a searchable catalog of real actions.
+The Home screen offers photo/PDF import, camera scanning, project restoration, Files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode expands the additional scan controls. One native FerroUI NavigationView connects **Home, All tools, Files, and Document**, with task entries for original PDF editing, forms, E-sign, scanning, annotation, OCR, pages, comments, and export. All tools has a searchable catalog of real actions.
 
 The editor keeps its document canvas while navigation and panels adapt to the available width and height. Desktop layouts show one supporting panel at a time: scan/annotation/OCR tools on the left, or pages/comments/export on the right. Phones use **Scan, Annotate, Pages, Comments, and Tools** in a labeled bottom task bar, with bounded bottom or side sheets and 44-pixel command targets. Focus mode hides supporting chrome and restores the previous panel when closed. See the [adaptive workspace](docs/adaptive-workspace.md) for implemented layout rules and validation status.
 
@@ -36,7 +36,7 @@ The editor keeps its document canvas while navigation and panels adapt to the av
 
 - Page selection, multi-selection, reordering, duplication, rotation, deletion, and undo/redo.
 - Notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and pixel redaction.
-- Select, move, resize, duplicate, delete, and lock annotations. Edit stroke/fill/opacity/text, add threaded replies, assign review states, resolve comments, and search/filter review records.
+- Select, move, resize, copy, cut, paste between pages, duplicate, arrange layers, delete, and lock annotations. Edit stroke/fill/opacity/text, add threaded replies, assign review states, resolve comments, and search/filter review records.
 - Editable native PDF annotations with appearance streams and stable reply relationships; explicit flattened export and XFDF comment interchange. Supported imported annotations can be edited or deleted without leaving their previous appearances behind.
 - Optional OCR, including English, Polish, and combined English/Polish recognition, with a searchable text layer.
 - A3, A4, A5, Letter, Legal, or image-size output; orientation, margins, DPI, JPEG quality, lossless PNG encoding, metadata, watermarks, and page numbering.
@@ -46,6 +46,24 @@ The editor keeps its document canvas while navigation and panels adapt to the av
 - Automatic recovery through IndexedDB, with an explicit warning if local storage is unavailable or full.
 
 Closing a supporting panel returns its space to the document. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts. Escape respects the focused native control before closing one workspace layer or canceling an active operation.
+
+## Edit existing PDFs and forms
+
+Open a PDF through **Import files**. A standalone PDF starts with original page size and zero margins, enabling an original-document save path that retains text/vector streams, interactive forms, attachments, bookmarks, unsupported annotations, and unknown catalog data. An unchanged save returns the original bytes. Scan effects, raster redaction, partial/mixed-page assembly, and explicit output layout use the separate export path.
+
+**Edit PDF** inspects supported native text runs and replaces their actual PDF content. It also adds Unicode text, inserts/replaces page-local image resources, changes page crop boxes, edits document properties, and adds bookmarks. **Fill & prepare forms** fills text, checkbox, radio, and choice fields and creates text/multiline/checkbox fields with native appearances. Native content edits become immutable source revisions inside the same project undo history. Unsupported text encodings are reported instead of being silently rewritten.
+
+Light, Dark, and System appearance are available in Home and View settings. The preference persists; System follows operating-system changes while the app is open. Native controls, workspace surfaces, the document canvas surround, and the loading screen follow the same theme.
+
+## Signing and DocuSign
+
+The **E-sign** task connects a configured DocuSign account using browser PKCE. Create a draft from the current PDF, prepare signing fields in the official sender view, review the actual remote subject and recipients, and send explicitly. Recent envelopes expose status, combined-PDF and certificate download, resend, and reason-bearing void operations. Send rechecks the server's current subject and recipients before transmission.
+
+The reusable DocuSign client includes all **414 operations** and **619 schema definitions** from its pinned official eSignature v2.1 specification, alongside typed common workflows, templates, tabs, embedded views, audit/form data, reminders, and an optional Rust native HTTP transport. API availability still depends on account entitlements and provider configuration. This routing coverage is not a claim that every DocuSign product or account feature has a dedicated app screen.
+
+The independent signing crate prepares an incremental PDF signature revision, exact ByteRange and SHA-256 digest, and a reserved detached-CMS container. Browser integrations use `pdfStudioHost.signatures` with an external certificate signer. Certificate trust, timestamping, revocation checks, and PAdES/LTV validation are explicit integration responsibilities. The app does not receive private keys or claim to verify certificate trust.
+
+See [editing and integration boundaries](docs/editing-workspace.md) and [DocuSign/signing setup](docs/signing.md).
 
 ## Files and cloud storage
 
@@ -64,6 +82,9 @@ Cloud connections require your own public OAuth application client IDs and provi
 | `pdf-studio-imaging`  | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency.                                                 |
 | `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency. |
 | `pdf-studio-storage`  | Provider-neutral metadata, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency.                 |
+| `pdf-studio-pdf` | Transactional editing of existing PDF object graphs, native content, annotations, forms, page trees, outlines, and metadata. |
+| `pdf-studio-signing` | Provider-neutral signing models and incremental PDF ByteRange / detached-CMS preparation. |
+| `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter. |
 | `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                            |
 | `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                |
 | `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                             |
@@ -102,7 +123,7 @@ GitHub Actions builds the real browser application, tests the engines and adapte
 
 ## Scope and data handling
 
-This is a scanning and document creation application. It does not claim PDF/A or PDF/UA certification, cryptographic signing, arbitrary existing-text editing, or automatic neural reconstruction of curved books. The imaging crate provides a reusable manual curved-page mesh primitive; the editor exposes planar perspective and radial distortion controls. Image codec availability depends on the browser. See the [feature boundaries](docs/user-guide.md#feature-boundaries) for precise behavior.
+Pdf Studio provides document creation, review, supported native editing, form filling, and signing integrations. It does not claim exhaustive Adobe Acrobat or DocuSign product parity, arbitrary font/layout reflow, PDF/A or PDF/UA certification, certificate-trust validation, or automatic neural reconstruction of curved books. The imaging crate provides a reusable manual curved-page mesh primitive; the editor exposes planar perspective and radial distortion controls. Image codec availability depends on the browser. See the [feature boundaries](docs/user-guide.md#feature-boundaries) for precise behavior.
 
 No document-processing server is required. OCR downloads its selected language data on first use and processes pages in a worker on the device. Cloud storage communicates directly with the provider you connect. Browser data can be cleared by browser settings, so save project files for portable copies. A project retains originals and undoable edits; distribute the exported PDF when redactions should be applied.
 

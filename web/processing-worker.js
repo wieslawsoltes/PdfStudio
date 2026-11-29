@@ -4,10 +4,14 @@ import init, {
   process_image,
   skew,
   PdfComposer,
+  PdfEditorSession,
+  PdfSigningSession,
 } from './engine/pdf_studio_wasm.js';
 
 const ready = init();
 const composers = new Map();
+const signatures = new Map();
+let nextSignatureId = 1;
 let nextComposerId = 1;
 const MAX_CONCURRENT_EXPORTS = 2;
 
@@ -39,6 +43,83 @@ self.onmessage = async ({ data }) => {
     await ready;
     if (operation === 'ready') {
       self.postMessage({ id, result: true });
+      return;
+    }
+    if (operation === 'signature-prepare') {
+      if (signatures.size >= 2)
+        throw new Error('Finish or cancel an existing signing reservation first.');
+      const session = new PdfSigningSession(new Uint8Array(data.bytes), asJson(data.options || {}));
+      const signatureId = nextSignatureId++;
+      try {
+        const digest = session.digest(),
+          preparedBytes = session.preparedBytes();
+        const result = {
+          signatureId,
+          digest,
+          preparedBytes,
+          byteRange: JSON.parse(session.byteRange()),
+          reservedBytes: session.reservedBytes(),
+        };
+        signatures.set(signatureId, session);
+        self.postMessage({ id, result }, [digest.buffer, preparedBytes.buffer]);
+      } catch (error) {
+        signatures.delete(signatureId);
+        session.free();
+        throw error;
+      }
+      return;
+    }
+    if (operation === 'signature-complete' || operation === 'signature-cancel') {
+      const session = signatures.get(data.signatureId);
+      if (!session) throw new Error('This signing reservation has finished or was cancelled.');
+      signatures.delete(data.signatureId);
+      try {
+        if (operation === 'signature-complete') {
+          const bytes = session.complete(new Uint8Array(data.cms));
+          self.postMessage({ id, result: { bytes } }, [bytes.buffer]);
+        } else {
+          session.cancel();
+          self.postMessage({ id, result: true });
+        }
+      } finally {
+        session.free();
+      }
+      return;
+    }
+    if (operation === 'pdf-inspect' || operation === 'pdf-edit') {
+      const editor = new PdfEditorSession(new Uint8Array(data.bytes), asJson(data.options || {}));
+      try {
+        if (data.font) editor.setFont(new Uint8Array(data.font));
+        const outcomes =
+          operation === 'pdf-edit' ? JSON.parse(editor.apply(asJson(data.commands || []))) : [];
+        if (operation === 'pdf-edit' && data.imageBytes) {
+          const output = data.imageResource
+            ? editor.replaceJpeg(data.page, data.imageResource, new Uint8Array(data.imageBytes))
+            : editor.addJpeg(data.page, asJson(data.imageRect), new Uint8Array(data.imageBytes));
+          outcomes.push(JSON.parse(output));
+        }
+        const info = JSON.parse(editor.inspect());
+        let runs = [],
+          images = [];
+        if (Number.isInteger(data.page) && data.page < info.pages.length) {
+          try {
+            runs = JSON.parse(editor.textRuns(data.page));
+          } catch (error) {
+            info.warnings.push(`Text inspection: ${error.message || error}`);
+          }
+          try {
+            images = JSON.parse(editor.images(data.page));
+          } catch (error) {
+            info.warnings.push(`Image inspection: ${error.message || error}`);
+          }
+        }
+        if (operation === 'pdf-edit') {
+          const bytes = editor.save();
+          self.postMessage({ id, result: { info, runs, images, outcomes, bytes } }, [bytes.buffer]);
+        } else self.postMessage({ id, result: { info, runs, images } });
+      } finally {
+        editor.free();
+      }
       return;
     }
 
