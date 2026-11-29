@@ -165,6 +165,81 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
     }}
 }
 
+fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
+    let editing = &state.pdf_editing;
+    let draft = &editing["draft"];
+    let images = items(&editing["images"]);
+    let selected_name = string(draft, "selectedImage");
+    let selected = images
+        .iter()
+        .find(|image| image["resource_name"].as_str() == Some(selected_name.as_str()));
+    let selected_index = images
+        .iter()
+        .position(|image| image["resource_name"].as_str() == Some(selected_name.as_str()))
+        .map_or(-1, |index| index as i32);
+    let names = images
+        .iter()
+        .map(|image| string(image, "resource_name"))
+        .collect::<Vec<_>>();
+    let choices = images
+        .iter()
+        .map(|image| {
+            combo_box_item()
+                .child(format!(
+                    "{} · {} × {} px",
+                    string(image, "resource_name"),
+                    image["width"].as_u64().unwrap_or(0),
+                    image["height"].as_u64().unwrap_or(0)
+                ))
+                .into_element()
+        })
+        .collect::<Vec<_>>();
+    let reason = selected
+        .and_then(|image| image["unsupported_reason"].as_str())
+        .unwrap_or_default();
+    let can_replace = enabled
+        && selected.is_some_and(|image| image["editable"].as_bool().unwrap_or(true))
+        && reason.is_empty();
+    rsx! {Expander{name:"pdf-images-section",header:"Images",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        StackPanel{spacing:10.0,margin:(0.0,10.0),
+            {caption(if images.is_empty(){"No embedded images were found on this page.".to_string()}else{format!("{} embedded images on this page",images.len())})}
+            Border{is_visible:!images.is_empty(),
+                {combo_box().name("pdf-image").automation_properties_name(Some("PDF image to replace".into()))
+                    .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
+                    .is_enabled(!state.busy).selected_index(selected_index)
+                    .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
+                        if let Some(name)=names.get(*index as usize) {
+                            if crate::snapshot().pdf_editing["draft"]["selectedImage"].as_str()!=Some(name.as_str()) {
+                                dispatch(json!({"type":"pdf-select-image","name":name}));
+                            }
+                        }
+                    }).children(choices).into_element()}
+            }
+            Border{is_visible:!reason.is_empty(),{caption(reason)}}
+            Border{is_visible:selected.is_some_and(|image|flag(image,"has_soft_mask")),
+                {caption("This image has transparency. Replacing it uses an opaque image.")}
+            }
+            Border{is_visible:!images.is_empty(),
+                {named_button("pdf-replace-image","Replace selected image…","import",can_replace,false,||command("pdf-replace-image"))}
+            }
+            {rule()}
+            {heading("Add an image")}
+            StackPanel{spacing:10.0,is_enabled:enabled,
+                Grid{column_definitions:"*,*",
+                    Border{margin:(0.0,0.0,6.0,0.0),{field("X position","pdf-image-x",string(draft,"x"),|value|option("x",value))}}
+                    Border{Grid.column:1,{field("Y position","pdf-image-y",string(draft,"y"),|value|option("y",value))}}
+                }
+                Grid{column_definitions:"*,*",
+                    Border{margin:(0.0,0.0,6.0,0.0),{input(draft,"Image width","imageWidth")}}
+                    Border{Grid.column:1,{input(draft,"Image height","imageHeight")}}
+                }
+                {caption("Position and dimensions use the original PDF page coordinates. Y increases upward.")}
+                {named_button("pdf-add-image","Choose image to add…","import",enabled,true,||command("pdf-add-image"))}
+            }
+        }
+    }}
+}
+
 pub fn edit_panel(state: &UiSnapshot) -> Element {
     let editing = &state.pdf_editing;
     if !flag(editing, "available") {
@@ -203,6 +278,7 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                         {named_button("pdf-add-text","Add text to page","text",enabled&&!string(draft,"text").trim().is_empty(),true,||command("pdf-add-text"))}
                     }
                 }
+                {image_tools(state,enabled)}
                 Expander{name:"pdf-page-box-section",header:"Page boundaries",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {caption("Set insets from the original page box in PDF units. Cropping changes the visible page boundary.")}

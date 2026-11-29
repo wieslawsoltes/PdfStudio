@@ -267,7 +267,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                 Border{is_visible:envelope.is_some(),
                     StackPanel{spacing:12.0,
                         {surface(rsx! {StackPanel{spacing:6.0,
-                            {heading(envelope.map(|item|string(item,"subject")).unwrap_or_default())}
+                            TextBlock{text:envelope.map(|item|string(item,"subject")).unwrap_or_default(),font_size:14.0,font_weight:FontWeight::SemiBold,text_wrapping:TextWrapping::Wrap}
                             {caption(format!("Status: {}",status_label(status)))}
                         }},12.0)}
                         Border{is_visible:is_draft,
