@@ -119,8 +119,8 @@ Open `http://localhost:8080`. Camera access requires HTTPS or localhost. The app
 ### Verify
 
 ```sh
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage
-cargo check --locked -p pdf-studio-storage --all-features
+cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign
+cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
 npm ci
 npm test
 ```

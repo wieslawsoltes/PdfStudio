@@ -344,11 +344,11 @@ pub fn Workspace() -> Element {
     let body = rsx! {Grid{name:"workspace-surface",
         on_size_changed:move |event|surface_size.set_if_changed((event.new_size().width,event.new_size().height)),
         Grid{is_visible:editor,column_definitions:format!("{left_width},*,{right_width},{}",layout.utility_width),
-            Grid{Grid.column:1,row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0}else{44},if operation{56}else{0}),
+            Grid{Grid.column:1,row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{56}else{0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
                 {El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref).grid_row(1)
                     .is_enabled(!state.busy&&!intent.navigation_open&&!(temporary&&pane_visible)).into_element()}
-                Border{Grid.row:2,is_visible:!operation,{toolbars::page_navigation(&state,layout,workspace)}}
+                Border{Grid.row:2,is_visible:!operation&&layout.pagebar_height()>0.0,{toolbars::page_navigation(&state,layout,workspace)}}
                 Border{Grid.row:3,is_visible:operation,{toolbars::operation(&state,layout)}}
             }
             Border{Grid.column:3,is_visible:layout.utility_width>0.0,

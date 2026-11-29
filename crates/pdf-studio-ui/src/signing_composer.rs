@@ -131,8 +131,11 @@ fn field_editor(recipient_id: &str, value: &Value) -> Element {
             {field_input(recipient_id,value,"Horizontal offset","xOffset")}
             {field_input(recipient_id,value,"Vertical offset","yOffset")}
         }}
-        Border{is_visible:editable,{field_input(recipient_id,value,"Initial value (optional)","value")}}
-        Border{is_visible:kind=="checkbox",{field_choice(recipient_id,value,"Initial selection","value",&[("","Provider default"),("true","Checked"),("false","Unchecked")])}}
+        {if editable {
+            field_input(recipient_id,value,"Initial value (optional)","value")
+        } else if kind=="checkbox" {
+            field_choice(recipient_id,value,"Initial selection","value",&[("","Provider default"),("true","Checked"),("false","Unchecked")])
+        } else { Element::Empty }}
         {named_button("signing-field-remove","Remove field","delete",true,false,move ||
             dispatch(json!({"type":"signing-field-remove","recipientId":remove_recipient,"id":remove_id})))}
     }}

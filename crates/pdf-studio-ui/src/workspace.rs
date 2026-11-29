@@ -315,6 +315,16 @@ impl AdaptiveLayout {
         self
     }
 
+    /// The page bar is secondary chrome on a short viewport. View settings
+    /// remain in Document actions on phones and in the desktop utility rail.
+    pub fn pagebar_height(self) -> f64 {
+        if self.short_height {
+            0.0
+        } else {
+            44.0
+        }
+    }
+
     pub fn body_height(self) -> f64 {
         (self.height
             - self.header_height
@@ -410,6 +420,24 @@ mod tests {
         assert!(workspace.expanded_panel);
         workspace.open(Pane::Comments);
         assert_eq!(workspace.pane, Some(Pane::Comments));
+    }
+
+    #[test]
+    fn short_height_does_not_lose_document_space_to_secondary_page_chrome() {
+        for (width, height) in [(390.0, 300.0), (844.0, 390.0)] {
+            let layout = AdaptiveLayout::new(width, height, false, true, false);
+            assert_eq!(layout.pagebar_height(), 0.0);
+            // The existing editing context row retains its touch commands.
+            assert!(layout.body_height() - 48.0 - layout.pagebar_height() >= 128.0);
+        }
+        assert_eq!(
+            AdaptiveLayout::new(390.0, 844.0, false, true, false).pagebar_height(),
+            44.0
+        );
+        assert_eq!(
+            AdaptiveLayout::new(1280.0, 900.0, false, true, false).pagebar_height(),
+            44.0
+        );
     }
 
     #[test]

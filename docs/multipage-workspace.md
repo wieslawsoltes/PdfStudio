@@ -13,9 +13,11 @@ the same drawer contains fit, zoom, pan, appearance and focus controls.
 | Facing pages | Places two pages per row and scrolls between spreads. **Show cover separately** positions the first page on the right and starts the next spread with page 2. |
 | Page grid    | Places bounded preview cards in responsive columns. Select a page, or double-click its card to return to single-page editing. Zoom changes card size.         |
 
-The persistent page bar provides previous/next actions, the current page and total,
-and the View entry point. Wider document surfaces also expose zoom controls directly.
-The View drawer provides **Go to page**, **Fit page** and **Fit width**. Page Up/Down and
+The page bar provides previous/next actions, the current page and total, and the View
+entry point. Wider document surfaces also expose zoom controls directly. When the viewport
+is shorter than 500 logical pixels, the extra page bar is hidden to preserve editing space;
+View settings remain available through the document menu on phones and the utility rail on
+desktop. The View drawer provides **Go to page**, **Fit page** and **Fit width**. Page Up/Down and
 Home/End navigate pages while the canvas owns keyboard focus. Navigation retains zoom;
 view choices never write document history or change PDF objects.
 

@@ -365,9 +365,122 @@ try {
   await page.type('Reviewed in browser.');
   await scrollInspectorTo('comment-post-reply');
   await click('comment-post-reply');
-  await settled(
+  const replied = await settled(
     `s.comments.find(a=>a.id==='${note.id}').replies.some(r=>r.contents==='Reviewed in browser.')`,
   );
+  const reply = replied.comments
+    .find((annotation) => annotation.id === note.id)
+    .replies.find((reply) => reply.contents === 'Reviewed in browser.');
+  const replyExpression = `s.comments.find(a=>a.id===${JSON.stringify(note.id)}).replies.find(r=>r.id===${JSON.stringify(reply.id)})`;
+  const replyControl = (action) => `comment-reply-${action}-${reply.id}`;
+  const replyText = (text) =>
+    page.waitFor(
+      `${layoutExpression}.some(x=>x.name===${JSON.stringify(replyControl('editor'))} && x.text===${JSON.stringify(text)})`,
+      15_000,
+    );
+  const replyEditorClosed = () =>
+    page.waitFor(
+      `!${layoutExpression}.some(x=>x.name===${JSON.stringify(replyControl('editor'))})`,
+      15_000,
+    );
+  const savedReply = async () =>
+    (await state()).comments
+      .find((annotation) => annotation.id === note.id)
+      .replies.find((entry) => entry.id === reply.id);
+
+  // Real retained controls own a draft: typing and Cancel must not write history.
+  await scrollInspectorTo(replyControl('edit'));
+  await click(replyControl('edit'));
+  await replyText(reply.contents);
+  await accessibleState(replyControl('save'), true);
+  await editText(replyControl('editor'), 'Discard this draft.');
+  assert(JSON.stringify(await savedReply()) === JSON.stringify(reply), 'Typing changed the reply');
+  await scrollInspectorTo(replyControl('cancel'));
+  await click(replyControl('cancel'));
+  await replyEditorClosed();
+  assert(JSON.stringify(await savedReply()) === JSON.stringify(reply), 'Cancel changed the reply');
+
+  await scrollInspectorTo(replyControl('edit'));
+  await click(replyControl('edit'));
+  await editText(replyControl('author'), 'Browser reviewer');
+  await editText(replyControl('editor'), 'Edited reply in browser.');
+  await scrollInspectorTo(replyControl('save'));
+  await accessibleState(replyControl('save'), false);
+  await click(replyControl('save'));
+  await settled(
+    `${replyExpression}.contents==='Edited reply in browser.' && ${replyExpression}.author==='Browser reviewer'`,
+  );
+  await replyEditorClosed();
+  const editedReply = await savedReply();
+  assert(
+    editedReply.createdAt === reply.createdAt && editedReply.inReplyTo === reply.inReplyTo,
+    'Saving a reply edit replaced its identity, creation time or ancestry',
+  );
+  await click('undo');
+  await settled(`${replyExpression}.contents===${JSON.stringify(reply.contents)}`);
+  assert(
+    JSON.stringify(await savedReply()) === JSON.stringify(reply),
+    'Reply author and contents were not saved as one undoable edit',
+  );
+  await click('redo');
+  await settled(`${replyExpression}.contents===${JSON.stringify(editedReply.contents)}`);
+  assert(JSON.stringify(await savedReply()) === JSON.stringify(editedReply), 'Redo lost the edit');
+
+  // Undo changes the real source beneath an open draft, without injecting state.
+  await scrollInspectorTo(replyControl('edit'));
+  await click(replyControl('edit'));
+  await editText(replyControl('editor'), 'Unsaved draft.');
+  await click('undo');
+  await settled(`${replyExpression}.contents===${JSON.stringify(reply.contents)}`);
+  await replyText('Unsaved draft.');
+  await page.waitFor(
+    `${layoutExpression}.some(x=>x.text==='This reply changed while you were editing. Cancel to load its latest text.')`,
+    15_000,
+  );
+  await scrollInspectorTo(replyControl('save'));
+  await accessibleState(replyControl('save'), true);
+  await click(replyControl('save'));
+  assert(
+    JSON.stringify(await savedReply()) === JSON.stringify(reply),
+    'A stale draft overwrote Undo',
+  );
+  await scrollInspectorTo(replyControl('cancel'));
+  await click(replyControl('cancel'));
+  await replyEditorClosed();
+  await scrollInspectorTo(replyControl('edit'));
+  await click(replyControl('edit'));
+  await replyText(reply.contents);
+  await scrollInspectorTo(replyControl('editor'));
+  await click(replyControl('editor'));
+  await page.press('Escape');
+  await replyEditorClosed();
+  await expectPanel('comments');
+
+  await editText('comment-reply', 'Temporary reply.');
+  await scrollInspectorTo('comment-post-reply');
+  await click('comment-post-reply');
+  const withTemporaryReply = await settled(
+    `s.comments.find(a=>a.id==='${note.id}').replies.some(r=>r.contents==='Temporary reply.')`,
+  );
+  const temporaryReply = withTemporaryReply.comments
+    .find((annotation) => annotation.id === note.id)
+    .replies.find((reply) => reply.contents === 'Temporary reply.');
+  const temporaryReplyExists = `s.comments.find(a=>a.id==='${note.id}').replies.some(r=>r.id==='${temporaryReply.id}')`;
+  await scrollInspectorTo(`comment-reply-delete-${temporaryReply.id}`);
+  await click(`comment-reply-delete-${temporaryReply.id}`);
+  await settled(`!${temporaryReplyExists}`);
+  await click('undo');
+  await settled(temporaryReplyExists);
+  await click('redo');
+  await settled(`!${temporaryReplyExists}`);
+  assert(
+    JSON.stringify(await savedReply()) === JSON.stringify(reply),
+    'Deleting another reply changed its sibling',
+  );
+  console.log(
+    'ok  rendered reply drafts, atomic save, undo/redo, stale protection, Escape and deletion',
+  );
+
   await scrollInspectorTo('comment-resolve');
   await click('comment-resolve');
   await settled(`s.comments.find(a=>a.id==='${note.id}').resolved`);
@@ -1219,6 +1332,92 @@ try {
       `${viewport.name}: new task navigation changed the PDF`,
     );
   }
+  // Show the native agreement composer through an isolated account-state fixture.
+  // Only the snapshot is simulated; local commands, native controls and bindings
+  // are real. Provider execution is blocked and no credentials are supplied.
+  const signingFixture = await page.evaluate(`(()=>{
+    const host=globalThis.pdfStudioHost,client=host.signing;
+    const originalSnapshot=client.snapshot,originalInvoke=client.invoke;
+    const originalDraft={...host.snapshot().signing.draft};
+    client.snapshot=()=>({...originalSnapshot.call(client),configured:true,connected:true,connecting:false,accountId:'ui-fixture',accounts:[]});
+    client.invoke=()=>{throw new Error('Signing UI fixture must not execute provider requests.');};
+    globalThis.__restoreSigningUiFixture=()=>{
+      client.snapshot=originalSnapshot;client.invoke=originalInvoke;
+      for(const recipient of host.snapshot().signing.composer.recipients)
+        for(const field of recipient.fields)host.dispatch({type:'signing-field-remove',recipientId:recipient.recipientId,id:field.id});
+      for(const key of ['recipientName','recipientEmail','subject'])host.dispatch({type:'signing-option',key,value:originalDraft[key]});
+      delete globalThis.__restoreSigningUiFixture;
+    };
+    host.dispatch({type:'signing-option',key:'recipientName',value:'UI fixture signer'});
+    host.dispatch({type:'signing-option',key:'recipientEmail',value:'fixture@example.test'});
+    host.dispatch({type:'signing-field-add'});
+    const composer=host.snapshot().signing.composer,recipientId=composer.selectedRecipientId,id=composer.selectedFieldId;
+    host.dispatch({type:'signing-field-option',recipientId,id,key:'kind',value:'text'});
+    host.dispatch({type:'signing-field-option',recipientId,id,key:'value',value:'Prefilled agreement field'});
+    return {recipientId,id};
+  })()`);
+  try {
+    await navigate('sign');
+    await expectPanel('sign');
+    await scrollInspectorTo('signing-compose-fields');
+    await click('signing-compose-fields');
+    const valueControl = `signing-compose-field-${signingFixture.id}-value`;
+    await scrollInspectorTo(valueControl);
+    await sleep(200);
+    assert(
+      (await state()).signing.composer.recipients[0].fields[0].value ===
+        'Prefilled agreement field',
+      'Opening the native signing field editor cleared its initial text value',
+    );
+    await editText(valueControl, 'Reviewed initial value');
+    await settled("s.signing.composer.recipients[0].fields[0].value==='Reviewed initial value'");
+    await page.evaluate(`(()=>{
+      const host=globalThis.pdfStudioHost;
+      host.dispatch({type:'signing-field-add'});
+      const composer=host.snapshot().signing.composer;
+      host.dispatch({type:'signing-field-option',recipientId:composer.selectedRecipientId,id:composer.selectedFieldId,key:'kind',value:'checkbox'});
+      host.dispatch({type:'signing-field-option',recipientId:composer.selectedRecipientId,id:composer.selectedFieldId,key:'value',value:'true'});
+    })()`);
+    await settled('s.signing.composer.recipients[0].fields.length===2');
+    await sleep(150);
+    await page.evaluate(`(()=>{
+      const host=globalThis.pdfStudioHost;
+      host.dispatch({type:'signing-field-select',id:${JSON.stringify(signingFixture.id)}});
+      host.dispatch({type:'signing-field-option',recipientId:${JSON.stringify(signingFixture.recipientId)},id:${JSON.stringify(signingFixture.id)},key:'kind',value:'company'});
+    })()`);
+    await settled("s.signing.composer.recipients[0].fields[0].kind==='company'");
+    await scrollInspectorTo(valueControl);
+    await sleep(200);
+    const fields = (await state()).signing.composer.recipients[0].fields;
+    assert(
+      fields[0].value === 'Reviewed initial value',
+      'Field selection or rerender cleared the native text initial value',
+    );
+    assert(
+      fields[1].value === 'true',
+      'Editing another field changed the checkbox initial selection',
+    );
+    const valueEditors = await page.evaluate(
+      `${layoutExpression}.filter(x=>x.name===${JSON.stringify(valueControl)})`,
+    );
+    assert(
+      valueEditors.length === 1 &&
+        valueEditors[0].type === 'TextBox' &&
+        valueEditors[0].text === 'Reviewed initial value',
+      `Native signing field must have one correct initial-value editor: ${JSON.stringify(valueEditors)}`,
+    );
+    assert(
+      documentIdentity(await state()) === nativeIdentity,
+      'Local signing preparation changed the PDF document',
+    );
+    console.log(
+      'ok  native signing field values survive editor creation, typing, field switches and rerender without provider traffic',
+    );
+  } finally {
+    await page.evaluate('globalThis.__restoreSigningUiFixture?.()');
+    await closePanel();
+  }
+  assert(!(await state()).signing.connected, 'Signing fixture left a simulated account connected');
   assert(
     ![...requests.values()].some((url) => /https:\/\/[^/]*docusign\.(net|com)\//i.test(url)),
     'UI verification unexpectedly contacted DocuSign',

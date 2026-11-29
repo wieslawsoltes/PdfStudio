@@ -1,17 +1,21 @@
 # Validation
 
-This record describes checks performed for the initial implementation and expanded
-review/storage workspace on 28 November 2026. A passing algorithm test is not a claim that every photograph,
+This record describes checks performed for the initial implementation, the expanded
+review/storage workspace, and the native editing/signing work on 28–29 November 2026. A passing algorithm test is not a claim that every photograph,
 PDF producer, language, or physical camera has been tested.
 
 ## Reproducible commands
 
 ```sh
 # Initialize the pinned framework and browser toolchain first; see the README.
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage
-cargo check --locked -p pdf-studio-storage --all-features
+cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign
+cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
 rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
 /tmp/pdf-studio-interaction-tests
+rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-studio-page-layout-tests
+/tmp/pdf-studio-page-layout-tests
+rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
+/tmp/pdf-studio-workspace-tests
 npm ci
 scripts/build-web.sh
 PDF_STUDIO_REQUIRE_WASM=1 npm test
@@ -220,6 +224,37 @@ identifies its exact application and FerroUI revisions. See
 Short-height emulation and viewport-adapter tests do not replace physical iOS/Android
 keyboard and browser-chrome validation.
 
+## Native editing, signing and multipage release checks
+
+The reusable PDF editor adds transactional tests for native text, images, forms,
+annotations, outlines and structural page changes. Independent PDF.js/pdf-lib readers
+verify original-source saves, Unicode reply edits, retained annotation appearances and
+private dictionary keys, popup/thread relationships, independent review states, and
+page-label preservation during reordering. Malformed outline, thread and page-label
+graphs are rejected without partially committing changes.
+
+The signing tests verify provider-neutral routing stages and page bounds, emitted
+DocuSign tab properties, remote draft review acknowledgements, stale-result handling,
+and the pinned 414-operation routing catalog. Actual Wasm signature tests prepare and
+complete an incremental CMS revision and use OpenSSL with an ephemeral test certificate
+to verify its cryptographic integrity. These checks do not establish certificate trust,
+revocation or timestamp validity, nor do they exercise a live authenticated DocuSign
+account or send an agreement.
+
+The rendered browser suite exercises reply draft isolation, Save/Cancel, atomic
+Undo/Redo, stale-source conflicts, Escape and deletion. It also covers all four page
+views, facing-page cover placement, grid selection, continuous scrolling, expanded
+drawers, and persistent Light/Dark/System appearance. Framework-independent layout
+tests cover large mixed-size documents and minimum canvas space on short viewports.
+Visible preview work is bounded and tested against superseded document revisions.
+
+The release gates require both the native/core job and the compiled browser job before
+GitHub Pages deploys. The latter rebuilds the processing Wasm, requires its integration
+tests, runs the retained-control interactions, and publishes screenshots. Consult the
+[workflow results](https://github.com/wieslawsoltes/PdfStudio/actions) and deployed
+[build metadata](https://wieslawsoltes.github.io/PdfStudio/build-info.json) for the exact
+revision verified and published.
+
 ## Device and format coverage still required
 
 Automated camera lifecycle checks do not verify exposure, focus, lens behavior,
@@ -235,6 +270,9 @@ The detector and manual crop tools cannot reconstruct information absent from th
 capture. Curved-page mesh processing is a reusable engine primitive; automatic
 neural book reconstruction is not exposed as a finished editor feature.
 
-The exported PDF is not certified PDF/A or PDF/UA. Cryptographic signatures,
-arbitrary existing-text editing, native scanner drivers, and installer packages
-are outside this initial browser implementation.
+The exported PDF is not certified PDF/A or PDF/UA. Incremental detached-CMS preparation
+and supported native text-run editing are implemented; certificate-trust/PAdES/LTV
+validation and arbitrary font/layout reconstruction are not. Native scanner drivers
+and installer packages remain outside this browser implementation. See
+[editing-workspace.md](editing-workspace.md#precise-capability-boundaries) for the
+original-save, composed-extraction and encrypted-import boundaries.
