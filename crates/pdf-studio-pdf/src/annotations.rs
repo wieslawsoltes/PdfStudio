@@ -155,7 +155,7 @@ pub(crate) fn add(
     page: ObjectId,
     annotation: &Annotation,
 ) -> Result<EditOutcome> {
-    let node = build(doc, fonts, page, annotation)?;
+    let node = build(doc, fonts, page, annotation, None)?;
     let id = doc.add_object(node);
     util::add_annotation_ref(doc, page, id)?;
     Ok(EditOutcome {
@@ -169,6 +169,7 @@ fn build(
     fonts: &mut FontState,
     page: ObjectId,
     value: &Annotation,
+    replacing: Option<ObjectId>,
 ) -> Result<Dictionary> {
     validate(value)?;
     let mut node = dictionary! {
@@ -185,16 +186,7 @@ fn build(
     }
     if let Some(parent) = value.reply_to {
         let id: ObjectId = parent.into();
-        if !util::annotations(doc, page)?
-            .iter()
-            .any(|entry| entry.as_reference().ok() == Some(id))
-        {
-            return Err(invalid("reply target must be an annotation on this page"));
-        }
-        let target = doc.get_dictionary(id)?;
-        if target.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget") {
-            return Err(invalid("a widget cannot be a review-thread parent"));
-        }
+        validate_reply(doc, page, id, replacing)?;
         node.set("IRT", id);
         node.set("RT", "R");
     }
@@ -268,6 +260,45 @@ fn build(
     let appearance = appearance(doc, fonts, value)?;
     node.set("AP", dictionary! { "N" => appearance });
     Ok(node)
+}
+
+/// Validate the complete reply ancestry before storing a new relationship.
+/// Checking only the first parent allows a replacement to reply to itself or
+/// one of its descendants, creating an untraversable review thread.
+fn validate_reply(
+    doc: &Document,
+    page: ObjectId,
+    parent: ObjectId,
+    replacing: Option<ObjectId>,
+) -> Result<()> {
+    let on_page = util::annotations(doc, page)?
+        .iter()
+        .filter_map(|entry| entry.as_reference().ok())
+        .collect::<std::collections::HashSet<_>>();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(id) = replacing {
+        seen.insert(id);
+    }
+    let mut current = Some(parent);
+    while let Some(id) = current {
+        if seen.len() >= util::MAX_DEPTH || !seen.insert(id) {
+            return Err(invalid(
+                "review reply ancestry contains a cycle or is too deep",
+            ));
+        }
+        if !on_page.contains(&id) {
+            return Err(invalid("reply target must be an annotation on this page"));
+        }
+        let node = doc.get_dictionary(id)?;
+        if node.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget") {
+            return Err(invalid("a widget cannot be a review-thread parent"));
+        }
+        current = match node.get(b"IRT") {
+            Ok(Object::Null) | Err(_) => None,
+            Ok(value) => Some(value.as_reference()?),
+        };
+    }
+    Ok(())
 }
 
 fn target(
@@ -374,7 +405,22 @@ pub(crate) fn replace(
     value: &Annotation,
 ) -> Result<EditOutcome> {
     let (entries, mut old, id) = target(doc, page, index, expected)?;
-    let fresh = build(doc, fonts, page, value)?;
+    // An omitted reply target preserves the old relationship by contract.
+    // Validate that retained relationship as well as explicitly supplied ones.
+    if value.reply_to.is_none() {
+        if let Ok(parent) = old.get(b"IRT").and_then(Object::as_reference) {
+            validate_reply(doc, page, parent, id)?;
+        }
+    }
+    let mut fresh = build(doc, fonts, page, value, id)?;
+    // The replacement's geometry/style model does not expose annotation flags.
+    // Retain visibility, print, locking and other flags; the explicit patch API
+    // remains responsible for changing them.
+    if let Ok(flags) = old.get(b"F") {
+        fresh.set("F", flags.clone());
+    } else {
+        fresh.remove(b"F");
+    }
     // Preserve thread identity, popup relationships, vendor data and unknown keys.
     // Remove the known subtype-specific appearance keys before applying the new type.
     for key in [
@@ -414,26 +460,51 @@ pub(crate) fn delete(
     // Replies are removed as one thread so no dangling IRT references remain.
     if let Some(id) = id {
         let mut deleted = std::collections::HashSet::from([id]);
-        loop {
-            let before = deleted.len();
-            for entry in &entries {
-                let node = util::dict(doc, entry)?;
-                let parent = node.get(b"IRT").and_then(Object::as_reference).ok();
-                let popup_parent = node.get(b"Parent").and_then(Object::as_reference).ok();
-                if parent.is_some_and(|id| deleted.contains(&id))
-                    || (node.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup")
-                        && popup_parent.is_some_and(|id| deleted.contains(&id)))
-                {
-                    if let Ok(id) = entry.as_reference() {
-                        deleted.insert(id);
-                    }
+        let mut children = std::collections::HashMap::<ObjectId, Vec<ObjectId>>::new();
+        for entry in &entries {
+            let Ok(child) = entry.as_reference() else {
+                continue;
+            };
+            let node = util::dict(doc, entry)?;
+            if let Ok(parent) = node.get(b"IRT").and_then(Object::as_reference) {
+                children.entry(parent).or_default().push(child);
+            }
+            if node.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup") {
+                if let Ok(parent) = node.get(b"Parent").and_then(Object::as_reference) {
+                    children.entry(parent).or_default().push(child);
                 }
             }
-            if before == deleted.len() {
-                break;
+        }
+        // Linear in the annotation count, including reverse-ordered or cyclic
+        // source threads. Repeated whole-page scans are quadratic for long chains.
+        let mut pending = vec![id];
+        while let Some(parent) = pending.pop() {
+            for &child in children.get(&parent).into_iter().flatten() {
+                if deleted.insert(child) {
+                    pending.push(child);
+                }
             }
         }
-        entries.retain(|entry| !entry.as_reference().is_ok_and(|id| deleted.contains(&id)));
+        let mut kept = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if entry.as_reference().is_ok_and(|id| deleted.contains(&id)) {
+                continue;
+            }
+            // Direct annotation dictionaries cannot themselves be IRT targets,
+            // but may be replies or popups of an indirect deleted annotation.
+            let node = util::dict(doc, &entry)?;
+            let reply = node.get(b"IRT").and_then(Object::as_reference).ok();
+            let popup = node.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup")
+                && node
+                    .get(b"Parent")
+                    .and_then(Object::as_reference)
+                    .is_ok_and(|id| deleted.contains(&id));
+            if reply.is_some_and(|id| deleted.contains(&id)) || popup {
+                continue;
+            }
+            kept.push(entry);
+        }
+        entries = kept;
     }
     doc.get_dictionary_mut(page)?.set("Annots", entries);
     Ok(EditOutcome::default())

@@ -384,6 +384,9 @@ fn execute(
         Command::SetBookmarks { bookmarks } => {
             return outlines::replace(doc, bookmarks, options.max_pages)
         }
+        Command::AddBookmark { bookmark } => {
+            return outlines::append(doc, bookmark, options.max_pages)
+        }
         Command::AddText {
             page: index,
             at,

@@ -962,7 +962,7 @@ pub(crate) fn remove_page_widgets(
     fn retain(
         doc: &mut Document,
         id: ObjectId,
-        removed: &HashSet<ObjectId>,
+        removed: &mut HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
         depth: usize,
     ) -> Result<bool> {
@@ -982,6 +982,11 @@ pub(crate) fn remove_page_widgets(
                 }
             }
             if kept.is_empty() {
+                // A terminal field with separate widgets (and any now-empty
+                // grouping ancestors) is pruned along with its last widget.
+                // Calculation-order references must be pruned to those field
+                // identities too, not only to the page's widget identities.
+                removed.insert(id);
                 return Ok(false);
             }
             doc.get_dictionary_mut(id)?.set("Kids", kept);
@@ -999,7 +1004,7 @@ pub(crate) fn remove_page_widgets(
     let mut kept = vec![];
     let mut seen = HashSet::new();
     for root in roots {
-        if retain(doc, root.as_reference()?, &removed, &mut seen, 0)? {
+        if retain(doc, root.as_reference()?, &mut removed, &mut seen, 0)? {
             kept.push(root);
         }
     }

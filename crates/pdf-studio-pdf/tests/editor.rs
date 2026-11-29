@@ -585,6 +585,64 @@ fn outlines_use_stable_page_objects_after_reorder() {
 }
 
 #[test]
+fn page_deletion_prunes_calculation_order_for_a_field_with_separate_widgets() {
+    let (input, _, _) = fixture(2);
+    let mut doc = Document::load_mem(&input).unwrap();
+    let pages = doc.get_pages();
+    let group = doc.new_object_id();
+    let field = doc.new_object_id();
+    let widget = doc.add_object(dictionary! {
+        "Type"=>"Annot","Subtype"=>"Widget","Parent"=>field,"P"=>pages[&1],
+        "Rect"=>vec![40.into(),50.into(),140.into(),80.into()],
+    });
+    doc.objects.insert(
+        field,
+        dictionary! {
+            "FT"=>"Tx","T"=>Object::string_literal("Removed"),"Parent"=>group,
+            "V"=>Object::string_literal("Original value"),"Kids"=>vec![widget.into()],
+        }
+        .into(),
+    );
+    doc.objects.insert(
+        group,
+        dictionary! {
+            "T"=>Object::string_literal("Group"),"Kids"=>vec![field.into()],
+        }
+        .into(),
+    );
+    let kept = doc.add_object(dictionary! {
+        "Type"=>"Annot","Subtype"=>"Widget","FT"=>"Tx","T"=>Object::string_literal("Retained"),
+        "P"=>pages[&2],"Rect"=>vec![40.into(),50.into(),140.into(),80.into()],
+    });
+    let form = doc.add_object(dictionary! {
+        "Fields"=>vec![group.into(),kept.into()],"CO"=>vec![field.into(),kept.into()],
+        "VendorData"=>Object::string_literal("unchanged"),
+    });
+    doc.catalog_mut().unwrap().set("AcroForm", form);
+    doc.get_dictionary_mut(pages[&1])
+        .unwrap()
+        .set("Annots", vec![widget.into()]);
+    doc.get_dictionary_mut(pages[&2])
+        .unwrap()
+        .set("Annots", vec![kept.into()]);
+    let mut editor = PdfEditor::open(&serialize(&mut doc), OpenOptions::default()).unwrap();
+    command(&mut editor, Command::DeletePages { pages: vec![0] });
+    let info = editor.inspect().unwrap();
+    assert_eq!(info.fields.len(), 1);
+    assert_eq!(info.fields[0].name, "Retained");
+    let saved = load(&editor);
+    let form = saved.get_dictionary(form).unwrap();
+    assert_eq!(
+        form.get(b"CO").unwrap().as_array().unwrap(),
+        &vec![Object::Reference(kept)]
+    );
+    assert_eq!(
+        form.get(b"VendorData").unwrap().as_str().unwrap(),
+        b"unchanged"
+    );
+}
+
+#[test]
 fn merging_preserves_inherited_source_resources() {
     let mut editor = editor(1);
     let source = fixture(2).0;

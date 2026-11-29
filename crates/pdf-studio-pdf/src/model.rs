@@ -404,6 +404,10 @@ pub enum Command {
     SetBookmarks {
         bookmarks: Vec<Bookmark>,
     },
+    /// Append a new top-level bookmark/subtree without rebuilding existing outlines.
+    AddBookmark {
+        bookmark: Bookmark,
+    },
     AddText {
         page: usize,
         at: Point,
