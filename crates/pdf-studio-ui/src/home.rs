@@ -79,6 +79,8 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Worksp
                     {named_button("mode-advanced","Advanced","adjust",true,!guided,||dispatch(json!({"type":"ui-mode","value":"advanced"})))}
                 }
                 {caption("1  Add pages    2  Clean up    3  Review    4  Save & share")}
+                {rule()}
+                {crate::appearance::settings("home-appearance")}
             }},16.0)}
             StackPanel{spacing:8.0,
                 {heading("Explore Pdf Studio")}

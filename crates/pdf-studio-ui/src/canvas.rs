@@ -3,6 +3,7 @@
 
 use crate::interaction_geometry::{self as geometry, Bounds, Quad};
 use crate::state::{Annotation, UiSnapshot};
+use ferroui_base::controls::ResourceKey;
 use ferroui_base::input::{
     InputElementImpl, Key, KeyEventArgs, KeyModifiers, PointerCaptureLostEventArgs,
     PointerEventArgs, PointerPressedEventArgs, PointerReleasedEventArgs, PointerType,
@@ -15,7 +16,9 @@ use ferroui_base::media::{
     Brushes, Color, DrawingContext, FillRule, FlowDirection, FormattedText, IBrush, IPen, Pen,
     SolidColorBrush, StreamGeometry, Typeface,
 };
+use ferroui_base::metadata::from_markup_value;
 use ferroui_base::platform::IGeometryContext;
+use ferroui_base::reactive::Subscription;
 use ferroui_base::utilities::Locale;
 use ferroui_base::{
     ferro_class, ferro_class_info, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Rect,
@@ -83,8 +86,11 @@ struct PolygonDraft {
 
 ferroui_base::ferro_thread_local! {
     static WORKSPACE:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(231,234,239)).into();
+    static WORKSPACE_DARK:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(28,28,28)).into();
     static SHADOW:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_argb(34,24,36,52)).into();
+    static SHADOW_DARK:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_argb(100,0,0,0)).into();
     static TEXT:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(101,113,129)).into();
+    static TEXT_DARK:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(200,200,200)).into();
     static BLUE:Rc<dyn IBrush>=SolidColorBrush::with_color(Color::from_rgb(0,95,184)).into();
     static CROP_PEN:Rc<dyn IPen>=Pen::with_brush(Some(BLUE.with(Rc::clone)),2.0).into();
     static GRID_PEN:Rc<dyn IPen>=Pen::with_brush(Some(SolidColorBrush::with_color(Color::from_argb(150,255,255,255)).into()),1.0).into();
@@ -117,6 +123,7 @@ pub struct DocumentCanvas {
     ink_width: Cell<f64>,
     ink_opacity: Cell<f64>,
     ink_fill: RefCell<Option<Color>>,
+    appearance_subscriptions: RefCell<Vec<Subscription>>,
 }
 
 ferro_class!(DocumentCanvas:Control);
@@ -159,12 +166,37 @@ impl DocumentCanvas {
             ink_width: Cell::new(2.0 / 595.0),
             ink_opacity: Cell::new(1.0),
             ink_fill: RefCell::new(None),
+            appearance_subscriptions: RefCell::new(Vec::new()),
         });
         this.set_clip_to_bounds(true);
         this.set_focusable(true);
+        let weak = this.downgrade();
+        let theme = this.actual_theme_variant_changed(move || {
+            if let Some(canvas) = weak.upgrade() {
+                canvas.invalidate_visual();
+            }
+        });
+        let weak = this.downgrade();
+        let resources = this.resources_changed(move |_| {
+            if let Some(canvas) = weak.upgrade() {
+                canvas.invalidate_visual();
+            }
+        });
+        *this.appearance_subscriptions.borrow_mut() = vec![theme, resources];
         crate::CANVAS.with(|slot| *slot.borrow_mut() = Some(this.downgrade()));
         this.set_scene(&crate::snapshot());
         this
+    }
+
+    /// Use the same theme dictionaries as the surrounding WinUI controls, including
+    /// high contrast resource overrides. PDF pixels keep their document colors.
+    fn theme_brush(&self, key: &str, fallback: Rc<dyn IBrush>) -> Rc<dyn IBrush> {
+        self.try_find_resource(
+            &ResourceKey::from(key),
+            self.actual_theme_variant().as_ref(),
+        )
+        .and_then(|value| from_markup_value::<Rc<dyn IBrush>>(&value))
+        .unwrap_or(fallback)
     }
 
     pub fn set_scene(&self, state: &UiSnapshot) {
@@ -785,8 +817,17 @@ impl DocumentCanvas {
 
 impl VisualImpl for DocumentCanvas {
     fn render(this: &Self, context: &mut DrawingContext) {
+        let dark = crate::appearance::snapshot().effective == crate::appearance::ColorScheme::Dark;
+        let background = this.theme_brush(
+            "SolidBackgroundFillColorSecondaryBrush",
+            if dark {
+                WORKSPACE_DARK.with(Rc::clone)
+            } else {
+                WORKSPACE.with(Rc::clone)
+            },
+        );
         context.fill_rectangle(
-            &WORKSPACE.with(Rc::clone),
+            &background,
             Rect::new(0.0, 0.0, this.bounds().width, this.bounds().height),
             0.0,
         );
@@ -797,13 +838,24 @@ impl VisualImpl for DocumentCanvas {
                 FlowDirection::LeftToRight,
                 Typeface::default(),
                 16.0,
-                Some(TEXT.with(Rc::clone)),
+                Some(this.theme_brush(
+                    "TextFillColorSecondaryBrush",
+                    if dark {
+                        TEXT_DARK.with(Rc::clone)
+                    } else {
+                        TEXT.with(Rc::clone)
+                    },
+                )),
             );
             context.draw_text(&text, Point::new(24.0, 24.0));
             return;
         };
         context.fill_rectangle(
-            &SHADOW.with(Rc::clone),
+            &if dark {
+                SHADOW_DARK.with(Rc::clone)
+            } else {
+                SHADOW.with(Rc::clone)
+            },
             Rect::new(rect.x + 3.0, rect.y + 5.0, rect.width, rect.height),
             1.0,
         );

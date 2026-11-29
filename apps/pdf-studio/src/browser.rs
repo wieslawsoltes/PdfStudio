@@ -1,6 +1,5 @@
 use ferroui_base::input::InputElement;
 use ferroui_base::media::FontManagerOptions;
-use ferroui_base::styling::ThemeVariant;
 use ferroui_base::{ferro_class, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Ref};
 use ferroui_browser::{
     BrowserAccessibility, BrowserAppBuilder, BrowserPlatformOptions, BrowserRenderingMode,
@@ -40,7 +39,9 @@ impl ApplicationImpl for StudioApplication {
     fn initialize(this: &Self) {
         Self::parent_initialize(this);
         this.set_name(Some("Pdf Studio".into()));
-        this.set_requested_theme_variant(Some(ThemeVariant::light()));
+        this.set_requested_theme_variant(Some(
+            pdf_studio_ui::appearance::snapshot().theme_variant(),
+        ));
         let theme = WinUITheme::with_parts(
             None,
             crate::compiled_markup::THEME_PARTS_FERROUI_THEMES_WINUI_WINUITHEME,
@@ -59,6 +60,25 @@ impl ApplicationImpl for StudioApplication {
         }
         Self::parent_on_framework_initialization_completed(this);
     }
+}
+
+/// May run before runMain: the initial application frame uses the stored state.
+#[wasm_bindgen(js_name = studioSetAppearance)]
+pub fn studio_set_appearance(preference: &str, system_dark: bool) -> Result<(), JsValue> {
+    let state =
+        pdf_studio_ui::appearance::set(preference, system_dark).map_err(JsValue::from_str)?;
+    if let Some(application) = Application::current() {
+        let requested = Some(state.theme_variant());
+        if application.requested_theme_variant() != requested {
+            application.set_requested_theme_variant(requested);
+        }
+    }
+    Ok(())
+}
+
+#[wasm_bindgen(js_name = studioAppearance)]
+pub fn studio_appearance() -> String {
+    serde_json::to_string(&pdf_studio_ui::appearance::snapshot()).unwrap_or_else(|_| "{}".into())
 }
 
 #[wasm_bindgen(js_name = runMain)]

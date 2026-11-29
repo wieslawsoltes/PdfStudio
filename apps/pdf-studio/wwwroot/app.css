@@ -1,12 +1,48 @@
 :root {
   font-family: Inter, 'Segoe UI', system-ui, sans-serif;
   color-scheme: light;
-  background: #f4f5f7;
-  color: #19212e;
+  --studio-background: #f3f3f3;
+  --studio-foreground: #1b1b1b;
+  --studio-secondary: #5d5d5d;
+  --studio-surface: #fff;
+  --studio-stroke: #c9c9c9;
+  --studio-accent: #005fb8;
+  --studio-on-accent: #fff;
+  --studio-error: #a4262c;
+  --studio-shadow: #005fb824;
+  background: var(--studio-background);
+  color: var(--studio-foreground);
   --studio-viewport-width: 100%;
   --studio-viewport-height: 100vh;
   --studio-viewport-left: 0px;
   --studio-viewport-top: 0px;
+}
+/* Match the system before JavaScript starts; an explicit preference overrides it. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --studio-background: #202020;
+    --studio-foreground: #f3f3f3;
+    --studio-secondary: #c7c7c7;
+    --studio-surface: #2b2b2b;
+    --studio-stroke: #4a4a4a;
+    --studio-accent: #60cdff;
+    --studio-on-accent: #003e57;
+    --studio-error: #ffb4b8;
+    --studio-shadow: #00000050;
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --studio-background: #202020;
+  --studio-foreground: #f3f3f3;
+  --studio-secondary: #c7c7c7;
+  --studio-surface: #2b2b2b;
+  --studio-stroke: #4a4a4a;
+  --studio-accent: #60cdff;
+  --studio-on-accent: #003e57;
+  --studio-error: #ffb4b8;
+  --studio-shadow: #00000050;
 }
 @supports (height: 100dvh) {
   :root {
@@ -55,7 +91,7 @@ body {
   position: absolute;
   inset: 0;
   z-index: 10;
-  background: #f4f5f7;
+  background: var(--studio-background);
   pointer-events: none;
 }
 .ferroui-splash.splash-close {
@@ -69,7 +105,7 @@ body {
   letter-spacing: -0.8px;
 }
 .startup p {
-  color: #626d7c;
+  color: var(--studio-secondary);
   margin: 0;
 }
 .startup .startup-detail {
@@ -82,29 +118,49 @@ body {
   width: 56px;
   height: 64px;
   border-radius: 8px 18px 8px 8px;
-  color: white;
-  background: #145ecb;
+  color: var(--studio-on-accent);
+  background: var(--studio-accent);
   display: grid;
   place-items: center;
   font-weight: 700;
   font-size: 30px;
-  box-shadow: 0 8px 25px #145ecb24;
+  box-shadow: 0 8px 25px var(--studio-shadow);
 }
 progress {
   width: 160px;
   height: 3px;
   margin-top: 20px;
-  accent-color: #145ecb;
+  accent-color: var(--studio-accent);
 }
 .startup.error {
-  color: #a4262c;
+  color: var(--studio-error);
 }
 .startup.error button {
   margin-top: 12px;
   padding: 9px 18px;
-  border: 1px solid #c9d0d9;
+  min-height: 44px;
+  border: 1px solid var(--studio-stroke);
   border-radius: 5px;
-  background: white;
-  color: #19212e;
+  background: var(--studio-surface);
+  color: var(--studio-foreground);
   cursor: pointer;
+}
+.startup.error button:focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 3px;
+}
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme],
+  :root:not([data-theme]) {
+    --studio-background: Canvas;
+    --studio-foreground: CanvasText;
+    --studio-secondary: CanvasText;
+    --studio-surface: ButtonFace;
+    --studio-stroke: ButtonText;
+    --studio-accent: Highlight;
+    --studio-on-accent: HighlightText;
+    --studio-error: CanvasText;
+    --studio-shadow: transparent;
+  }
 }

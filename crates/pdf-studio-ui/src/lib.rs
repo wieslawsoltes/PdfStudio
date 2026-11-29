@@ -1,5 +1,6 @@
 //! The Pdf Studio presentation layer: standard WinUI controls and an image-space canvas.
 
+pub mod appearance;
 mod canvas;
 mod catalog;
 mod files;

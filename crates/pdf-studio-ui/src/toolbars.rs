@@ -343,5 +343,7 @@ pub fn view_settings(
         {named_button("view-focus",if current.focus{"Exit focus mode"}else{"Focus on document"},"focus",true,current.focus,move ||workspace.update(Workspace::toggle_focus))}
         {rule()}
         {caption(if layout.phone{"Pinch with two fingers to zoom. Use Pan to move around the page; use Select to edit an annotation."}else{"Use the wheel to scroll, or zoom while holding Ctrl. Pan moves the page; Select edits annotations. Touch screens also support pinch to zoom."})}
+        {rule()}
+        {crate::appearance::settings("view-appearance")}
     }}
 }
