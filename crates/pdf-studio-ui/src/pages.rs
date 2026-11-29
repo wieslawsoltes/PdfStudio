@@ -95,4 +95,3 @@ fn page_actions(state: &UiSnapshot) -> Element {
             {compact_button("rotate","Rotate page clockwise","rotate",enabled,false,||dispatch(json!({"type":"rotate","degrees":90})))}
     }}
 }
-
