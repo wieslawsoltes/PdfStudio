@@ -80,15 +80,27 @@ try {
     return snapshot;
   }
   async function controlBounds(name) {
-    await page.waitFor(
-      `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0 && x.x>=-1 && x.y>=-1 && x.x+x.width<=innerWidth+1 && x.y+x.height<=innerHeight+1)`,
-      15_000,
-    );
-    const rect = await page.evaluate(
-      `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0 && x.x>=-1 && x.y>=-1 && x.x+x.width<=innerWidth+1 && x.y+x.height<=innerHeight+1);return r||null;})()`,
-    );
-    assert(rect, `Control ${name} is not reachable in the viewport`);
-    return rect;
+    const end = Date.now() + 15_000;
+    let previous;
+    while (Date.now() < end) {
+      // Arranged bounds can precede the compositor's rendered hit-test scene,
+      // especially when restoring a document reveals its navigation items.
+      // Observe painted, stable bounds before sending one pointer interaction.
+      await page.evaluate(
+        'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))',
+      );
+      const rect = await page.evaluate(
+        `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0 && x.x>=-1 && x.y>=-1 && x.x+x.width<=innerWidth+1 && x.y+x.height<=innerHeight+1);return r||null;})()`,
+      );
+      if (
+        rect &&
+        previous &&
+        ['x', 'y', 'width', 'height'].every((key) => Math.abs(rect[key] - previous[key]) < 0.01)
+      )
+        return rect;
+      previous = rect;
+    }
+    throw new Error(`Control ${name} never reached stable visible bounds`);
   }
   async function click(name) {
     const rect = await controlBounds(name);
