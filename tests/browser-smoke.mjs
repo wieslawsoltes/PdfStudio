@@ -229,6 +229,18 @@ try {
     return page.evaluate('JSON.parse(globalThis.pdfStudio.studioImageBounds())');
   }
   const scrollFilesTo = (name) => scrollControlTo(name, 'files-scroll');
+  async function selectedStorageProvider() {
+    await scrollFilesTo('storage-provider');
+    const snapshot = await state();
+    const provider = snapshot.storage.providers.find(
+      (entry) => entry.id === snapshot.storage.activeProvider,
+    );
+    assert(provider?.label, 'The active storage provider has no display label');
+    await page.waitFor(
+      `(()=>{const elements=${layoutExpression};const picker=elements.find(x=>x.name==='storage-provider');return picker&&elements.some(x=>x.type==='TextBlock'&&x.text===${JSON.stringify(provider.label)}&&x.x>=picker.x-1&&x.y>=picker.y-1&&x.x+x.width<=picker.x+picker.width+1&&x.y+x.height<=picker.y+picker.height+1);})()`,
+      15_000,
+    );
+  }
   async function drag(from, to) {
     await page.mouseMove(...from);
     await page.mouseDown(...from);
@@ -495,6 +507,8 @@ try {
     `${layoutExpression}.some(x=>x.name==='storage-save-project' && x.width>0)`,
     15_000,
   );
+  await selectedStorageProvider();
+  console.log('ok  native Files provider picker displays the active location');
   await scrollFilesTo('storage-save-project');
   await click('storage-save-project');
   const savedWorkspace = await settled(
@@ -517,6 +531,7 @@ try {
 
   const beforeSameProject = documentIdentity(await state());
   await navigate('files');
+  await selectedStorageProvider();
   await scrollFilesTo(`storage-item-${workspaceItem.id}`);
   await click(`storage-item-${workspaceItem.id}`);
   await scrollFilesTo('storage-open-selected');
@@ -778,8 +793,7 @@ try {
       await recordLayout(`${viewport.name}: home`);
       await navigate('files', touch);
       await page.waitFor(`${workspaceExpression}.destination==='files'`, 15_000);
-      await scrollFilesTo('storage-provider');
-      await controlBounds('storage-provider');
+      await selectedStorageProvider();
       await scrollFilesTo('storage-save-project');
       await controlBounds('storage-save-project');
       await page.screenshot(`tmp/${viewport.name}-files-editor.png`);
