@@ -1,7 +1,8 @@
 //! Scan correction and PDF output controls using the built-in WinUI templates.
 
 use crate::{command, dispatch, state::UiSnapshot, widgets::*};
-use ferroui_base::layout::{HorizontalAlignment, Orientation};
+use ferroui_base::layout::HorizontalAlignment;
+use ferroui_base::media::TextWrapping;
 use ferroui_controls::primitives::{SelectingItemsControl, ToggleButton};
 use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
@@ -12,9 +13,10 @@ fn adjustment(label: &'static str, key: &'static str, value: f64, min: f64, max:
         StackPanel { spacing: 2.0,
             Grid { column_definitions: "*,Auto",
                 TextBlock { text: label, font_size: 12.0 }
-                TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: 11.0, foreground: "#626d7c" }
+                TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: 11.0 }
             }
             Slider { name: format!("adjust-{key}"), minimum: min, maximum: max, value: value,
+                min_height: 44.0,
                 AutomationProperties.name: Some(label.to_string()),
                 small_change: 1.0, large_change: 10.0,
                 on_value_changed: move |e| dispatch(json!({"type":"adjust","key":key,"value":e.new_value()})) }
@@ -36,6 +38,7 @@ fn choice(
     let control = combo_box()
         .name(format!("{kind}-{key}"))
         .automation_properties_name(Some(label.to_string()))
+        .min_height(44.0)
         .horizontal_alignment(HorizontalAlignment::Stretch)
         .selected_index(index)
         .on_changed(
@@ -69,6 +72,7 @@ fn export_slider(
         StackPanel { spacing: 2.0,
             TextBlock { text: format!("{label}  {value:.0}"), font_size: 12.0 }
             Slider { name: format!("export-{key}"), minimum: min, maximum: max, value: value,
+                min_height: 44.0,
                 AutomationProperties.name: Some(label.to_string()),
                 on_value_changed: move |e| dispatch(json!({"type":"export-option","key":key,"value":e.new_value()})) }
         }
@@ -83,6 +87,7 @@ fn export_text(label: &'static str, key: &'static str, value: &str) -> Element {
             text_box()
                 .name(format!("export-{key}"))
                 .automation_properties_name(Some(label.to_string()))
+                .min_height(44.0)
                 .text(value.to_string())
                 .on_changed(TextBox::text_property(), move |value| {
                     dispatch(json!({"type":"export-option","key":key,"value":value}))
@@ -94,9 +99,13 @@ fn export_text(label: &'static str, key: &'static str, value: &str) -> Element {
 
 pub fn adjust_panel(state: &UiSnapshot) -> Element {
     let has_page = state.selected_id.is_some();
+    let advanced = state.workspace_mode == "advanced";
     let preset = |label: &'static str, value: &'static str| {
         button()
             .name(format!("preset-{value}"))
+            .automation_properties_name(Some(format!("{label} appearance")))
+            .min_height(44.0)
+            .margin(2.0)
             .class(if state.adjustments.preset == value {
                 "accent"
             } else {
@@ -107,26 +116,16 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
             .into_element()
     };
     rsx! {
-        StackPanel { spacing: 10.0, is_enabled: has_page && !state.busy,
-            {heading("Scan & straighten")}
-            {caption("Prepare your scan, then review its edges and readability before exporting.")}
+        StackPanel { spacing: 12.0, is_enabled: has_page && !state.busy,
+            {caption("Prepare the page, choose its appearance, then refine only the settings you need.")}
             {named_button("auto-prepare",if state.selection_count > 1 {"Prepare selected pages"}else{"Prepare this page"},"auto-prepare",has_page,true,||command("auto-prepare"))}
-            {action("Check scan quality","scan-analyze",has_page)}
-            {scan_report(state)}
-            {choice("Perspective aspect","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
             Grid { column_definitions: "*,*",
-                Button { name: "auto-crop", margin: (0.0,0.0,4.0,0.0), on_click: |_| command("auto-crop"), "Find edges" }
-                Button { Grid.column: 1, name: "auto-enhance", on_click: |_| command("auto-enhance"), "Auto clean" }
+                Button { name: "auto-crop", min_height:44.0, margin: (0.0,0.0,4.0,0.0), on_click: |_| command("auto-crop"), "Find edges" }
+                Button { Grid.column: 1, name: "auto-enhance", min_height:44.0, on_click: |_| command("auto-enhance"), "Auto clean" }
             }
-            WrapPanel {
-                {named_button("crop-expand","Expand 2%","add",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":0.02})))}
-                {named_button("crop-inset","Inset 2%","zoom-out",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":-0.02})))}
-            }
-            {adjustment("Straighten (degrees)","deskew",state.adjustments.deskew,-15.0,15.0)}
-            {action("Auto straighten text", "auto-deskew", has_page)}
             {rule()}
-            {heading("Document appearance")}
-            WrapPanel { orientation: Orientation::Horizontal,
+            {heading("Appearance")}
+            WrapPanel {
                 {preset("Original","original")}
                 {preset("Document","auto")}
                 {preset("Grayscale","grayscale")}
@@ -135,28 +134,70 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
             }
             {adjustment("Brightness","brightness",state.adjustments.brightness,-100.0,100.0)}
             {adjustment("Contrast","contrast",state.adjustments.contrast,-100.0,100.0)}
-            {adjustment("Saturation","saturation",state.adjustments.saturation,-100.0,100.0)}
-            {adjustment("Shadow removal","shadow",state.adjustments.shadow,0.0,100.0)}
-            {adjustment("Reduce noise","denoise",state.adjustments.denoise,0.0,100.0)}
-            {adjustment("Sharpen","sharpen",state.adjustments.sharpen,0.0,100.0)}
-            Expander { header: "Advanced image correction", is_expanded: state.workspace_mode == "advanced",
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-crop-group",header:"Crop & straighten",is_expanded:state.tool=="crop",
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {choice("Paper proportions","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
+                    {caption("Choose a known paper size to control perspective proportions. Drag the page boundary on the document.")}
+                    WrapPanel{
+                        {named_button("crop-expand","Expand 2%","add",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":0.02})))}
+                        {named_button("crop-inset","Inset 2%","zoom-out",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":-0.02})))}
+                    }
+                    {adjustment("Straighten (degrees)","deskew",state.adjustments.deskew,-15.0,15.0)}
+                    {action("Auto straighten text","auto-deskew",has_page)}
+                }
+            }
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-cleanup-group",header:"Paper cleanup & detail",is_expanded:advanced,
                 StackPanel { spacing: 10.0, margin: (0.0,10.0),
+                    {adjustment("Shadow removal","shadow",state.adjustments.shadow,0.0,100.0)}
+                    {adjustment("Reduce noise","denoise",state.adjustments.denoise,0.0,100.0)}
+                    {adjustment("Sharpen","sharpen",state.adjustments.sharpen,0.0,100.0)}
                     {adjustment("Local contrast","localContrast",state.adjustments.local_contrast,0.0,100.0)}
                     {adjustment("Paper white balance","whiteBalance",state.adjustments.white_balance,0.0,100.0)}
+                }
+            }
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-color-group",header:"Light & color",is_expanded:advanced,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {adjustment("Exposure (× 0.01 EV)","exposure",state.adjustments.exposure,-200.0,200.0)}
                     {adjustment("Gamma (%)","gamma",state.adjustments.gamma,50.0,200.0)}
+                    {adjustment("Saturation","saturation",state.adjustments.saturation,-100.0,100.0)}
                     {adjustment("Temperature","temperature",state.adjustments.temperature,-100.0,100.0)}
                     {adjustment("Tint","tint",state.adjustments.tint,-100.0,100.0)}
                     {adjustment("Highlights","highlights",state.adjustments.highlights,-100.0,100.0)}
                     {adjustment("Shadows","shadows",state.adjustments.shadows,-100.0,100.0)}
-                    {adjustment("Lens correction","lens",state.adjustments.lens,-10.0,10.0)}
                 }
             }
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-advanced-group",header:"Lens correction",is_expanded:false,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {adjustment("Lens distortion","lens",state.adjustments.lens,-10.0,10.0)}
+                    {caption("Use a small correction for camera lens distortion, then review the document edges.")}
+                }
+            }
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-quality-group",header:"Scan quality",is_expanded:state.scan_report.is_some(),
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {action("Check scan quality","scan-analyze",has_page)}
+                    {scan_report(state)}
+                }
+            }
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-ocr-group",header:"Recognize text",is_expanded:false,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),{ocr_panel(state)}}
+            }
             {rule()}
-            {action("Apply adjustments to selected / all", "apply-to-all", has_page)}
+            {action("Apply adjustments to pages", "apply-to-all", has_page)}
             {action("Reset this page", "reset", has_page)}
         }
     }
+}
+
+pub fn ocr_panel(state: &UiSnapshot) -> Element {
+    rsx! {StackPanel{spacing:10.0,
+        {caption("Recognize searchable text from the processed page.")}
+        {select_field("OCR language","ocr-option-language",&[("eng","English"),("pol","Polish"),("eng+pol","English + Polish")],&state.ocr_language,
+            |value|dispatch(json!({"type":"ocr-option","key":"language","value":value})))}
+        {action("Recognize text","ocr",state.selected_id.is_some()&&!state.busy)}
+        TextBox{name:"ocr-text",text:state.ocr_text.clone(),is_read_only:true,accepts_return:true,
+            min_height:100.0,max_height:220.0,text_wrapping:TextWrapping::Wrap,is_visible:!state.ocr_text.is_empty()}
+        {action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}
+    }}
 }
 
 fn scan_report(state: &UiSnapshot) -> Element {
@@ -180,42 +221,62 @@ fn scan_report(state: &UiSnapshot) -> Element {
 }
 
 pub fn export_panel(state: &UiSnapshot) -> Element {
+    let available = !state.busy;
+    let has_pages = !state.pages.is_empty();
     rsx! {
         StackPanel { spacing: 13.0,
-            {heading("PDF output")}
+            {caption(format!("{} pages · {} · {} DPI",state.pages.len(),state.export.paper,state.export.dpi as u32))}
+            Button { name: "export-panel", class: "accent", min_height:44.0,is_enabled: has_pages && available,
+                on_click: |_| command("export"), {button_content("Export PDF","export")} }
+            WrapPanel{
+                {action("Selected pages", "export-selected", state.selection_count > 0 && available)}
+                {action("Page as PNG", "export-png", state.selected_id.is_some() && available)}
+            }
+            {rule()}
+            {heading("Page setup")}
             {choice("Page size","export-option","paper",&[("A4","A4 · 210 × 297 mm"),("Letter","US Letter"),("Legal","US Legal"),("A5","A5"),("A3","A3"),("original","Match image")],&state.export.paper)}
             {choice("Orientation","export-option","orientation",&[("auto","Automatic"),("portrait","Portrait"),("landscape","Landscape")],&state.export.orientation)}
-            {choice("Image encoding","export-option","format",&[("jpeg","JPEG · smaller files"),("png","PNG · lossless")],&state.export.format)}
-            {export_slider("Resolution (DPI)","dpi",state.export.dpi,72.0,600.0)}
-            Border { is_enabled: state.export.format == "jpeg",
-                {export_slider("JPEG quality (%)","quality",state.export.quality,40.0,100.0)}
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-page-group",header:"Margins & page numbers",is_expanded:false,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {export_slider("Page margins (mm)","margins",state.export.margins,0.0,30.0)}
+                    {check_box().name("page-numbers").min_height(44.0).is_checked(Some(state.export.page_numbers))
+                        .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"pageNumbers","value":value.unwrap_or(false)})))
+                        .child("Add page numbers").into_element()}
+                }
             }
-            {export_slider("Page margins (mm)","margins",state.export.margins,0.0,30.0)}
-            {check_box().name("page-numbers").is_checked(Some(state.export.page_numbers))
-                .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"pageNumbers","value":value.unwrap_or(false)})))
-                .child("Add page numbers").into_element()}
-            {check_box().name("flatten-annotations").is_checked(Some(state.export.flatten_annotations))
-                .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"flattenAnnotations","value":value.unwrap_or(false)})))
-                .child("Flatten annotations into the page").into_element()}
-            {caption("Keep this off to preserve editable PDF annotations and review comments. Redactions are always applied to exported content.")}
-            Expander { header: "Metadata & watermark", is_expanded: false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-quality-group",header:"Image quality & file size",is_expanded:false,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {choice("Image encoding","export-option","format",&[("jpeg","JPEG · smaller files"),("png","PNG · lossless")],&state.export.format)}
+                    {export_slider("Resolution (DPI)","dpi",state.export.dpi,72.0,600.0)}
+                    Border { is_enabled: state.export.format == "jpeg",
+                        {export_slider("JPEG quality (%)","quality",state.export.quality,40.0,100.0)}
+                    }
+                    {caption("Higher resolution and JPEG quality increase detail and file size. PNG keeps image data lossless.")}
+                }
+            }
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-review-group",header:"Annotations & comments",is_expanded:false,
+                StackPanel{spacing:10.0,margin:(0.0,10.0),
+                    {check_box().name("flatten-annotations").min_height(44.0).is_checked(Some(state.export.flatten_annotations))
+                        .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"flattenAnnotations","value":value.unwrap_or(false)})))
+                        .child("Flatten annotations").into_element()}
+                    {caption("Keep this off to preserve editable PDF annotations and review comments. Redactions are always applied to exported content.")}
+                }
+            }
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-metadata-group", header: "Metadata & watermark", is_expanded: false,
                 StackPanel { spacing: 10.0, margin: (0.0,10.0),
                     {export_text("Author","author",&state.export.author)}
                     {export_text("Subject","subject",&state.export.subject)}
                     {export_text("Watermark text","watermark",&state.export.watermark)}
                 }
             }
-            {rule()}
-            Button { name: "export-panel", class: "accent", is_enabled: !state.pages.is_empty() && !state.busy,
-                on_click: |_| command("export"), "Export PDF" }
-            {action("Export selected pages as PDF", "export-selected", state.selection_count > 0 && !state.busy)}
-            {action("Export current page as PNG", "export-png", state.selected_id.is_some() && !state.busy)}
-            {caption("Images are processed locally. Export embeds your adjusted pages and document metadata.")}
+            {caption("Export uses your processed pages, crop and document settings.")}
             {rule()}
             {heading("Editable project")}
             {caption("Save originals, page order, crops, adjustments, and annotations together to continue later.")}
-            {action("Save project", "save-project", !state.busy)}
-            {action("Open project", "open-project", !state.busy)}
+            WrapPanel{
+                {action("Save project", "save-project", available)}
+                {action("Open project", "open-project", available)}
+            }
         }
     }
 }
