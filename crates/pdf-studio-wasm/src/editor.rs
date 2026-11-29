@@ -1,0 +1,51 @@
+//! Stateful, bounded bridge to the original-document editor. The worker owns
+//! sessions and frees them on success and on failure; byte arrays never use JSON.
+use crate::{js_error, parse_json};
+use pdf_studio_pdf::{Command, OpenOptions, PdfEditor};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+pub struct PdfEditorSession { editor: PdfEditor }
+
+#[wasm_bindgen]
+impl PdfEditorSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8], options: &str) -> Result<Self, JsValue> {
+        let options: OpenOptions = parse_json(options, 8192, "PDF open options")?;
+        Ok(Self { editor: PdfEditor::open(bytes, options).map_err(js_error)? })
+    }
+    #[wasm_bindgen(js_name = setFont)]
+    pub fn set_font(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        self.editor.set_default_font(bytes).map_err(js_error)
+    }
+    pub fn inspect(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.inspect().map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = textRuns)]
+    pub fn text_runs(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.text_runs(page).map_err(js_error)?).map_err(js_error)
+    }
+    pub fn images(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.images(page).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = addJpeg)]
+    pub fn add_jpeg(&mut self, page: usize, rect: &str, bytes: &[u8]) -> Result<String, JsValue> {
+        let rect: pdf_studio_pdf::Rect = parse_json(rect, 1024, "image rectangle")?;
+        serde_json::to_string(&self.editor.add_jpeg(page, rect, bytes).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = replaceJpeg)]
+    pub fn replace_jpeg(&mut self, page: usize, resource_name: &str, bytes: &[u8]) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.replace_jpeg(page, resource_name, bytes).map_err(js_error)?).map_err(js_error)
+    }
+    pub fn merge(&mut self, bytes: &[u8], pages: &str, insert_at: usize) -> Result<String, JsValue> {
+        let pages: Vec<usize> = parse_json(pages, 128 * 1024, "merge page indices")?;
+        serde_json::to_string(&self.editor.merge(bytes, &pages, insert_at).map_err(js_error)?).map_err(js_error)
+    }
+    pub fn apply(&mut self, commands: &str) -> Result<String, JsValue> {
+        let commands: Vec<Command> = parse_json(commands, 4 * 1024 * 1024, "PDF edit commands")?;
+        serde_json::to_string(&self.editor.apply(&commands).map_err(js_error)?).map_err(js_error)
+    }
+    pub fn save(&mut self) -> Result<Vec<u8>, JsValue> {
+        self.editor.save().map_err(js_error)
+    }
+}
