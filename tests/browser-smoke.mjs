@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Real FerroUI pointer input and actual exported PDF, using the pinned framework harness.
 // The browser profile and downloaded documents are isolated from the user's browser.
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PDFDocument, PDFName, PDFDict } from 'pdf-lib';
@@ -12,8 +12,10 @@ const downloads = await mkdtemp(join(tmpdir(), 'pdf-studio-exports-'));
 let page;
 const stateExpression = 'JSON.parse(globalThis.pdfStudio.studioState())';
 const layoutExpression = 'JSON.parse(globalThis.pdfStudio.studioLayout())';
+const workspaceExpression = 'JSON.parse(globalThis.pdfStudio.studioWorkspaceState())';
 const failures = [];
 const requests = new Map();
+const viewportReport = [];
 
 try {
   page = await open(site, { width: 1280, height: 900, network: true, navigate: false });
@@ -43,6 +45,7 @@ try {
   );
 
   const state = () => page.evaluate(stateExpression);
+  const workspace = () => page.evaluate(workspaceExpression);
   async function settled(predicate = 'true', timeout = 60_000) {
     await page.waitFor(
       `(()=>{const s=${stateExpression};return !s.busy && (${predicate});})()`,
@@ -52,16 +55,103 @@ try {
     assert(!snapshot.error, `Application error: ${snapshot.error}`);
     return snapshot;
   }
-  async function click(name) {
+  async function controlBounds(name) {
     await page.waitFor(
-      `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0)`,
+      `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0 && x.x>=-1 && x.y>=-1 && x.x+x.width<=innerWidth+1 && x.y+x.height<=innerHeight+1)`,
       15_000,
     );
     const rect = await page.evaluate(
-      `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)} && x.x>=0 && x.y>=0 && x.x+x.width/2<innerWidth && x.y+x.height/2<innerHeight);return r||null;})()`,
+      `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)} && x.width>0 && x.height>0 && x.x>=-1 && x.y>=-1 && x.x+x.width<=innerWidth+1 && x.y+x.height<=innerHeight+1);return r||null;})()`,
     );
     assert(rect, `Control ${name} is not reachable in the viewport`);
+    return rect;
+  }
+  async function click(name) {
+    const rect = await controlBounds(name);
     await page.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  }
+  async function tap(name) {
+    const rect = await controlBounds(name);
+    assert(
+      rect.width >= 44 && rect.height >= 44,
+      `Touch target ${name} is smaller than 44 CSS pixels: ${JSON.stringify(rect)}`,
+    );
+    const started = await page.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }],
+    });
+    assert(!started.error, `Could not start touch input: ${JSON.stringify(started)}`);
+    const ended = await page.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    assert(!ended.error, `Could not finish touch input: ${JSON.stringify(ended)}`);
+    await sleep(150);
+  }
+  async function navigate(destination, touch = false) {
+    const before = await workspace();
+    const activate = touch ? tap : click;
+    if (before.phone && !before.navigationOpen) await activate('toggle-navigation');
+    const inNativeMenu = await page.evaluate(
+      `(()=>{const elements=${layoutExpression};const menu=elements.find(x=>x.name==='MenuItemsScrollViewer'&&x.width>0&&x.height>0);const item=elements.find(x=>x.name===${JSON.stringify(`nav-${destination}`)}&&x.width>0&&x.height>0);return menu&&item&&item.x>=menu.x-1&&item.x+item.width<=menu.x+menu.width+1;})()`,
+    );
+    if (inNativeMenu) await scrollControlTo(`nav-${destination}`, 'MenuItemsScrollViewer');
+    await activate(`nav-${destination}`);
+    if (before.phone) await page.waitFor(`!${workspaceExpression}.navigationOpen`, 15_000);
+    await settled();
+  }
+  async function closePanel(touch = false) {
+    if ((await workspace()).panelVisible) {
+      await (touch ? tap : click)('close-inspector');
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+    }
+  }
+  async function expectPanel(panel) {
+    await page.waitFor(
+      `(()=>{const w=${workspaceExpression};return w.destination==='document' && w.panelVisible && w.panel===${JSON.stringify(panel)};})()`,
+      15_000,
+    );
+  }
+  async function recordLayout(label) {
+    const snapshot = await workspace();
+    const elements = await page.evaluate(layoutExpression);
+    const host = await page.evaluate(
+      '({width:innerWidth,height:innerHeight,scrollWidth:document.documentElement.scrollWidth,scrollHeight:document.documentElement.scrollHeight})',
+    );
+    assert(
+      host.scrollWidth <= host.width + 1 && host.scrollHeight <= host.height + 1,
+      `${label}: the browser host overflows its viewport: ${JSON.stringify(host)}`,
+    );
+    const names = ['document-header', 'workspace-navigation'];
+    if (snapshot.destination === 'document') {
+      names.push('document-canvas');
+      if (snapshot.panelVisible) names.push('inspector-pane');
+      if (snapshot.phone && !snapshot.focus && (await state()).tool !== 'crop')
+        names.push('mobile-taskbar');
+    }
+    const bounds = {};
+    for (const name of names) bounds[name] = await controlBounds(name);
+    if (snapshot.destination === 'document' && snapshot.panelVisible) {
+      const canvas = bounds['document-canvas'],
+        panel = bounds['inspector-pane'];
+      if (snapshot.panelPresentation === 'left')
+        assert(
+          panel.x + panel.width <= canvas.x + 1,
+          `${label}: the left pane covers the document`,
+        );
+      if (snapshot.panelPresentation === 'right')
+        assert(
+          canvas.x + canvas.width <= panel.x + 1,
+          `${label}: the right pane covers the document`,
+        );
+    }
+    assert(
+      elements.filter((element) => element.name === 'inspector-pane').length <= 1 &&
+        !(snapshot.panel !== 'pages' && elements.some((element) => element.name === 'pages-pane')),
+      `${label}: more than one task pane is arranged`,
+    );
+    viewportReport.push({ label, host, workspace: snapshot, bounds });
+    return snapshot;
   }
   async function accessibleState(name, disabled) {
     const selector = JSON.stringify(`[data-ferroui-name="${name}"]`);
@@ -83,17 +173,18 @@ try {
     }
     throw new Error(`The editor did not finish downloading ${extension}`);
   }
-  async function scrollInspectorTo(name) {
-    for (let attempt = 0; attempt < 10; attempt++) {
+  async function scrollControlTo(name, containerName) {
+    for (let attempt = 0; attempt < 16; attempt++) {
       const position = await page.evaluate(
-        `(()=>{const elements=${layoutExpression};const tab=elements.find(x=>x.name==='panel-export');const target=elements.find(x=>x.name===${JSON.stringify(name)});if(!tab||!target)return null;const top=tab.y+tab.height+16,bottom=innerHeight-42;return {ready:target.y>=top&&target.y+target.height<=bottom,x:tab.x+tab.width/2,y:(top+bottom)/2,delta:target.y<top?-400:400};})()`,
+        `(()=>{const elements=${layoutExpression};const viewport=elements.find(x=>x.name===${JSON.stringify(containerName)}&&x.width>0&&x.height>0);const target=elements.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0);if(!viewport||!target)return null;const top=Math.max(0,viewport.y),bottom=Math.min(innerHeight,viewport.y+viewport.height),left=Math.max(0,viewport.x),right=Math.min(innerWidth,viewport.x+viewport.width);const delta=target.y<top?target.y-top:target.y+target.height-bottom;return {ready:target.y>=top-1&&target.y+target.height<=bottom+1&&target.x>=left-1&&target.x+target.width<=right+1,x:(left+right)/2,y:(top+bottom)/2,delta:Math.sign(delta)*Math.min(Math.max(Math.abs(delta)+8,24),Math.max(48,(bottom-top)*0.75))};})()`,
       );
-      assert(position, `Inspector control ${name} was not found`);
+      assert(position, `Control ${name} or scroll container ${containerName} was not found`);
       if (position.ready) return;
       await page.wheel(position.x, position.y, 0, position.delta);
     }
-    throw new Error(`Inspector control ${name} was not reachable by scrolling`);
+    throw new Error(`Control ${name} was not reachable in ${containerName} by scrolling`);
   }
+  const scrollInspectorTo = (name) => scrollControlTo(name, 'inspector-scroll');
   async function imageRect() {
     await page.waitFor(
       'globalThis.pdfStudio?.studioImageBounds && JSON.parse(globalThis.pdfStudio.studioImageBounds())?.width>100',
@@ -101,17 +192,7 @@ try {
     );
     return page.evaluate('JSON.parse(globalThis.pdfStudio.studioImageBounds())');
   }
-  async function scrollFilesTo(name) {
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const target = await page.evaluate(
-        `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)} && x.width>0);if(!r)return null;return {ready:r.y>=160 && r.y+r.height<innerHeight-36,delta:r.y<160?-400:400,x:innerWidth*0.65,y:innerHeight*0.65};})()`,
-      );
-      assert(target, `Files control ${name} was not found`);
-      if (target.ready) return;
-      await page.wheel(target.x, target.y, 0, target.delta);
-    }
-    throw new Error(`Files control ${name} was not reachable by scrolling`);
-  }
+  const scrollFilesTo = (name) => scrollControlTo(name, 'files-scroll');
   async function drag(from, to) {
     await page.mouseMove(...from);
     await page.mouseDown(...from);
@@ -133,6 +214,7 @@ try {
   assert(colours(empty) > 40, 'The application did not paint a usable interface');
   console.log('ok  FerroUI editor loads and paints');
 
+  await scrollControlTo('sample', 'home-scroll');
   await click('sample');
   const imported = await settled('s.pages.length===1 && !!s.selectedId');
   assert(
@@ -146,6 +228,7 @@ try {
     (await accessibleState('adjust-brightness', false)).label === 'Brightness',
     'Image adjustment slider has no accessible label',
   );
+  await navigate('pages');
   const thumbnail = await accessibleState(`page-${imported.selectedId}`, false);
   assert(
     thumbnail.label?.startsWith('Page 1: ') && thumbnail.label.includes(imported.pages[0].name),
@@ -153,6 +236,7 @@ try {
   );
   console.log('ok  empty-to-loaded accessibility state and page names');
   console.log('ok  sample photo imports through the visible editor');
+  await navigate('adjust');
   await click('workspace-mode');
   await settled("s.workspaceMode==='advanced'");
 
@@ -170,12 +254,14 @@ try {
   await settled("s.adjustments.preset==='auto'");
   console.log('ok  Wasm edge detection, perspective crop, and document processing');
 
+  await navigate('pages');
   await click('duplicate');
   await settled('s.pages.length===2');
   await click('undo');
   await settled('s.pages.length===1 && s.canRedo');
   await click('redo');
   await settled('s.pages.length===2');
+  await navigate('adjust');
   await accessibleState('compare', false);
   await page.evaluate(`document.querySelector('[data-ferroui-name="compare"]').click()`);
   await settled('s.compareOriginal');
@@ -183,7 +269,7 @@ try {
   await settled('!s.compareOriginal');
   console.log('ok  page duplication, undo/redo, and original comparison');
 
-  await click('panel-annotate');
+  await navigate('annotate');
   await scrollInspectorTo('tool-rectangle');
   await click('tool-rectangle');
   await settled("s.tool==='rectangle'");
@@ -218,12 +304,13 @@ try {
   await settled(
     `Math.abs(s.annotations.find(a=>a.id==='${rectangle.id}').points[0][0]-${movedX})<1e-8`,
   );
+  await scrollInspectorTo('tool-note');
   await click('tool-note');
   const noteRect = await imageRect();
   await page.click(noteRect.x + noteRect.width * 0.7, noteRect.y + noteRect.height * 0.65);
   const reviewed = await settled("s.annotations.some(a=>a.kind==='note')"),
     note = reviewed.annotations.find((a) => a.kind === 'note');
-  await click('panel-comments');
+  await navigate('comments');
   await scrollInspectorTo('comment-reply');
   await click('comment-reply');
   await page.type('Reviewed in browser.');
@@ -244,7 +331,7 @@ try {
     commentsXml.includes('Reviewed in browser.') && commentsXml.includes(note.id),
     'XFDF download lost comment identity or reply text',
   );
-  await click('panel-adjust');
+  await navigate('adjust');
   console.log(
     'ok  pointer-created annotations, reversible movement, threaded review and XFDF download',
   );
@@ -300,7 +387,7 @@ try {
   console.log('ok  actual PDF download parses independently and contains both pages');
 
   const beforeProject = await state();
-  await click('panel-export');
+  await navigate('export');
   await scrollInspectorTo('save-project');
   await click('save-project');
   const projectFile = await waitForDownload('.pdfstudio');
@@ -367,7 +454,7 @@ try {
     'ok  actual project download, New document, file-chooser reopen, crop and preset roundtrip',
   );
 
-  await click('nav-files');
+  await navigate('files');
   await page.waitFor(
     `${layoutExpression}.some(x=>x.name==='storage-save-project' && x.width>0)`,
     15_000,
@@ -392,22 +479,285 @@ try {
   );
   console.log('ok  browser Files workspace saves and reopens complete editable projects');
 
-  await page.resize(390, 844);
-  // The Export tab opened the inspector during the project roundtrip. Its open
-  // state persists across resizing, so close it visibly before testing Tools.
-  await page.waitFor(`${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
-  await click('close-inspector');
-  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
-  await click('toggle-inspector');
-  await page.waitFor(`${layoutExpression}.some(x=>x.name==='close-inspector')`, 15_000);
-  await click('panel-export');
-  await click('close-inspector');
-  await click('toggle-pages');
-  await page.waitFor(`${layoutExpression}.some(x=>x.name==='select-all')`, 15_000);
-  await click('toggle-pages');
-  assert(colours(await page.screenshot()) > 40, 'Mobile workspace did not paint');
-  await page.screenshot('tmp/mobile-editor.png');
-  console.log('ok  390-pixel mobile inspector and page panes are reachable');
+  // Preserve the exported/reopened document while exercising the actual shell at
+  // each width and height. Short height is an explicit viewport case, not a claim
+  // that desktop Chromium reproduces a particular phone's virtual keyboard.
+  const documentIdentity = (snapshot) =>
+    JSON.stringify({
+      pages: snapshot.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
+      selectedId: snapshot.selectedId,
+      annotations: snapshot.annotations,
+      comments: snapshot.comments,
+      preset: snapshot.adjustments.preset,
+    });
+  const retainedDocument = documentIdentity(await state());
+  async function documentIntact(label) {
+    assert(
+      documentIdentity(await state()) === retainedDocument,
+      `${label}: navigating or resizing changed document identity, geometry, or review content`,
+    );
+  }
+  const viewports = [
+    {
+      name: 'phone-small',
+      width: 320,
+      height: 568,
+      sizeClass: 'phone',
+      presentation: 'bottom-sheet',
+    },
+    { name: 'mobile', width: 390, height: 844, sizeClass: 'phone', presentation: 'bottom-sheet' },
+    {
+      name: 'phone-landscape',
+      width: 844,
+      height: 390,
+      sizeClass: 'phone',
+      presentation: 'side-sheet',
+    },
+    {
+      name: 'short-height',
+      width: 390,
+      height: 300,
+      sizeClass: 'phone',
+      presentation: 'side-sheet',
+    },
+    { name: 'tablet', width: 768, height: 1024, sizeClass: 'tablet', presentation: 'left' },
+    {
+      name: 'compact-desktop',
+      width: 1024,
+      height: 768,
+      sizeClass: 'desktop',
+      presentation: 'left',
+    },
+    { name: 'desktop', width: 1280, height: 900, sizeClass: 'desktop', presentation: 'left' },
+    { name: 'wide-desktop', width: 1600, height: 1000, sizeClass: 'wide', presentation: 'left' },
+  ];
+  await navigate('adjust');
+  for (const viewport of viewports) {
+    const intent = await workspace();
+    const touch = viewport.sizeClass === 'phone';
+    await page.resize(viewport.width, viewport.height);
+    const touchMode = await page.send('Emulation.setTouchEmulationEnabled', {
+      enabled: touch,
+      maxTouchPoints: 1,
+    });
+    assert(
+      !touchMode.error,
+      `Could not configure isolated touch input: ${JSON.stringify(touchMode)}`,
+    );
+    await page.waitFor(
+      `(()=>{const w=${workspaceExpression};return w.width===${viewport.width} && w.height===${viewport.height};})()`,
+      15_000,
+    );
+    await sleep(180);
+    const resized = await recordLayout(`${viewport.name}: scan pane after resize`);
+    assert(
+      resized.sizeClass === viewport.sizeClass &&
+        resized.panelPresentation === viewport.presentation,
+      `${viewport.name}: unexpected adaptive presentation: ${JSON.stringify(resized)}`,
+    );
+    assert(
+      resized.task === intent.task &&
+        resized.panel === intent.panel &&
+        resized.focus === intent.focus,
+      `${viewport.name}: resizing lost the selected task or pane intent`,
+    );
+    await documentIntact(viewport.name);
+    if (!touch) await page.screenshot(`tmp/${viewport.name}-editor.png`);
+    await closePanel(touch);
+    const canvas = await controlBounds('document-canvas');
+    assert(
+      canvas.width >= 200 && canvas.height >= 128,
+      `${viewport.name}: closing the pane did not restore usable document space: ${JSON.stringify(canvas)}`,
+    );
+    const capture = await page.screenshot(touch ? `tmp/${viewport.name}-editor.png` : undefined);
+    assert(colours(capture) > 40, `${viewport.name}: the document workspace did not paint`);
+    await recordLayout(`${viewport.name}: document`);
+
+    if (touch) {
+      for (const name of [
+        'toggle-navigation',
+        'export',
+        'panel-adjust',
+        'panel-annotate',
+        'toggle-pages',
+        'panel-comments',
+        'open-all-tools',
+      ]) {
+        const target = await controlBounds(name);
+        assert(
+          target.width >= 44 && target.height >= 44,
+          `${viewport.name}: ${name} is not a 44-pixel touch target: ${JSON.stringify(target)}`,
+        );
+      }
+
+      await tap('panel-annotate');
+      await expectPanel('annotate');
+      await scrollInspectorTo('tool-rectangle');
+      await tap('tool-rectangle');
+      await settled("s.tool==='rectangle'");
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      // Choosing the active tool a second time must also return to the canvas.
+      await tap('panel-annotate');
+      await expectPanel('annotate');
+      await scrollInspectorTo('tool-rectangle');
+      await tap('tool-rectangle');
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+
+      await tap('panel-adjust');
+      await expectPanel('adjust');
+      await scrollInspectorTo('adjust-brightness');
+      await controlBounds('adjust-brightness');
+      await scrollInspectorTo('auto-crop');
+      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-tools-editor.png');
+      await tap('auto-crop');
+      await settled("s.tool==='crop' && Array.isArray(s.crop)");
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      for (const name of ['crop-apply', 'crop-cancel']) {
+        const target = await controlBounds(name);
+        assert(target.width >= 44 && target.height >= 44, `${viewport.name}: ${name} is too small`);
+      }
+      await recordLayout(`${viewport.name}: crop operation`);
+      if (viewport.name === 'phone-small' || viewport.name === 'phone-landscape')
+        await page.screenshot(`tmp/${viewport.name}-crop-editor.png`);
+      await tap('crop-cancel');
+      await settled("s.tool==='select' && !s.crop");
+
+      await tap('toggle-pages');
+      await expectPanel('pages');
+      await scrollControlTo('select-all', 'pages-scroll');
+      await controlBounds('select-all');
+      await scrollControlTo(`page-${workspaceRestored.selectedId}`, 'pages-scroll');
+      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-pages-editor.png');
+      await tap(`page-${workspaceRestored.selectedId}`);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await documentIntact(`${viewport.name}: page selection`);
+
+      await tap('panel-comments');
+      await expectPanel('comments');
+      await scrollInspectorTo('comments-export');
+      await controlBounds('comments-export');
+      await recordLayout(`${viewport.name}: comments pane`);
+      await tap('toggle-navigation');
+      await page.waitFor(`${workspaceExpression}.navigationOpen`, 15_000);
+      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-navigation-editor.png');
+      await page.press('Escape');
+      await page.waitFor(`!${workspaceExpression}.navigationOpen`, 15_000);
+      assert((await workspace()).panel === 'comments', 'Escape dismissed two presentation levels');
+      await page.press('Escape');
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+
+      await navigate('export', true);
+      await expectPanel('export');
+      await scrollInspectorTo('export-panel');
+      await controlBounds('export-panel');
+      await scrollInspectorTo('save-project');
+      await controlBounds('save-project');
+      await closePanel(true);
+
+      await tap('open-all-tools');
+      await expectPanel('tools');
+      await scrollInspectorTo('tools-search');
+      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-all-tools-editor.png');
+      await tap('tools-search');
+      await page.type('ocr');
+      await page.waitFor(
+        `${layoutExpression}.some(x=>x.name==='tool-ocr') && !${layoutExpression}.some(x=>x.name==='tool-scan')`,
+        15_000,
+      );
+      await scrollInspectorTo('tool-ocr');
+      await tap('tool-ocr');
+      await expectPanel('ocr');
+      await scrollInspectorTo('ocr-option-language');
+      await controlBounds('ocr-option-language');
+      await closePanel(true);
+
+      await tap('focus-document');
+      await page.waitFor(
+        `${workspaceExpression}.focus && !${workspaceExpression}.panelVisible`,
+        15_000,
+      );
+      await recordLayout(`${viewport.name}: focus mode`);
+      const focusedCanvas = await controlBounds('document-canvas');
+      assert(
+        focusedCanvas.height > canvas.height,
+        `${viewport.name}: focus did not recover document height`,
+      );
+      await controlBounds('exit-focus');
+      await page.press('Escape');
+      await page.waitFor(`!${workspaceExpression}.focus`, 15_000);
+      assert(
+        !(await workspace()).panelVisible,
+        'Leaving focus unexpectedly reopened a closed pane',
+      );
+    } else {
+      await navigate('pages');
+      await expectPanel('pages');
+      await scrollControlTo(`page-${workspaceRestored.selectedId}`, 'pages-scroll');
+      await controlBounds(`page-${workspaceRestored.selectedId}`);
+      assert((await workspace()).panelPresentation === 'right', 'Pages did not dock on the right');
+      await recordLayout(`${viewport.name}: pages pane`);
+      await navigate('annotate');
+      await expectPanel('annotate');
+      await scrollInspectorTo('tool-rectangle');
+      await controlBounds('tool-rectangle');
+      await recordLayout(`${viewport.name}: annotation pane`);
+      await navigate('comments');
+      await expectPanel('comments');
+      await scrollInspectorTo('comments-export');
+      await controlBounds('comments-export');
+      assert(
+        (await workspace()).panelPresentation === 'right',
+        'Comments did not dock on the right',
+      );
+      await recordLayout(`${viewport.name}: comments pane`);
+      await click('focus-document');
+      await page.waitFor(
+        `${workspaceExpression}.focus && !${workspaceExpression}.panelVisible`,
+        15_000,
+      );
+      await recordLayout(`${viewport.name}: focus mode`);
+      await click('exit-focus');
+      await expectPanel('comments');
+      assert(!(await workspace()).focus, 'Leaving focus did not restore the prior workspace');
+      await closePanel();
+    }
+
+    if (viewport.name === 'phone-small' || viewport.name === 'wide-desktop') {
+      await navigate('home', touch);
+      await page.waitFor(`${workspaceExpression}.destination==='home'`, 15_000);
+      for (const name of ['empty-import', 'empty-camera', 'open-project', 'home-files']) {
+        await scrollControlTo(name, 'home-scroll');
+        await controlBounds(name);
+      }
+      await scrollControlTo('empty-import', 'home-scroll');
+      await page.screenshot(`tmp/${viewport.name}-home-editor.png`);
+      await recordLayout(`${viewport.name}: home`);
+      await navigate('files', touch);
+      await page.waitFor(`${workspaceExpression}.destination==='files'`, 15_000);
+      await scrollFilesTo('storage-provider');
+      await controlBounds('storage-provider');
+      await scrollFilesTo('storage-save-project');
+      await controlBounds('storage-save-project');
+      await page.screenshot(`tmp/${viewport.name}-files-editor.png`);
+      await recordLayout(`${viewport.name}: files`);
+      await navigate('tools', touch);
+      await page.waitFor(`${workspaceExpression}.destination==='tools'`, 15_000);
+      await scrollControlTo('tools-search', 'tools-scroll');
+      await controlBounds('tools-search');
+      await page.screenshot(`tmp/${viewport.name}-tools-editor.png`);
+      await scrollControlTo('tool-export', 'tools-scroll');
+      await (touch ? tap : click)('tool-export');
+      await expectPanel('export');
+      await closePanel(touch);
+    }
+    await documentIntact(`${viewport.name}: all routes`);
+    await navigate('adjust', touch);
+    await expectPanel('adjust');
+    await writeFile('tmp/responsive-layout.json', `${JSON.stringify(viewportReport, null, 2)}\n`);
+    console.log(
+      `ok  ${viewport.width}×${viewport.height}: responsive geometry, task navigation, and retained document`,
+    );
+  }
 
   failures.push(...page.errors);
   assert(!failures.length, failures.join('\n'));
@@ -415,8 +765,21 @@ try {
 } catch (error) {
   if (page) {
     console.error(await page.evaluate(stateExpression).catch(() => null));
+    console.error(await page.evaluate(workspaceExpression).catch(() => null));
     for (const line of page.log.slice(-25)) console.error(line);
     await page.screenshot('tmp/browser-failure.png').catch(() => {});
+    await writeFile(
+      'tmp/browser-failure-layout.json',
+      JSON.stringify(
+        {
+          workspace: await page.evaluate(workspaceExpression).catch(() => null),
+          elements: await page.evaluate(layoutExpression).catch(() => []),
+          completedViewports: viewportReport,
+        },
+        null,
+        2,
+      ),
+    ).catch(() => {});
   }
   throw error;
 } finally {

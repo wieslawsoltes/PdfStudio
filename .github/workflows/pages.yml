@@ -49,6 +49,10 @@ jobs:
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
           /tmp/pdf-studio-interaction-tests
+      - name: Verify adaptive workspace presentation
+        run: |
+          rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
+          /tmp/pdf-studio-workspace-tests
       - run: npm ci
       - run: npm run format:check
       - run: npm test
@@ -74,20 +78,25 @@ jobs:
       - name: Include authored-fixture editor captures
         run: |
           mkdir -p dist/screenshots
-          cp tmp/review-editor.png tmp/mobile-editor.png dist/screenshots/
+          cp tmp/*editor.png dist/screenshots/
+          cp tmp/responsive-layout.json dist/screenshots/
       - name: Save browser verification screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: browser-verification
-          path: tmp/*editor.png
+          path: |
+            tmp/*editor.png
+            tmp/responsive-layout.json
           if-no-files-found: ignore
       - name: Save browser failure screenshot
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: browser-failure
-          path: tmp/browser-failure.png
+          path: |
+            tmp/browser-failure.png
+            tmp/browser-failure-layout.json
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:
