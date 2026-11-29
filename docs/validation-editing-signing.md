@@ -26,7 +26,7 @@ PDF_STUDIO_REQUIRE_WASM=1 node --test tests/editor-wasm.test.mjs
 
 The CMS integration test requires the `openssl` command, available on the Ubuntu CI image. It performs no network requests.
 
-`tests/pdf-editing-workspace.test.mjs` separately exercises the app's source-revision reconciliation with real imported PDFs. It rejects a native annotation edit before processing when its target has pending review changes, preserves unsaved threads on another page sharing that source, restores the complete prior revision through history, and applies geometry guards only to affected pages. Only the worker response is supplied by the fixture; PDF import, rendering, source assets, and review reconciliation use the application implementation.
+`tests/pdf-editing-workspace.test.mjs` separately exercises the app's source-revision reconciliation with real imported PDFs. It rejects a native annotation edit before processing when its target has pending review changes, preserves unsaved threads on another page sharing that source, restores the complete prior revision through history, and applies geometry guards only to affected pages. Metadata and annotation changes retain OCR layers and transcripts; cropping invalidates only the changed page's OCR coordinates. Editing advisories survive a later inspection. Only the worker response is supplied by the fixture; PDF import, rendering, source assets, and review reconciliation use the application implementation.
 
 ## Rendered application acceptance
 

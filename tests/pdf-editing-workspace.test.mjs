@@ -65,7 +65,8 @@ async function workspace(changeKind = 'annotation') {
       }),
     );
     page.node.set(PDFName.of('Annots'), revised.context.obj([annotation]));
-  } else revised.getPage(0).setCropBox(10, 10, 80, 120);
+  } else if (changeKind === 'crop') revised.getPage(0).setCropBox(10, 10, 80, 120);
+  else revised.setTitle('Updated metadata');
   const revisedBytes = new Uint8Array(await revised.save());
   const info = {
     metadata: {},
@@ -87,7 +88,17 @@ async function workspace(changeKind = 'annotation') {
     processor: {
       request: async (operation, payload) => {
         requests.push({ operation, payload });
-        return { bytes: revisedBytes.slice(), info: clone(info), runs: [], images: [] };
+        return {
+          bytes: revisedBytes.slice(),
+          info: {
+            ...clone(info),
+            warnings: operation === 'pdf-edit' ? ['Source revision advisory'] : [],
+          },
+          runs: [],
+          images: [],
+          outcomes:
+            operation === 'pdf-edit' ? [{ warnings: ['Review the edited appearance'] }] : [],
+        };
       },
     },
     change(_label, mutation) {
@@ -116,6 +127,11 @@ const nativeCommand = {
   },
 };
 
+function recognized(page, text) {
+  page.ocr = [{ text, box: [0.1, 0.2, 0.5, 0.05], confidence: 98 }];
+  page.ocrText = text;
+}
+
 test('native annotation editing refuses to overwrite pending review edits on its target page', async () => {
   const { studio, editing, requests, history } = await workspace();
   const pending = createAnnotation('note', { point: [0.4, 0.5], contents: 'Unsaved review' });
@@ -138,6 +154,8 @@ test('native annotation edits preserve unsaved threads on another page of the sa
     { author: 'Reviewer' },
   );
   studio.document.pages[1].annotations.push(thread);
+  recognized(studio.document.pages[0], 'Recognized page one');
+  recognized(studio.document.pages[1], 'Recognized page two');
   const before = clone(studio.document),
     sourceId = studio.page.pdfSourceId;
   await editing.apply([nativeCommand]);
@@ -148,6 +166,10 @@ test('native annotation edits preserve unsaved threads on another page of the sa
   );
   assert.equal(studio.document.pages[0].annotations[0].contents, 'Native target change');
   assert.deepEqual(studio.document.pages[1].annotations, [thread]);
+  for (let index = 0; index < 2; index++) {
+    assert.deepEqual(studio.document.pages[index].ocr, before.pages[index].ocr);
+    assert.equal(studio.document.pages[index].ocrText, before.pages[index].ocrText);
+  }
   assert.equal(
     studio.document.pages[1].pdfAnnotationBaseline,
     '[]',
@@ -171,8 +193,19 @@ test('page-box edits preserve review on other pages and guard only the affected 
     contents: 'Page 2 remains unchanged',
   });
   studio.document.pages[1].annotations.push(pending);
+  recognized(studio.document.pages[0], 'Crop invalidates these old coordinates');
+  recognized(studio.document.pages[1], 'Unchanged searchable page two');
+  const unaffectedOcr = clone(studio.document.pages[1].ocr);
   await editing.apply([{ type: 'set_crop_box', page: 0, rect: [10, 10, 90, 130] }]);
   assert.deepEqual(studio.document.pages[1].annotations, [pending]);
+  assert.deepEqual(
+    studio.document.pages[0].ocr,
+    [],
+    'changed page geometry invalidates its OCR coordinates',
+  );
+  assert.equal(studio.document.pages[0].ocrText || '', '');
+  assert.deepEqual(studio.document.pages[1].ocr, unaffectedOcr);
+  assert.equal(studio.document.pages[1].ocrText, 'Unchanged searchable page two');
   assert.equal(studio.document.pages[0].pdfWidth, 80);
   const before = studio.document,
     count = requests.length;
@@ -182,4 +215,21 @@ test('page-box edits preserve review on other pages and guard only the affected 
   );
   assert.equal(studio.document, before);
   assert.equal(requests.length, count);
+});
+
+test('metadata-only native revisions retain every searchable OCR layer and transcript', async () => {
+  const { studio, editing } = await workspace('metadata');
+  recognized(studio.document.pages[0], 'First searchable page');
+  recognized(studio.document.pages[1], 'Second searchable page');
+  const before = clone(studio.document);
+  await editing.apply([{ type: 'set_metadata', metadata: { title: 'Updated metadata' } }]);
+  for (let index = 0; index < 2; index++) {
+    assert.deepEqual(studio.document.pages[index].ocr, before.pages[index].ocr);
+    assert.equal(studio.document.pages[index].ocrText, before.pages[index].ocrText);
+  }
+  assert.ok(studio.page.pdfEditWarnings.includes('Source revision advisory'));
+  assert.ok(studio.page.pdfEditWarnings.includes('Review the edited appearance'));
+  await editing.refresh();
+  assert.ok(editing.snapshot().info.warnings.includes('Source revision advisory'));
+  assert.ok(editing.snapshot().info.warnings.includes('Review the edited appearance'));
 });
