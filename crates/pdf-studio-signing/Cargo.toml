@@ -1,0 +1,13 @@
+[package]
+name = "pdf-studio-signing"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Portable signing workflows and incremental PDF detached CMS signature preparation"
+repository = "https://github.com/wieslawsoltes/PdfStudio"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+sha2 = "0.10.9"
+lopdf = { version = "0.47.0", default-features = false }

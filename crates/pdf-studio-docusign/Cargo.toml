@@ -1,0 +1,23 @@
+[package]
+name = "pdf-studio-docusign"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Reusable DocuSign eSignature v2.1 client, complete OpenAPI catalog and public PKCE OAuth"
+repository = "https://github.com/wieslawsoltes/PdfStudio"
+
+[features]
+default = []
+reqwest-transport = ["dep:reqwest"]
+
+[dependencies]
+pdf-studio-signing = { path = "../pdf-studio-signing" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+sha2 = "0.10.9"
+base64 = "0.23.1"
+url = "2.5.9"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"], optional = true }

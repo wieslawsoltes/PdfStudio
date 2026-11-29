@@ -1,0 +1,191 @@
+use pdf_studio_docusign::*;
+use serde_json::json;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    future::Future,
+    pin::pin,
+    sync::Arc,
+    task::{Context, Poll, Wake, Waker},
+};
+
+#[test]
+fn all_official_operations_plan_with_their_declared_parameters() {
+    let catalog = api_catalog();
+    assert_eq!(catalog.operation_count, 414);
+    assert_eq!(catalog.operations.len(), 414);
+    assert_eq!(catalog.schemas.len(), 619);
+    let api = DocuSignApi::new("https://demo.docusign.net", "account").unwrap();
+    for (id, operation) in &catalog.operations {
+        let mut input = OperationInput::default().body(json!({})).unwrap();
+        for parameter in &operation.parameters {
+            if parameter.location == "path" {
+                input.path.insert(parameter.name.clone(), "fixture".into());
+            }
+            if parameter.location == "query" && parameter.required {
+                input.query.insert(parameter.name.clone(), "fixture".into());
+            }
+        }
+        let request = api
+            .operation(id, input)
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+        assert_eq!(request.method, operation.method);
+        assert!(request
+            .url
+            .starts_with("https://demo.docusign.net/restapi/"));
+        assert!(!request.url.contains('{'));
+    }
+}
+
+#[test]
+fn public_pkce_matches_rfc7636_vector_and_contains_no_secret() {
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    assert_eq!(
+        pkce_challenge(verifier).unwrap(),
+        "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    );
+    let config = OAuthConfig {
+        client_id: "public-client".into(),
+        redirect_uri: "https://example.test/oauth-callback.html".into(),
+        environment: Environment::Demo,
+    };
+    let url = config
+        .authorization_url("unpredictable-state-at-least-32-bytes", verifier)
+        .unwrap();
+    assert_eq!(url.host_str(), Some("account-d.docusign.com"));
+    assert!(url
+        .query_pairs()
+        .any(|(key, value)| key == "scope" && value == "signature cors"));
+    let exchange = config.exchange_code("code", verifier).unwrap();
+    let body = String::from_utf8(exchange.body).unwrap();
+    assert!(!body.contains("client_secret"));
+    assert!(body.contains("code_verifier="));
+    assert!(config.authorization_url("short", verifier).is_err());
+    assert!(pkce_challenge("short").is_err());
+}
+
+#[test]
+fn typed_workflows_use_correct_routes_and_keep_send_explicit() {
+    let api = DocuSignApi::new("https://na4.docusign.net/restapi/", "account").unwrap();
+    let draft: EnvelopeDefinition = serde_json::from_value(
+        json!({ "emailSubject":"Review", "status":"sent", "templateId":"template" }),
+    )
+    .unwrap();
+    let request = api.create_draft(&draft).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["status"],
+        "created"
+    );
+    let send = api.send_draft("draft").unwrap();
+    assert_eq!(send.method, Method::Put);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&send.body).unwrap()["status"],
+        "sent"
+    );
+    assert!(api
+        .recipient_tabs("envelope", "recipient")
+        .unwrap()
+        .url
+        .ends_with("/recipients/recipient/tabs"));
+    assert!(api
+        .update_recipient_tabs("envelope", "recipient", &Tabs::default())
+        .is_ok());
+    assert!(api
+        .create_sender_view("envelope", "https://example.test/")
+        .is_ok());
+    assert!(api
+        .create_correct_view("envelope", "https://example.test/")
+        .is_ok());
+    assert!(api.download_document("envelope", "certificate").is_ok());
+    assert!(api.void_envelope("envelope", "").is_err());
+    assert!(Notification::custom(2, 3, 30, 5).is_ok());
+    assert!(Notification::custom(2, 0, 30, 5).is_err());
+}
+
+#[test]
+fn planner_rejects_untrusted_destinations_and_encodes_path_segments() {
+    for uri in [
+        "http://demo.docusign.net",
+        "https://docusign.net.evil.test",
+        "https://demo.docusign.net:8443",
+        "https://demo.docusign.net/path",
+        "https://user@demo.docusign.net",
+    ] {
+        assert!(DocuSignApi::new(uri, "a").is_err(), "{uri}");
+    }
+    let api = DocuSignApi::new("https://demo.docusign.net", "a/b").unwrap();
+    let request = api.get_envelope("x?y#z").unwrap();
+    assert!(request.url.ends_with("/accounts/a%2Fb/envelopes/x%3Fy%23z"));
+    assert!(api.get_envelope("..").is_err());
+    assert!(api
+        .operation("Unknown_Operation", OperationInput::default())
+        .is_err());
+}
+
+struct FixtureTransport {
+    requests: RefCell<Vec<HttpRequest>>,
+    status: u16,
+}
+impl HttpTransport for FixtureTransport {
+    fn send(&self, request: HttpRequest) -> TransportFuture<'_, HttpResponse> {
+        self.requests.borrow_mut().push(request);
+        Box::pin(async {
+            Ok(HttpResponse {
+                status: self.status,
+                headers: BTreeMap::from([
+                    ("Retry-After".into(), "120".into()),
+                    ("X-DocuSign-TraceToken".into(), "trace-fixture".into()),
+                ]),
+                body: br#"{"errorCode":"RATE_LIMIT","message":"Wait"}"#.to_vec(),
+            })
+        })
+    }
+}
+fn ready<T>(future: impl Future<Output = T>) -> T {
+    struct Noop;
+    impl Wake for Noop {
+        fn wake(self: Arc<Self>) {}
+    }
+    let waker = Waker::from(Arc::new(Noop));
+    let mut cx = Context::from_waker(&waker);
+    let mut future = pin!(future);
+    match future.as_mut().poll(&mut cx) {
+        Poll::Ready(value) => value,
+        Poll::Pending => panic!("Fixture unexpectedly waited on IO"),
+    }
+}
+
+#[test]
+fn injectable_transport_redacts_tokens_and_never_retries_writes() {
+    let client = DocuSignClient::new(
+        DocuSignApi::new("https://demo.docusign.net", "account").unwrap(),
+        FixtureTransport {
+            requests: RefCell::new(vec![]),
+            status: 429,
+        },
+        AccessToken::new("fixture-secret").unwrap(),
+    );
+    let result = ready(client.execute(client.api.send_draft("draft").unwrap()));
+    match result.unwrap_err() {
+        Error::Provider {
+            status,
+            retry_after_seconds,
+            request_id,
+            ..
+        } => {
+            assert_eq!(status, 429);
+            assert_eq!(retry_after_seconds, Some(120));
+            assert_eq!(request_id.as_deref(), Some("trace-fixture"));
+        }
+        other => panic!("{other}"),
+    }
+    assert_eq!(client.transport.requests.borrow().len(), 1);
+    let debug = format!("{:?}", client.transport.requests.borrow()[0]);
+    assert!(!debug.contains("fixture-secret"));
+    let malicious = HttpRequest::new(
+        Method::Get,
+        "https://attacker.test/restapi/v2.1/accounts".into(),
+    );
+    assert!(ready(client.execute(malicious)).is_err());
+    assert_eq!(client.transport.requests.borrow().len(), 1);
+}
