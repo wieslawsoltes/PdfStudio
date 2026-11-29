@@ -4,11 +4,12 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PDFDocument, PDFName, PDFDict } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFString, StandardFonts } from 'pdf-lib';
 import { open, sleep, assert, colours } from '../FerroUI/scripts/browser/harness.mjs';
 
 const site = process.argv[2] || 'dist';
 const downloads = await mkdtemp(join(tmpdir(), 'pdf-studio-exports-'));
+const inputFiles = await mkdtemp(join(tmpdir(), 'pdf-studio-inputs-'));
 let page;
 const stateExpression = 'JSON.parse(globalThis.pdfStudio.studioState())';
 const layoutExpression = 'JSON.parse(globalThis.pdfStudio.studioLayout())';
@@ -817,6 +818,326 @@ try {
     );
   }
 
+  // Exercise the original-document path after the scan/recovery viewport matrix,
+  // so neither workflow's fixture or assertions replace the other's coverage.
+  await page.resize(1280, 900);
+  await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await page.waitFor(
+    `${workspaceExpression}.width===1280 && ${workspaceExpression}.height===900`,
+    15_000,
+  );
+  await click('new-document');
+  await settled('s.pages.length===0');
+  const originalPdf = await PDFDocument.create();
+  const originalPage = originalPdf.addPage([420, 600]);
+  const originalFont = await originalPdf.embedFont(StandardFonts.Helvetica);
+  originalPage.drawText('Original invoice text', { x: 40, y: 540, size: 18, font: originalFont });
+  const originalField = originalPdf.getForm().createTextField('customer');
+  originalField.setText('Original customer');
+  originalField.addToPage(originalPage, { x: 40, y: 430, width: 260, height: 30 });
+  originalPdf.catalog.set(
+    PDFName.of('PdfStudioPreservationFixture'),
+    PDFString.of('native catalog survives'),
+  );
+  await originalPdf.attach(new TextEncoder().encode('Keep this attachment'), 'evidence.txt');
+  const originalPath = join(inputFiles, 'Native editing fixture.pdf');
+  await writeFile(originalPath, await originalPdf.save());
+
+  async function pickFile(control, file) {
+    chooser = null;
+    const interception = await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    assert(!interception.error, 'Could not intercept native PDF chooser');
+    try {
+      await click(control);
+      const deadline = Date.now() + 15_000;
+      while (!chooser && Date.now() < deadline) await sleep(50);
+      assert(chooser?.backendNodeId, `${control} did not open a file chooser`);
+      const selected = await page.send('DOM.setFileInputFiles', {
+        backendNodeId: chooser.backendNodeId,
+        files: [file],
+      });
+      assert(!selected.error, `Could not select native PDF fixture: ${JSON.stringify(selected)}`);
+    } finally {
+      await page.send('Page.setInterceptFileChooserDialog', { enabled: false });
+    }
+  }
+  async function chooseFirst(control) {
+    await scrollInspectorTo(control);
+    await click(control);
+    await page.press('Home');
+    await page.press('Enter');
+  }
+  async function editText(control, value) {
+    await scrollInspectorTo(control);
+    await click(control);
+    await page.press('a', ['ctrl']);
+    await page.type(value);
+  }
+  await scrollControlTo('empty-import', 'home-scroll');
+  await pickFile('empty-import', originalPath);
+  const openedNative = await settled('s.pages.length===1 && s.pdfEditing.available');
+  assert(
+    openedNative.export.paper === 'original' && openedNative.export.margins === 0,
+    'Existing PDF did not default to original document saving',
+  );
+  await navigate('edit');
+  await expectPanel('edit');
+  await click('pdf-inspect-edit');
+  const nativeDetails = await settled('s.pdfEditing.loaded && s.pdfEditing.runs.length>0');
+  assert(
+    nativeDetails.pdfEditing.info.fields.some((field) => field.name === 'customer'),
+    'Existing interactive field was not inspected',
+  );
+  await chooseFirst('pdf-text-run');
+  await settled("s.pdfEditing.draft.selectedRun!==''");
+  await editText('pdf-replacement', 'Reviewed invoice text');
+  await settled("s.pdfEditing.draft.replacement==='Reviewed invoice text'");
+  await scrollInspectorTo('pdf-replace-text');
+  await click('pdf-replace-text');
+  await settled(
+    "s.pdfEditing.loaded && s.pdfEditing.runs.some(run=>run.text==='Reviewed invoice text')",
+  );
+
+  await navigate('forms');
+  await expectPanel('forms');
+  await chooseFirst('pdf-form-field');
+  await settled("s.pdfEditing.draft.fieldName==='customer'");
+  await editText('pdf-fieldValue', 'Ada Lovelace');
+  await settled("s.pdfEditing.draft.fieldValue==='Ada Lovelace'");
+  await scrollInspectorTo('pdf-set-field');
+  await click('pdf-set-field');
+  await settled(
+    "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
+  );
+  await click('undo');
+  await settled('!s.pdfEditing.loaded && s.canRedo');
+  await scrollInspectorTo('pdf-inspect-forms');
+  await click('pdf-inspect-forms');
+  await settled(
+    "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Original customer'",
+  );
+  await click('redo');
+  await settled('!s.pdfEditing.loaded');
+  await click('pdf-inspect-forms');
+  await settled(
+    "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
+  );
+
+  await navigate('annotate');
+  await scrollInspectorTo('tool-note');
+  await click('tool-note');
+  const originalImage = await imageRect();
+  await page.click(
+    originalImage.x + originalImage.width * 0.8,
+    originalImage.y + originalImage.height * 0.65,
+  );
+  await settled("s.annotations.some(annotation=>annotation.kind==='note')");
+  await navigate('comments');
+  await editText('comment-contents', 'Original PDF review');
+  await settled("s.comments.some(annotation=>annotation.contents==='Original PDF review')");
+  for (const name of await readdir(downloads))
+    if (name.endsWith('.pdf')) await rm(join(downloads, name));
+  await click('export');
+  const nativeFile = await waitForDownload('.pdf');
+  await settled();
+  const nativeBytes = await readFile(join(downloads, nativeFile));
+  const nativeSaved = await PDFDocument.load(nativeBytes);
+  assert(nativeSaved.getPageCount() === 1, 'Native save changed page count');
+  assert(
+    nativeSaved.getPage(0).getWidth() === 420 && nativeSaved.getPage(0).getHeight() === 600,
+    'Native save re-laid out the original page',
+  );
+  assert(
+    nativeSaved.getForm().getTextField('customer').getText() === 'Ada Lovelace',
+    'Native save flattened or lost the interactive field',
+  );
+  assert(
+    nativeSaved.catalog.get(PDFName.of('PdfStudioPreservationFixture'))?.decodeText() ===
+      'native catalog survives',
+    'Native save lost unknown catalog data',
+  );
+  assert(nativeSaved.catalog.get(PDFName.of('Names')), 'Native save lost the attachment name tree');
+  const nativeRecords = nativeSaved
+    .getPage(0)
+    .node.Annots()
+    .asArray()
+    .map((ref) => nativeSaved.context.lookup(ref, PDFDict));
+  assert(
+    nativeRecords.some(
+      (record) => record.get(PDFName.of('Contents'))?.decodeText?.() === 'Original PDF review',
+    ),
+    'Native save lost the editable review note',
+  );
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const loadingNative = pdfjs.getDocument({
+    data: new Uint8Array(nativeBytes),
+    isEvalSupported: false,
+    useSystemFonts: false,
+  });
+  try {
+    const independentlyRead = await loadingNative.promise;
+    const text = (await (await independentlyRead.getPage(1)).getTextContent()).items
+      .map((item) => item.str || '')
+      .join(' ');
+    assert(
+      text.includes('Reviewed invoice text') && !text.includes('Original invoice text'),
+      'Native text edit did not survive independent PDF.js extraction',
+    );
+  } finally {
+    await loadingNative.destroy();
+  }
+  await click('new-document');
+  await settled('s.pages.length===0');
+  await scrollControlTo('empty-import', 'home-scroll');
+  await pickFile('empty-import', join(downloads, nativeFile));
+  await settled(
+    "s.pages.length===1 && s.comments.some(annotation=>annotation.contents==='Original PDF review')",
+  );
+  await navigate('edit');
+  await click('pdf-inspect-edit');
+  await settled(
+    "s.pdfEditing.loaded && s.pdfEditing.runs.some(run=>run.text==='Reviewed invoice text') && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
+  );
+  console.log(
+    'ok  existing PDF native text/forms/review editing, undo/redo, save and independent reopen',
+  );
+
+  // Theme tests observe both browser chrome state and the actual native canvas.
+  const appearanceExpression = 'JSON.parse(globalThis.pdfStudio.studioAppearance())';
+  const nativeIdentity = documentIdentity(await state());
+  await click('panel-view');
+  await expectPanel('view');
+  await scrollInspectorTo('view-appearance');
+  await click('view-appearance');
+  await page.press('Home');
+  await page.press('ArrowDown');
+  await page.press('Enter');
+  await page.waitFor(
+    `${appearanceExpression}.preference==='light' && document.documentElement.dataset.theme==='light'`,
+    15_000,
+  );
+  const canvasArea = await controlBounds('document-canvas');
+  const backgroundPoint = [Math.floor(canvasArea.x + 8), Math.floor(canvasArea.y + 8)];
+  const lightCapture = await page.screenshot('tmp/native-light-editor.png');
+  const lightBackground = lightCapture.pixel(...backgroundPoint).reduce((a, b) => a + b, 0);
+  const emulatedDark = await page.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+  });
+  assert(!emulatedDark.error, 'Could not emulate the system dark preference');
+  await page.waitFor(`${appearanceExpression}.systemDark`, 15_000);
+  assert(
+    (await page.evaluate(appearanceExpression)).effective === 'light',
+    'System appearance overrode explicit Light',
+  );
+  await click('view-appearance');
+  await page.press('Home');
+  await page.press('Enter');
+  await page.waitFor(
+    `${appearanceExpression}.preference==='system' && ${appearanceExpression}.effective==='dark' && document.documentElement.dataset.theme==='dark'`,
+    15_000,
+  );
+  await sleep(180);
+  const darkCapture = await page.screenshot('tmp/native-dark-editor.png');
+  const darkBackground = darkCapture.pixel(...backgroundPoint).reduce((a, b) => a + b, 0);
+  assert(
+    darkBackground < lightBackground - 150,
+    `Native canvas did not repaint dark: ${lightBackground} → ${darkBackground}`,
+  );
+  const emulatedLight = await page.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: 'light' }],
+  });
+  assert(!emulatedLight.error, 'Could not emulate the system light preference');
+  await page.waitFor(
+    `${appearanceExpression}.preference==='system' && ${appearanceExpression}.effective==='light'`,
+    15_000,
+  );
+  assert(
+    documentIdentity(await state()) === nativeIdentity,
+    'Theme switching modified document content or history',
+  );
+  await click('view-appearance');
+  await page.press('End');
+  await page.press('Enter');
+  await page.waitFor(`${appearanceExpression}.preference==='dark'`, 15_000);
+  assert(
+    await page.evaluate("localStorage.getItem('pdf-studio-appearance')==='dark'"),
+    'Explicit appearance was not persisted',
+  );
+  const previousOrigin = await page.evaluate('performance.timeOrigin');
+  const reloaded = await page.send('Page.reload', {});
+  assert(!reloaded.error, 'Could not reload the isolated workspace');
+  await page.waitFor(
+    `performance.timeOrigin!==${previousOrigin} && globalThis.pdfStudioHost && globalThis.pdfStudio?.studioAppearance && ${appearanceExpression}.preference==='dark' && ${appearanceExpression}.effective==='dark'`,
+    180_000,
+  );
+  await settled('s.pages.length===1');
+  await page.waitFor(
+    `(()=>{const splash=document.querySelector('.ferroui-splash');return splash?.classList.contains('splash-close') && getComputedStyle(splash).display==='none';})()`,
+    60_000,
+  );
+  assert(
+    documentIdentity(await state()) === nativeIdentity,
+    'Appearance persistence reload lost the original PDF workspace',
+  );
+  console.log(
+    'ok  native Light/Dark/System selection, live system changes, rendered colors and persisted reload',
+  );
+
+  await navigate('edit');
+  await click('pdf-inspect-edit');
+  await settled('s.pdfEditing.loaded');
+  for (const viewport of [
+    { name: 'native-phone', width: 320, height: 568, touch: true },
+    { name: 'native-landscape', width: 844, height: 390, touch: true },
+    { name: 'native-desktop', width: 1280, height: 900, touch: false },
+  ]) {
+    await page.resize(viewport.width, viewport.height);
+    await page.send('Emulation.setTouchEmulationEnabled', {
+      enabled: viewport.touch,
+      maxTouchPoints: 1,
+    });
+    await page.waitFor(
+      `${workspaceExpression}.width===${viewport.width} && ${workspaceExpression}.height===${viewport.height}`,
+      15_000,
+    );
+    for (const [destination, target] of [
+      ['edit', 'pdf-text-run'],
+      ['forms', 'pdf-form-field'],
+      ['sign', 'signing-clientId'],
+    ]) {
+      await navigate(destination, viewport.touch);
+      await expectPanel(destination);
+      await scrollInspectorTo(target);
+      const control = await controlBounds(target),
+        panel = await controlBounds('inspector-pane');
+      assert(
+        control.x >= panel.x - 1 && control.x + control.width <= panel.x + panel.width + 1,
+        `${viewport.name}: ${target} overflows its task panel`,
+      );
+      assert(control.height >= 44, `${viewport.name}: ${target} is not a touch-sized control`);
+      await recordLayout(`${viewport.name}: ${destination}`);
+      await page.screenshot(`tmp/${viewport.name}-${destination}-editor.png`);
+      if (destination === 'sign') {
+        await scrollInspectorTo('signing-connect');
+        await accessibleState('signing-connect', true);
+        assert(!(await state()).signing.connected, 'Signing UI unexpectedly connected an account');
+      }
+      await closePanel(viewport.touch);
+    }
+    assert(
+      documentIdentity(await state()) === nativeIdentity,
+      `${viewport.name}: new task navigation changed the PDF`,
+    );
+  }
+  assert(
+    ![...requests.values()].some((url) => /https:\/\/[^/]*docusign\.(net|com)\//i.test(url)),
+    'UI verification unexpectedly contacted DocuSign',
+  );
+  await writeFile('tmp/responsive-layout.json', `${JSON.stringify(viewportReport, null, 2)}\n`);
+  console.log(
+    'ok  native Edit PDF, Forms and E-sign task panels fit phone, landscape and desktop without provider traffic',
+  );
+
   failures.push(...page.errors);
   assert(!failures.length, failures.join('\n'));
   console.log(`Pdf Studio browser workflow passed (${page.requests.length} requests)`);
@@ -843,4 +1164,5 @@ try {
 } finally {
   if (page) await page.close();
   await rm(downloads, { recursive: true, force: true });
+  await rm(inputFiles, { recursive: true, force: true });
 }

@@ -1,0 +1,452 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { createCanvas } from '@napi-rs/canvas';
+import { PDFDocument, PDFName, PDFDict, PDFString, PDFRawStream, StandardFonts } from 'pdf-lib';
+
+// Core CI can run before Wasm exists. Browser CI requires these tests against
+// the exact generated bindings and binary that it will publish.
+const root = fileURLToPath(new URL('..', import.meta.url));
+const engineDirectory = resolve(root, process.env.PDF_STUDIO_ENGINE_DIR || 'dist/engine');
+const engineScript = join(engineDirectory, 'pdf_studio_wasm.js');
+let binary;
+try {
+  binary = await readFile(join(engineDirectory, 'pdf_studio_wasm_bg.wasm'));
+} catch (error) {
+  const reason =
+    'Build the actual Wasm engine before running original PDF and signing integration tests.';
+  if (process.env.PDF_STUDIO_REQUIRE_WASM === '1') throw new Error(reason, { cause: error });
+  test('compiled original PDF and signing integration', { skip: reason }, () => {});
+}
+
+if (binary) {
+  const engine = await import(pathToFileURL(engineScript));
+  engine.initSync({ module: binary });
+  const font = new Uint8Array(
+    await readFile(new URL('../crates/pdf-studio-document/assets/DejaVuSans.ttf', import.meta.url)),
+  );
+  const temporary = await mkdtemp(join(tmpdir(), 'pdf-studio-editor-wasm-'));
+  after(() => rm(temporary, { recursive: true, force: true }));
+
+  async function fixture() {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([420, 600]);
+    const face = await pdf.embedFont(StandardFonts.Helvetica);
+    page.drawText('Original invoice text', { x: 40, y: 540, size: 18, font: face });
+    const customer = pdf.getForm().createTextField('customer');
+    customer.setText('Original customer');
+    customer.addToPage(page, { x: 40, y: 430, width: 260, height: 30 });
+    const accepted = pdf.getForm().createCheckBox('accepted');
+    accepted.addToPage(page, { x: 40, y: 380, width: 18, height: 18 });
+    pdf.catalog.set(
+      PDFName.of('PdfStudioPreservationFixture'),
+      PDFString.of('keep this unknown catalog entry'),
+    );
+    await pdf.attach(new TextEncoder().encode('attachment survives native edits'), 'evidence.txt');
+    return new Uint8Array(await pdf.save());
+  }
+  const inspect = (session) => JSON.parse(session.inspect());
+  const commands = (session, values) => JSON.parse(session.apply(JSON.stringify(values)));
+  async function extractedText(bytes) {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const loading = pdfjs.getDocument({
+      data: bytes.slice(),
+      isEvalSupported: false,
+      useSystemFonts: false,
+    });
+    try {
+      const document = await loading.promise;
+      return (await (await document.getPage(1)).getTextContent()).items
+        .map((item) => item.str || '')
+        .join(' ');
+    } finally {
+      await loading.destroy();
+    }
+  }
+
+  test('actual PDF Wasm edits text, Unicode form values and native comments without losing the catalog', async () => {
+    const original = await fixture();
+    const session = new engine.PdfEditorSession(original, '{}');
+    try {
+      session.setFont(font);
+      assert.deepEqual(
+        session.save(),
+        original,
+        'registering a font alone must not rewrite the file',
+      );
+      assert.equal(inspect(session).fields.length, 2);
+      const run = JSON.parse(session.textRuns(0)).find(
+        (run) => run.text === 'Original invoice text',
+      );
+      assert.ok(run?.editable, run?.unsupported_reason || 'the fixture text should be editable');
+      commands(session, [
+        {
+          type: 'replace_text_run',
+          page: 0,
+          run: run.index,
+          expected_text: run.text,
+          text: 'Reviewed invoice text',
+        },
+        {
+          type: 'set_field_value',
+          name: 'customer',
+          value: { kind: 'text', value: 'Zażółć gęślą jaźń' },
+        },
+        { type: 'set_field_value', name: 'accepted', value: { kind: 'checked', value: true } },
+        {
+          type: 'add_annotation',
+          page: 0,
+          annotation: {
+            kind: 'note',
+            rect: [300, 500, 324, 524],
+            contents: 'Native review survives',
+            author: 'Reviewer',
+            name: 'roundtrip-note',
+          },
+        },
+        { type: 'set_metadata', metadata: { title: 'Reviewed invoice' } },
+      ]);
+      const saved = session.save();
+      const parsed = await PDFDocument.load(saved);
+      assert.equal(parsed.getTitle(), 'Reviewed invoice');
+      assert.equal(parsed.getForm().getTextField('customer').getText(), 'Zażółć gęślą jaźń');
+      assert.equal(parsed.getForm().getCheckBox('accepted').isChecked(), true);
+      assert.equal(
+        parsed.catalog.get(PDFName.of('PdfStudioPreservationFixture')).decodeText(),
+        'keep this unknown catalog entry',
+      );
+      assert.ok(parsed.catalog.get(PDFName.of('Names')), 'attachment name tree was lost');
+      const annotation = parsed
+        .getPage(0)
+        .node.Annots()
+        .asArray()
+        .map((ref) => parsed.context.lookup(ref, PDFDict))
+        .find((record) => record.get(PDFName.of('NM'))?.decodeText?.() === 'roundtrip-note');
+      assert.equal(annotation.get(PDFName.of('Contents')).decodeText(), 'Native review survives');
+      assert.ok(annotation.get(PDFName.of('AP')), 'native comments require an appearance');
+      assert.match(await extractedText(saved), /Reviewed invoice text/);
+      assert.doesNotMatch(await extractedText(saved), /Original invoice text/);
+      const reopened = new engine.PdfEditorSession(saved, '{}');
+      try {
+        assert.equal(
+          inspect(reopened).fields.find((field) => field.name === 'customer').value.value,
+          'Zażółć gęślą jaźń',
+        );
+        assert.deepEqual(
+          reopened.save(),
+          saved,
+          'reopening without edits must preserve exact output bytes',
+        );
+      } finally {
+        reopened.free();
+      }
+    } finally {
+      session.free();
+    }
+  });
+
+  test('actual PDF Wasm rejects stale text and rolls back an entire failed command batch', async () => {
+    const original = await fixture();
+    const session = new engine.PdfEditorSession(original, '{}');
+    try {
+      assert.throws(
+        () =>
+          commands(session, [
+            { type: 'set_metadata', metadata: { title: 'Must not commit' } },
+            {
+              type: 'set_field_value',
+              name: 'missing-field',
+              value: { kind: 'text', value: 'no' },
+            },
+          ]),
+        /missing-field|not found|does not exist/i,
+      );
+      assert.deepEqual(session.save(), original);
+      assert.equal(inspect(session).dirty, false);
+      const run = JSON.parse(session.textRuns(0)).find((run) => run.editable);
+      assert.throws(
+        () =>
+          commands(session, [
+            {
+              type: 'replace_text_run',
+              page: 0,
+              run: run.index,
+              expected_text: 'stale value',
+              text: 'new',
+            },
+          ]),
+        /expected_text|matches|conflict/i,
+      );
+      assert.deepEqual(session.save(), original);
+      assert.throws(
+        () => session.apply('[{"type":"set_metadata","metadata":{"unknown":true}}]'),
+        /unknown field/,
+      );
+      assert.throws(() => session.apply('['), /Invalid PDF edit commands JSON/);
+    } finally {
+      session.free();
+    }
+  });
+
+  test('actual PDF image replacement uses a page-local resource copy and preserves the other page', async () => {
+    const canvas = createCanvas(4, 3),
+      context = canvas.getContext('2d');
+    context.fillStyle = '#e12b20';
+    context.fillRect(0, 0, 4, 3);
+    const first = new Uint8Array(canvas.toBuffer('image/jpeg', 95));
+    context.fillStyle = '#146bd1';
+    context.fillRect(0, 0, 4, 3);
+    const replacement = new Uint8Array(canvas.toBuffer('image/jpeg', 95));
+    const pdf = await PDFDocument.create(),
+      image = await pdf.embedJpg(first);
+    for (let i = 0; i < 2; i++)
+      pdf.addPage([300, 400]).drawImage(image, { x: 20, y: 180, width: 160, height: 120 });
+    const session = new engine.PdfEditorSession(new Uint8Array(await pdf.save()), '{}');
+    try {
+      const resource = JSON.parse(session.images(0))[0].resource_name;
+      session.replaceJpeg(0, resource, replacement);
+      session.addJpeg(0, '[20,20,80,60]', first);
+      const parsed = await PDFDocument.load(session.save());
+      const images = (page) => {
+        const objects = page.node.Resources().lookup(PDFName.of('XObject'), PDFDict);
+        return objects.keys().map((key) => objects.lookup(key, PDFRawStream));
+      };
+      assert.ok(
+        images(parsed.getPage(0)).some((image) =>
+          Buffer.from(image.contents).equals(Buffer.from(replacement)),
+        ),
+      );
+      assert.deepEqual(images(parsed.getPage(1))[0].contents, first);
+      assert.equal(JSON.parse(session.images(0)).length, 2);
+    } finally {
+      session.free();
+    }
+  });
+
+  function openssl(args) {
+    const result = spawnSync('openssl', args, {
+      cwd: temporary,
+      encoding: 'utf8',
+      maxBuffer: 1024 * 1024,
+    });
+    assert.equal(
+      result.status,
+      0,
+      `OpenSSL verification step failed: ${result.error?.message || result.stderr}`,
+    );
+    return result;
+  }
+  test('actual signing Wasm emits a cryptographically verifiable detached CMS revision with unchanged original prefix', async () => {
+    const original = await fixture();
+    const session = new engine.PdfSigningSession(
+      original,
+      JSON.stringify({
+        fieldName: 'IntegrationSignature',
+        signerName: 'Ephemeral test certificate',
+        cmsCapacity: 8192,
+      }),
+    );
+    try {
+      const prepared = session.preparedBytes(),
+        range = JSON.parse(session.byteRange());
+      assert.deepEqual(prepared.subarray(0, original.length), original);
+      assert.equal(range[0], 0);
+      assert.equal(range[2] + range[3], prepared.length);
+      assert.equal(range[2] - range[1], 2 + session.reservedBytes() * 2);
+      const signedContent = Buffer.concat([
+        prepared.subarray(0, range[1]),
+        prepared.subarray(range[2], range[2] + range[3]),
+      ]);
+      assert.deepEqual(
+        session.digest(),
+        new Uint8Array(createHash('sha256').update(signedContent).digest()),
+      );
+      await writeFile(join(temporary, 'signed-content.bin'), signedContent);
+      // Keys are created and deleted only inside this isolated test directory.
+      // This checks cryptographic validity, not trust in a real person's identity.
+      openssl([
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-sha256',
+        '-nodes',
+        '-keyout',
+        'key.pem',
+        '-out',
+        'certificate.pem',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=Pdf Studio ephemeral integration test',
+      ]);
+      openssl([
+        'cms',
+        '-sign',
+        '-binary',
+        '-in',
+        'signed-content.bin',
+        '-signer',
+        'certificate.pem',
+        '-inkey',
+        'key.pem',
+        '-outform',
+        'DER',
+        '-out',
+        'signature.der',
+        '-md',
+        'sha256',
+        '-nosmimecap',
+      ]);
+      const cms = new Uint8Array(await readFile(join(temporary, 'signature.der')));
+      const signed = session.complete(cms);
+      assert.deepEqual(signed.subarray(0, original.length), original);
+      assert.equal(signed.length, prepared.length);
+      const reconstructed = Buffer.concat([
+        signed.subarray(0, range[1]),
+        signed.subarray(range[2], range[2] + range[3]),
+      ]);
+      assert.deepEqual(reconstructed, signedContent);
+      const cmsHex = Buffer.from(signed.subarray(range[1] + 1, range[2] - 1)).toString('ascii');
+      assert.ok(Buffer.from(cmsHex, 'hex').subarray(0, cms.length).equals(Buffer.from(cms)));
+      await writeFile(join(temporary, 'completed-content.bin'), reconstructed);
+      openssl([
+        'cms',
+        '-verify',
+        '-binary',
+        '-inform',
+        'DER',
+        '-in',
+        'signature.der',
+        '-content',
+        'completed-content.bin',
+        '-noverify',
+        '-out',
+        'verified-content.bin',
+      ]);
+      assert.deepEqual(await readFile(join(temporary, 'verified-content.bin')), signedContent);
+      const parsed = await PDFDocument.load(signed);
+      assert.equal(parsed.getForm().getTextField('customer').getText(), 'Original customer');
+      assert.throws(() => session.complete(cms), /completed or cancelled/);
+      const signedEditor = new engine.PdfEditorSession(signed, '{}');
+      try {
+        assert.equal(inspect(signedEditor).has_signatures, true);
+        assert.throws(
+          () =>
+            commands(signedEditor, [
+              { type: 'set_metadata', metadata: { title: 'Must not silently invalidate' } },
+            ]),
+          /signature/i,
+        );
+        assert.deepEqual(signedEditor.save(), signed);
+      } finally {
+        signedEditor.free();
+      }
+    } finally {
+      session.free();
+    }
+  });
+
+  test('actual signing Wasm consumes failed completion and cancelled reservations', async () => {
+    const bytes = await fixture();
+    const session = new engine.PdfSigningSession(bytes, '{}');
+    try {
+      assert.throws(() => session.complete(new Uint8Array([1, 2, 3])), /DER CMS/);
+      assert.throws(() => session.digest(), /completed or cancelled/);
+      assert.throws(() => session.complete(new Uint8Array()), /completed or cancelled/);
+    } finally {
+      session.free();
+    }
+    const cancelled = new engine.PdfSigningSession(bytes, '{}');
+    try {
+      cancelled.cancel();
+      assert.throws(() => cancelled.preparedBytes(), /completed or cancelled/);
+    } finally {
+      cancelled.free();
+    }
+  });
+
+  test('actual worker exposes native PDF edits and releases bounded signing reservations', async () => {
+    const source = (
+      await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8')
+    ).replace("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href));
+    const worker = join(temporary, 'editing-worker.mjs');
+    await writeFile(worker, source);
+    const previousSelf = globalThis.self,
+      messages = [];
+    globalThis.self = {
+      postMessage(message, transfer = []) {
+        messages.push({ message, transfer });
+      },
+    };
+    try {
+      await import(pathToFileURL(worker));
+      const call = async (request) => {
+        const id = messages.length + 1;
+        await globalThis.self.onmessage({ data: { id, ...request } });
+        const response = messages.at(-1);
+        assert.equal(response.message.id, id);
+        return response;
+      };
+      const bytes = await fixture();
+      const inspected = await call({ operation: 'pdf-inspect', bytes, page: 0 });
+      assert.equal(inspected.message.result.info.fields.length, 2);
+      const edited = await call({
+        operation: 'pdf-edit',
+        bytes,
+        page: 0,
+        font,
+        commands: [
+          {
+            type: 'set_field_value',
+            name: 'customer',
+            value: { kind: 'text', value: 'Worker roundtrip' },
+          },
+        ],
+      });
+      assert.equal(edited.transfer[0], edited.message.result.bytes.buffer);
+      assert.equal(
+        (await PDFDocument.load(edited.message.result.bytes))
+          .getForm()
+          .getTextField('customer')
+          .getText(),
+        'Worker roundtrip',
+      );
+      const a = (await call({ operation: 'signature-prepare', bytes })).message.result;
+      const b = (await call({ operation: 'signature-prepare', bytes })).message.result;
+      assert.ok(a.digest instanceof Uint8Array && a.preparedBytes instanceof Uint8Array);
+      assert.match(
+        (await call({ operation: 'signature-prepare', bytes })).message.error,
+        /Finish or cancel/,
+      );
+      assert.equal(
+        (await call({ operation: 'signature-cancel', signatureId: a.signatureId })).message.result,
+        true,
+      );
+      assert.match(
+        (
+          await call({
+            operation: 'signature-complete',
+            signatureId: b.signatureId,
+            cms: new Uint8Array([1]),
+          })
+        ).message.error,
+        /DER CMS/,
+      );
+      assert.match(
+        (await call({ operation: 'signature-cancel', signatureId: b.signatureId })).message.error,
+        /finished or was cancelled/,
+      );
+      const resumed = (await call({ operation: 'signature-prepare', bytes })).message.result;
+      await call({ operation: 'signature-cancel', signatureId: resumed.signatureId });
+    } finally {
+      if (previousSelf === undefined) delete globalThis.self;
+      else globalThis.self = previousSelf;
+    }
+  });
+}
