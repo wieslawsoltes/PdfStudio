@@ -120,7 +120,7 @@ Polish model availability was checked; Polish recognition accuracy was not measu
 
 ## Build and deployment record
 
-The framework submodule is pinned to
+The initial framework submodule revision was
 `6aabde8ef14de612dab53972105e933ff809cd64`. The browser toolchain uses Rust 1.99.0,
 Emscripten 6.0.10, and wasm-bindgen 0.2.129 as selected by that framework revision.
 The image/document worker is a separate `wasm32-unknown-unknown` module; the editor
@@ -172,6 +172,53 @@ actions, with no Chrome errors. The subsequent ZIP64 patch is covered by the
 ![Perspective-corrected document in the FerroUI editor](screenshots/scan-editor.jpg)
 
 ![The corrected document at a 390-pixel mobile viewport](screenshots/mobile-editor.jpg)
+
+## Adaptive workspace validation — 2026-11-29
+
+The responsive workspace revision `b97f53e2909de08e1ccc24ae992ebf1d9229456e`
+passed [run 46224666077](https://github.com/wieslawsoltes/PdfStudio/actions/runs/46224666077)
+and was published to GitHub Pages. Core verification, the optimized Emscripten build,
+all 121 compiled-engine/JavaScript tests (zero skips), rendered acceptance, and deployment
+passed. The browser workflow completed 17 requests without a reported load failure or
+browser error. This run used an isolated Chromium profile and authored document fixtures.
+
+The rendered matrix covered 320 × 568, 390 × 844, 844 × 390, 390 × 300, 768 × 1024,
+1024 × 768, 1280 × 900, and 1600 × 1000. It recorded 48 layout checkpoints covering
+native navigation, docked panels and sheets, tool selection, crop commands, page selection,
+comments, search, focus, Home, Files, and retained document contents. Phone actions used
+touch events. Scrolling and actual control-center clicks established reachability; a
+compact navigation item's bounds must fit inside the native pane clipping region.
+
+The same workflow retained the PDF, annotation, XFDF, editable-project download/reopen,
+browser-workspace save/load, and accessibility checks. It also verified that opening the
+same saved project returns from Files to its unchanged document and that the active
+storage-provider label appears inside the native ComboBox, not just in a separate caption.
+
+Rendered review found and fixed a focus-mode Escape failure, a stale compact-list state
+when FerroUI switched a closed phone drawer to a tablet rail, and an unselected provider
+picker initialized before its items arrived. The dependency fix is maintained on
+[FerroUI's adaptive-navigation branch](https://github.com/wieslawsoltes/FerroUI/tree/pdfstudio/adaptive-navigation-rail)
+and pinned by the submodule. Both focused native regressions passed locally:
+
+- `closed_mode_changes_update_list_size_without_opening_or_closing_the_pane`
+- `a_closed_navigation_pane_resizes_its_items_when_switching_from_minimal_to_compact`
+
+The latter checks the real WinUI template's 56-pixel item bounds, hidden compact title,
+244-pixel expanded pane, repeated reverse transitions, and retained content. Its title
+lookup follows the native presenter's reparented content. Neither regression synthesizes
+pane-open events to repair the state.
+
+Desktop, tablet, compact desktop, phone, landscape, short-height, Home, Files, and tool
+captures were visually reviewed. Current release artifacts are available under
+[screenshots/desktop-editor.png](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-editor.png),
+[screenshots/mobile-tools-editor.png](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-tools-editor.png),
+and [screenshots/responsive-layout.json](https://wieslawsoltes.github.io/PdfStudio/screenshots/responsive-layout.json).
+The deployed [build-info.json](https://wieslawsoltes.github.io/PdfStudio/build-info.json)
+identifies its exact application and FerroUI revisions. See
+[adaptive-workspace.md](adaptive-workspace.md) for the implementation policy and API contract.
+
+Short-height emulation and viewport-adapter tests do not replace physical iOS/Android
+keyboard and browser-chrome validation.
 
 ## Device and format coverage still required
 
