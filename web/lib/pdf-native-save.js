@@ -97,6 +97,15 @@ export async function saveOriginalPdf(
     await writeNativeAnnotations(page, annotations, geometry, await ensureFont());
   }
   if (document.pages.some((page, index) => page.pdfPage !== index)) {
+    // Moving leaves out of nested /Pages nodes also changes their inheritance
+    // chain. Capture the effective inheritable entries for every leaf before
+    // changing any parent, retaining raw references and complete dictionaries.
+    const inheritedNames = ['MediaBox', 'CropBox', 'Resources', 'Rotate'].map((name) =>
+      PDFName.of(name),
+    );
+    const inheritedEntries = pages.map((page) =>
+      inheritedNames.map((name) => [name, page.node.getInheritableAttribute(name)]),
+    );
     const tree = pdf.catalog.Pages();
     const parent = pdf.catalog.get(PDFName.of('Pages'));
     tree.set(
@@ -104,7 +113,10 @@ export async function saveOriginalPdf(
       pdf.context.obj(document.pages.map((page) => pages[page.pdfPage].ref)),
     );
     tree.set(PDFName.of('Count'), pdf.context.obj(document.pages.length));
-    for (const page of pages) page.node.set(PDFName.of('Parent'), parent);
+    for (const [index, page] of pages.entries()) {
+      for (const [name, value] of inheritedEntries[index]) if (value) page.node.set(name, value);
+      page.node.set(PDFName.of('Parent'), parent);
+    }
   }
   return new Blob([await pdf.save({ updateFieldAppearances: false, useObjectStreams: true })], {
     type: 'application/pdf',
