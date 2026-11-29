@@ -1,11 +1,13 @@
 import { FerroExports } from './ferroui.js';
 import { loadModule } from './ferroui-loader.js';
-import { setupHost } from './host.js';
+import { setupHost, setupViewport } from './host.js';
 
+let viewport;
 try {
+  const stage = document.getElementById('out');
   const loaded = await loadModule({
     script: './pdf-studio.js',
-    element: document.getElementById('out'),
+    element: stage,
   });
   if (loaded) {
     const runtime = await loaded.createRuntime();
@@ -14,14 +16,12 @@ try {
     const host = await setupHost(runtime);
     if (host && !globalThis.pdfStudioHost) globalThis.pdfStudioHost = host;
     runtime.runMain(globalThis.location.search);
-    const resize = () => runtime.studioResize(document.getElementById('out').clientWidth);
-    resize();
-    window.addEventListener('resize', resize, { passive: true });
-    window.visualViewport?.addEventListener('resize', resize, { passive: true });
+    viewport = setupViewport(runtime, stage);
     if (typeof host?.ready === 'function') await host.ready();
     document.dispatchEvent(new Event('pdfstudio:ready'));
   }
 } catch (error) {
+  viewport?.dispose();
   console.error('Pdf Studio failed to start', error);
   const out = document.getElementById('out');
   out.replaceChildren();

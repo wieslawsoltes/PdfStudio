@@ -2,6 +2,8 @@ import { StudioController } from './lib/controller.js';
 import { installCommands } from './lib/commands.js';
 import { storageApi } from './lib/storage-actions.js';
 
+export { setupViewport } from './lib/viewport.js';
+
 /** Browser capabilities adapter. Every visible editor control is rendered by FerroUI. */
 export async function setupHost(runtime) {
   const studio = new StudioController(runtime);
@@ -89,7 +91,13 @@ export async function setupHost(runtime) {
         dispatch({ type: command });
       }
     }
-    if (event.key === 'Escape') {
+    if (event.key === 'Escape' && !editing) {
+      if (runtime.studioDismiss?.()) {
+        event.preventDefault();
+        return;
+      }
+      if (studio.cameraOpen || studio.tool === 'crop' || studio.selectedAnnotationId)
+        event.preventDefault();
       if (studio.cameraOpen) dispatch({ type: 'camera-close' });
       else if (studio.tool === 'crop') dispatch({ type: 'crop-cancel' });
       else if (studio.selectedAnnotationId) dispatch({ type: 'annotation-select', id: null });
