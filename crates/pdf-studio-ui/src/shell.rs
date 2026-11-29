@@ -90,6 +90,22 @@ pub fn Workspace() -> Element {
             if let Some(kind) = command.get("type").and_then(|v| v.as_str()) {
                 let mut next = workspace.get();
                 next.before_command(kind, temporary);
+                if kind == "storage-open"
+                    && command
+                        .get("id")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|id| {
+                            crate::snapshot()
+                                .storage
+                                .items
+                                .iter()
+                                .any(|item| item.id == id && item.kind == "file")
+                        })
+                {
+                    // Reopening a saved project can preserve its selected page
+                    // ID, so selection-change effects alone cannot route it.
+                    next.show_document(temporary);
+                }
                 workspace.set_if_changed(next);
             }
         }))
@@ -173,6 +189,13 @@ pub fn Workspace() -> Element {
             controls.into()
         }
     });
+    for (index, item) in nav_items.iter().enumerate() {
+        item.set_is_enabled(if state.camera_open {
+            index == 3
+        } else {
+            index < 3 || !state.pages.is_empty()
+        });
+    }
     let active_nav = if editor {
         pane.map_or("document", Pane::key)
     } else {

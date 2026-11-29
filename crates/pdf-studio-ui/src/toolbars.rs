@@ -56,7 +56,19 @@ pub fn header(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Work
             move || workspace.update(|w| w.navigation_open = !w.navigation_open),
         )
     };
-    let title = if layout.phone {
+    let title = if layout.phone && (state.pages.is_empty() || state.camera_open) {
+        text_block()
+            .text(if state.camera_open {
+                "Camera scan"
+            } else {
+                "Pdf Studio"
+            })
+            .font_size(16.0)
+            .font_weight(FontWeight::SemiBold)
+            .vertical_alignment(VerticalAlignment::Center)
+            .text_trimming(<dyn TextTrimming>::character_ellipsis())
+            .into_element()
+    } else if layout.phone {
         button().name("document-actions").automation_properties_name(Some(format!("Document actions: {}",state.title)))
             .min_height(44.0).min_width(0.0).padding((8.0,4.0))
             .horizontal_alignment(HorizontalAlignment::Stretch)
