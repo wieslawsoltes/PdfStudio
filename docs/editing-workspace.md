@@ -47,11 +47,15 @@ The host bridge applies content/form/property/annotation operations to existing 
 
 ## Workspace design
 
-The retained NavigationView and searchable All tools catalog select one task pane at a time. Edit PDF, Forms, and E-sign reuse the same adaptive left panel or bounded phone sheet as scan and review tools. Advanced image, geometry, metadata, bookmark, and integration sections are collapsible. Explicit Apply buttons commit content changes; intermediate input values do not mutate the document. Text and image resources that cannot be edited safely remain visible with a reason.
+One retained NavigationView provides Home, Files, All tools, Document, and Settings. Document task groups, the document title and actions, editing commands, and page controls appear in the Document destination. The navigation expands on wide desktops, uses a compact icon rail in smaller windows, and opens as an overlay on phones. The searchable All tools catalog uses the same task destinations and groups them by workflow.
 
-Appearance is a separate application preference, not document state. The reusable adapter resolves System/Light/Dark, updates CSS and the native WinUI ThemeVariant, synchronizes tabs, handles BFCache restore, and disposes media/storage listeners. Native UI theme changes leave the white document page and image pixels intact.
+Edit PDF, Forms, E-sign, scan, review, organization, export, and viewing tools share one right-hand desktop drawer or bounded phone sheet. The phone task bar provides Tools, Pages, Comments, and View. Selecting a mark places its properties before the annotation creation tools. Advanced image, geometry, metadata, bookmark, and integration sections are collapsible. Explicit Apply buttons commit content changes; intermediate input values do not mutate the document. Text and image resources that cannot be edited safely remain visible with a reason.
 
-The [multipage workspace](multipage-workspace.md) describes continuous and facing-page viewing, cover presentation, responsive page grids, viewport-limited previews and expandable contextual drawers.
+The document title opens Document actions with explicit Open project, Save project, and Export PDF labels. Save & export separates PDF output from editable project storage, with detailed PDF options in a collapsed section. Files is a separate destination: wide layouts give browsing and contextual save/file details independent scroll areas; compact layouts place those actions in one scrollable workflow.
+
+Settings owns System/Light/Dark appearance and the Guided/Advanced scan experience. Appearance is a separate application preference, not document state. The reusable adapter resolves System/Light/Dark, updates CSS and the native WinUI ThemeVariant, synchronizes tabs, handles BFCache restore, and disposes media/storage listeners. Native UI theme changes leave the white document page and image pixels intact. View settings contains page presentation and document navigation rather than application appearance.
+
+The [Fluent workspace](fluent-workspace.md) describes the shared navigation and composition rules. The [multipage workspace](multipage-workspace.md) describes continuous and facing-page viewing, cover presentation, responsive page grids, viewport-limited previews and expandable contextual drawers.
 
 ## Precise capability boundaries
 

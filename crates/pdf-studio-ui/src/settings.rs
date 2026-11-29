@@ -11,7 +11,8 @@ use serde_json::json;
 pub fn view(state: &UiSnapshot, layout: AdaptiveLayout) -> Element {
     let available = (layout.width - layout.navigation_width).max(1.0);
     let gutter = design::page_gutter(available);
-    let width = design::page_content_width(available);
+    let width = design::page_content_width(available).min(design::SETTINGS_MAX_WIDTH);
+    let field_width = (width - 42.0).max(1.0).min(design::FORM_FIELD_MAX_WIDTH);
     let presentation = if layout.phone {
         "Compact workspace"
     } else if available >= 1000.0 {
@@ -29,16 +30,20 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout) -> Element {
             {page_header("Settings","Make the workspace comfortable for the way you work.")}
             {surface(rsx! {StackPanel{spacing:16.0,
                 {section_header("Appearance","Choose your app colors. Document pages keep their original appearance.")}
-                {appearance::settings("settings-appearance")}
+                Border{width:field_width,horizontal_alignment:HorizontalAlignment::Left,
+                    {appearance::settings("settings-appearance")}
+                }
             }},20.0)}
             {surface(rsx! {StackPanel{spacing:16.0,
                 {section_header("Scan tools","Choose how much detail is shown when you clean up scanned pages.")}
-                {select_field("Default tool detail","settings-experience",&[("guided","Guided"),("advanced","Advanced")],&state.workspace_mode,
-                    |value| {
-                        if crate::snapshot().workspace_mode != value {
-                            dispatch(json!({"type":"ui-mode","value":value}));
-                        }
-                    })}
+                Border{width:field_width,horizontal_alignment:HorizontalAlignment::Left,
+                    {select_field("Default tool detail","settings-experience",&[("guided","Guided"),("advanced","Advanced")],&state.workspace_mode,
+                        |value| {
+                            if crate::snapshot().workspace_mode != value {
+                                dispatch(json!({"type":"ui-mode","value":value}));
+                            }
+                        })}
+                }
                 {caption("Guided keeps extra adjustments collapsed. Advanced opens the light, color and paper controls. Every tool remains available in either mode.")}
             }},20.0)}
             {surface(rsx! {StackPanel{spacing:design::ITEM_GAP,

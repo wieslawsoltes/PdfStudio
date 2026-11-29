@@ -255,6 +255,43 @@ tests, runs the retained-control interactions, and publishes screenshots. Consul
 [build metadata](https://wieslawsoltes.github.io/PdfStudio/build-info.json) for the exact
 revision verified and published.
 
+## Coherent Fluent workspace verification — 2026-11-29
+
+The unified workspace keeps the built-in FerroUI/WinUI control templates and theme.
+Its application-level regression coverage checks the relationship between navigation,
+document state and presentation, including transitions between wide, compact and
+phone layouts. The standalone workspace suite now has **14 passing tests**, and the
+compiled processing-engine/JavaScript suite passes **217 tests with zero failures
+and zero skips**.
+
+The complete isolated Chromium workflow records **66 layout checkpoints** across
+320 × 568, 390 × 844, 844 × 390, 390 × 300, 768 × 1024, 1024 × 768,
+1280 × 900 and 1600 × 1000. All 14 task-catalogue actions are checked for reachability,
+enabled accessibility state and touch-sized bounds on the narrowest phone and widest
+desktop. Successful visual captures wait for the native selection animation to finish;
+failure captures remain immediate for diagnosis.
+
+The rendered acceptance workflow verifies destination-specific headers, a single
+selected native navigation item, the 224-pixel labeled navigation and 56-pixel compact
+preference, right-hand task drawers, and the phone Tools/Pages/Comments/View shortcuts.
+It exercises opening navigation over a task sheet, restoration with Escape, explicit
+document actions, current annotation-tool feedback, and reading-first imports. Files
+coverage follows the independent desktop list/details scroll areas and the collapsed
+phone save section. Public provider-registration drafts are checked for isolation
+without connecting an account or issuing provider requests.
+
+Appearance verification now goes through Settings, exercises Light/Dark/System and
+Guided/Advanced choices, and returns to the actual rendered document to check its
+unchanged pixels and identities. Native PDF text and form inspection follows the
+visible source/page automatically, including Undo/Redo; explicit Refresh remains
+covered. Existing annotation/reply, project, PDF, page-view, native form and local
+signing-composer checks remain part of the same browser workflow.
+
+See [fluent-workspace.md](fluent-workspace.md) for the destination and workflow design,
+[adaptive-workspace.md](adaptive-workspace.md) for exact presentation contracts, and
+the [workflow results](https://github.com/wieslawsoltes/PdfStudio/actions) for the
+production build and rendered acceptance outcome of each published revision.
+
 ## Device and format coverage still required
 
 Automated camera lifecycle checks do not verify exposure, focus, lens behavior,

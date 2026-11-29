@@ -1,0 +1,140 @@
+# Fluent workspace design
+
+Pdf Studio uses one native FerroUI NavigationView and the built-in WinUI theme.
+Application composition is shared across pages; control templates, interaction states,
+colors, focus visuals, and popup behavior remain native framework responsibilities.
+
+## Navigation and destinations
+
+| Destination | Primary workflow |
+| --- | --- |
+| Home | Resume the current document, open files, scan, create blank pages, or open a project. |
+| Files | Browse a location, open a saved file/project, or save the current document to that location. |
+| All tools | Find a task by purpose or search, including editing, review, page preparation, signing and output. |
+| Document | View and work on the current document through one contextual task drawer. |
+| Settings | Choose appearance and scan-tool detail, and find save/keyboard guidance. |
+
+Global navigation is always distinct from document tasks. Task groups appear only in
+Document. Home, Files, All tools and Settings have a destination header and do not keep
+the current document's title/actions or toolbar above unrelated page content.
+
+The default navigation presentation is labeled and 224 pixels wide at window widths of
+at least 1280 pixels. Intermediate widths use a 56-pixel rail; phones and short landscape
+windows use a transient overlay. A user-collapsed wide navigation pane stays collapsed
+across destination changes and resizes in the current session. Appearance persists across
+reloads; navigation expansion is session presentation state.
+
+Document actions are reached through the document title. File creation/import, project
+opening/saving and document naming are grouped there. The permanent second file-command
+row and duplicated right utility rail have been removed. One contextual toolbar owns
+selection, the active drawing tool or pan, history, task options and focus mode. The current
+annotation tool remains identifiable after its drawer closes.
+
+See [adaptive-workspace.md](adaptive-workspace.md) for the exact breakpoint, geometry,
+focus and diagnostic contracts.
+
+## Document tasks and progressive disclosure
+
+Opening content presents the document canvas with no task drawer. Choosing a task opens
+one supporting drawer on the right; the same content becomes a bounded sheet on smaller
+windows. Drawers have one consistent title, expand action, close action and scroll owner.
+The document canvas remains mounted while destinations and layouts change.
+
+On phones, Tools, Pages, Comments and View form the four bottom shortcuts. Tools contains
+the same searchable task catalog as the full All tools destination. There is no separate
+mobile feature set. When the navigation overlay opens, the sheet and task shortcuts are
+hidden while their intent is retained; dismissing navigation restores that intent.
+
+Each editing workflow puts its immediate action before optional controls:
+
+- **Edit PDF / Forms:** details load automatically for the visible source/page. Loading is
+  guarded while busy and deduplicated by source identity. Failed reads require an explicit
+  Refresh retry. Apply actions remain explicit and undoable.
+- **Annotate:** a native tool selector and Note/Highlight/Ink shortcuts precede the full
+  expandable catalog. When an object is selected, its properties come first. Clipboard,
+  arrangement and page-wide actions remain available in focused groups.
+- **Comments:** list/search/filter and thread detail share the task drawer. Reply editing
+  retains local Save/Cancel drafts and existing conflict protection.
+- **Pages:** compact thumbnail rows use an inline batch checkbox, preserving room for page
+  names and actions at both desktop and phone widths. Page preview and batch selection are
+  separate input targets.
+- **Scan / OCR:** the main preparation or recognition action is followed by language,
+  crop/paper/color details and optional advanced adjustments. Settings controls the default
+  Guided/Advanced expansion policy.
+- **E-sign:** account setup is expanded while disconnected and collapses once connected.
+  Agreement preparation, field review and sending keep their existing explicit stages.
+- **Save & export:** PDF output and editable-project output are presented together near the
+  top; page layout, quality, annotation flattening and metadata live in PDF export options.
+
+## Clear file operations
+
+| Label | Behavior |
+| --- | --- |
+| Open files / Add files | Import PDFs or images; existing documents receive additional pages. |
+| Scan a page / Add a scan | Capture an additional page. |
+| Open project | Restore a `.pdfstudio` project, switching the current project. |
+| Export PDF | Produce the PDF for sharing or printing. |
+| Save project | Preserve original assets and editable recipes in a `.pdfstudio` file. |
+| New document | Start a new document through the existing undoable command. |
+
+The Files destination presents browsing first. When usable content width reaches 900
+pixels, the list and the current-document/selected-file context have independent scroll
+areas. Narrow windows keep a single scroll owner, put selected-file actions beside the
+selection, and collapse document-saving controls until requested.
+
+Provider capabilities continue to govern actions. Public application-registration drafts
+are initialized from the selected provider, including initial and programmatic provider
+updates; values are not carried from one provider's configuration into another's. Delete
+and replacement confirmations are mutually exclusive. This refactor does not change
+provider protocols or turn navigation into a remote write operation.
+
+## Shared composition primitives
+
+`crates/pdf-studio-ui/src/design.rs` defines application layout and typography values.
+`widgets.rs` provides wrapping page/section headers, native workflow cards, fields, actions,
+captions and themed surfaces.
+
+| Shared value | Logical pixels |
+| --- | ---: |
+| Page gutter | 24 |
+| Compact page gutter | 16 |
+| Section spacing | 24 |
+| Item spacing | 12 |
+| Common control minimum | 44 |
+| Maximum page-content width | 1120 |
+| Maximum Settings page width | 800 |
+| Maximum Settings field width | 360 |
+| Page title | 28 |
+| Section title | 16 |
+| Body | 14 |
+| Caption / field label | 13 |
+
+These values describe layout and hierarchy rather than replacement control styles.
+Wrapping and bounded width take precedence over fixed text heights. Application pages use
+centered bounded content; document drawers use their available width. PDF page colors and
+pixels are unaffected by app appearance changes.
+
+## Ownership and verification
+
+The browser host owns document data, processing, provider integration, persistence and
+undo history. `workspace.rs` owns presentation intent and pure adaptive policy. `shell.rs`
+connects that policy to the retained native tree; individual page modules own their task
+content. `settings.rs` keeps application preferences outside document history.
+
+The standalone workspace suite covers navigation expansion, overlay restoration,
+reading-first opening, right-side drawer bounds, short-height space and inspection gating.
+The rendered browser workflow retains native PDF/form/review/export/project/signing tests
+and adds destination-scoped chrome, navigation selection, Settings, active-tool feedback,
+Files layout and public provider-draft isolation checks. It uses an isolated Chromium
+profile and blocks signing-provider traffic in its account-state fixture.
+
+CI requires the core and compiled-browser jobs before deployment. The live
+[build metadata](https://wieslawsoltes.github.io/PdfStudio/build-info.json) identifies the
+published source revision. Physical mobile camera, keyboard and file-provider integration
+remain separate from browser viewport emulation.
+
+## Design references
+
+- [Microsoft NavigationView guidance](https://learn.microsoft.com/en-us/windows/apps/design/controls/navigationview)
+- [Microsoft command-bar guidance](https://learn.microsoft.com/en-us/windows/apps/design/controls/command-bar)
+- [Microsoft responsive-design techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design)

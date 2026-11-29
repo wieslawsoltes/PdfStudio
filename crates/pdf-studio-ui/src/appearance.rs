@@ -1,7 +1,7 @@
 //! User appearance is presentation state, independent of document snapshots and undo.
 //! The browser resolves the system preference; all native controls use ThemeVariant.
 
-use crate::{dispatch, widgets::*};
+use crate::{design, dispatch, widgets::*};
 use ferroui_base::styling::ThemeVariant;
 use ferroui_view::prelude::*;
 use serde::Serialize;
@@ -106,7 +106,7 @@ pub fn set(preference: &str, system_dark: bool) -> Result<AppearanceState, &'sta
 
 pub(crate) fn settings(name: &str) -> Element {
     let state = snapshot();
-    rsx! {StackPanel{spacing:6.0,max_width:360.0,
+    rsx! {StackPanel{spacing:6.0,max_width:design::FORM_FIELD_MAX_WIDTH,
         {select_field(
             "Appearance", name.to_string(),
             &[("system", "Use system setting"), ("light", "Light"), ("dark", "Dark")],

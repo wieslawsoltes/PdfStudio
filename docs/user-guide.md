@@ -2,13 +2,19 @@
 
 ## Choose a workspace
 
-Home offers **Import files**, **Scan a page**, **Open a project**, and **Browse files**, plus a sample scan and a blank page. **Guided** keeps additional correction controls collapsed; **Advanced** expands the scan cleanup and light/color groups. The choice is remembered on this device. Use the navigation button at the top left to return to **Home**.
+Home offers **Open files**, **Scan with camera**, **Open project**, and **Browse files**, plus **Try sample scan** and **Add blank page**. When a document is already open, its resume card returns to your pages and **Add files** adds PDFs or images to that document. Opening a project switches to the saved project.
 
-Navigation separates **Home**, **All tools**, **Files**, and **Document** from tasks such as **Scan & clean**, **Annotate**, **Recognize text**, **Organize pages**, **Comments**, and **Save & export**. All tools lets you search by a task or action, such as crop, OCR, or comments. Add pages before choosing a document task.
+One application navigation contains **Home**, **Files**, **All tools**, **Document**, and **Settings**. It expands on a wide desktop, becomes an icon rail in smaller desktop windows, and opens from the top-left navigation button on a phone. Document task groups appear while you are in **Document**; the document title, editing commands, and page controls also stay with that destination. Home, Files, All tools, and Settings each have their own page layout.
 
-On a phone, the bottom task bar offers **Scan, Annotate, Pages, Comments, and Tools**. One supporting panel opens at a time. It appears as a bottom sheet in normal portrait layouts or a side sheet in landscape and short windows. **Close panel** returns to the document. On a larger desktop, scan, annotation, and OCR tools appear to the left of the canvas; Pages, Comments, and Save & export appear to its right. Resizing preserves the current task and whether the panel was open.
+**All tools** groups editing and review, page preparation, sharing and signing, and opening or adding pages. Search by a task or action, such as crop, OCR, or comments. Open or add pages before choosing a document task. Within Document, the navigation provides the same task destinations, including **Edit PDF**, **Annotate**, **Forms**, **E-sign**, **Scan & clean**, **Recognize text**, **Organize pages**, **Comments**, and **Save & export**.
 
-On a phone, tap the **document title** to open Document actions, then choose **View settings** for zoom, **Fit page**, **Pan document**, **Compare original**, and focus. Larger layouts also expose View settings on the document's right utility rail. Pinch to zoom on touch screens; choose Pan to move around enlarged content.
+On a phone, the document's bottom task bar offers **Tools, Pages, Comments, and View**. Tools opens the searchable task catalog. One supporting panel opens at a time: a bottom sheet in normal portrait layouts or a side sheet in landscape and short windows. **Close panel** returns to the document. On larger desktops, every task drawer opens on the right of the canvas. **Expand drawer** gives detailed properties and forms more room. Resizing preserves the current task and whether the panel was open.
+
+Tap or click the **document title** to open Document actions. Its **Open & add** group starts a new document, opens a project, imports files, or opens the camera. **Save a copy** separates **Export PDF** from **Save project** and links to **PDF export options**. **View settings** opens page display, zoom, **Fit page**, **Pan document**, **Compare original**, and focus controls. View is also available beside the page counter, in document navigation, and on the phone task bar. Pinch to zoom on touch screens; choose Pan to move around enlarged content.
+
+### Appearance and workspace preferences
+
+Open **Settings** for **System**, **Light**, or **Dark** appearance. System follows the device's current appearance and changes with it. The workspace colors change while document paper and image pixels retain their own colors. Settings also contains the scan experience: **Guided** keeps additional correction controls collapsed; **Advanced** expands the scan cleanup and light/color groups. These preferences are remembered on this device and do not change document history.
 
 ### Focus and keyboard dismissal
 
@@ -18,13 +24,13 @@ Escape first belongs to the focused control: for example, it closes an open drop
 
 ## Create a document
 
-Choose **Import files** on Home or in Document actions, drag files onto the workspace, paste an image, or choose **Scan a page**. A normal import never overwrites the source file. The selected page appears in the canvas. Open **Pages** to browse thumbnails; its panel is on the right when docked and uses a sheet on smaller layouts. **Add a blank page** on Home creates a white page for text, ink, or other annotations. **New** starts another document; the operation can be undone during the current session.
+Choose **Open files** on Home, **Add files** when a document is already open, or **Import files** in Document actions. You can also drag files onto the workspace, paste an image, or choose **Scan with camera**. A normal import never overwrites the source file. Imports and camera captures append pages to the current document. The selected page appears in the canvas. Open **Pages** to browse thumbnails; its panel is on the right when docked and uses a sheet on smaller layouts. **Add blank page** on Home creates a white page for text, ink, or other annotations. **New document** starts another document; the operation can be undone during the current session.
 
 The browser file picker provides access to files and the photo gallery. On phones, its available sources may include the camera. Supported image types follow the browser's decoders; JPEG, PNG, and WebP are portable choices. PDFs are previewed using PDF.js while their original bytes are kept for vector-preserving assembly.
 
 ## Capture with a camera
 
-Choose **Scan a page** on Home, or **Camera** in Document actions/the desktop command row. Grant camera access when the browser asks and position the entire page in view. **Switch** changes between front and rear cameras where available. **Capture** adds a page while leaving the camera open for the next capture. **Done** closes the stream and returns to review. The camera also stops when the application goes into the background.
+Choose **Scan with camera** on Home or **Camera scan** in Document actions. Grant camera access when the browser asks and position the entire page in view. **Switch** changes between front and rear cameras where available. **Capture** adds a page while leaving the camera open for the next capture. **Done** closes the stream and returns to review. The camera also stops when the application goes into the background.
 
 Use a contrasting, uncluttered background and even lighting. Keep text in focus and avoid reflections. Processing can correct perspective and uneven illumination; it cannot reconstruct text clipped out of the photograph or completely obscured by glare.
 
@@ -58,19 +64,19 @@ Adjust brightness, contrast, saturation, illumination correction, denoise, sharp
 
 **Local contrast** uses bounded luminance CLAHE to improve faint local differences. **Paper white balance** estimates neutral paper from bright, low-chroma samples. The automatic recipe uses gentler adjustments for photographs and colored content, and leaves constant blank images neutral. Quality scores are heuristics rather than a guarantee that every mark has survived enhancement.
 
-**Compare original** in View settings shows the original; larger screens also provide its icon beside the canvas. **Reset this page** restores the image recipe and quarter-turn rotation. On pages with annotations, it retains crop, fine rotation, and lens settings so overlays stay aligned; remove annotations first for a complete geometry reset. **Apply adjustments to pages** copies adjustments to a multi-selection, or to all pages when only one is selected. Crop corners remain individual to each page.
+**Compare original** in View settings shows the original. **Reset this page** restores the image recipe and quarter-turn rotation. On pages with annotations, it retains crop, fine rotation, and lens settings so overlays stay aligned; remove annotations first for a complete geometry reset. **Apply adjustments to pages** copies adjustments to a multi-selection, or to all pages when only one is selected. Crop corners remain individual to each page.
 
 ## Organize and annotate
 
 Open **Pages** from the phone task bar or **Organize pages** from navigation to see thumbnails and page actions. Checkboxes support batch actions. Use **Move up/down**, **Duplicate**, **Rotate**, and **Delete** to assemble the order. Undo and redo retain source references rather than copying large photographs.
 
-Annotation tools include notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and redaction. Click to place notes/text/stamps; drag for lines, boxes, and ink. Polygon/polyline tools collect vertices and expose **Finish** and **Cancel** in the operation strip. Selecting a tool on a phone closes its sheet so you can work on the page.
+The Annotate drawer provides quick **Note**, **Highlight**, and **Ink** actions, a tool selector, and a collapsible catalog of all drawing and markup tools. The catalog includes notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and redaction. Click to place notes/text/stamps; drag for lines, boxes, and ink. Polygon/polyline tools collect vertices and expose **Finish** and **Cancel** in the operation strip. Selecting a tool on a phone closes its sheet so you can work on the page.
 
-Use **Select** to pick an annotation, drag it, or resize its selection frame. Properties include text, stroke/fill color, opacity, line endings, author, comment, and locking. You can duplicate or delete a selected object. Delete/Backspace deletes a selected annotation; Ctrl/Cmd+D duplicates it. Locked objects must be unlocked before content or geometry changes. Undo/redo includes review edits and completed manipulation gestures.
+Use **Select** to pick an annotation, drag it, or resize its selection frame. Its properties appear first in the Annotate drawer, above the tools for creating another mark. Properties include text, stroke/fill color, opacity, line endings, author, comment, and locking. You can duplicate or delete a selected object. Delete/Backspace deletes a selected annotation; Ctrl/Cmd+D duplicates it. Locked objects must be unlocked before content or geometry changes. Undo/redo includes review edits and completed manipulation gestures.
 
 The **Comments** panel searches review records across the document, filters open/resolved comments, opens the corresponding page, displays reply threads, and allows replies, review states, and resolve/reopen actions. **Import comments** and **Export comments** exchange XFDF with other PDF workflows. Open the matching document first; XFDF contains review records rather than page content. See [annotation and interchange details](annotations.md).
 
-PDF export keeps supported annotations editable by default, including appearance streams and reply relationships. Turn on **Flatten annotations** in Save & export's **Annotations & comments** group when you want the visible marks incorporated into final page content. Supported annotations imported from PDFs can be edited or removed without retaining their old painted appearance. The project always preserves the editable records.
+PDF export keeps supported annotations editable by default, including appearance streams and reply relationships. Turn on **Flatten annotations** under **Save & export → PDF export options → Annotations & comments** when you want the visible marks incorporated into final page content. Supported annotations imported from PDFs can be edited or removed without retaining their old painted appearance. The project always preserves the editable records.
 
 Redaction creates an opaque pixel mask in exported content. Redacted pages are regenerated as images; old PDF streams and OCR are omitted. The project retains its original source and reversible recipe. Share the final PDF, rather than the `.pdfstudio` archive, when the original must not be included.
 
@@ -84,11 +90,21 @@ Export includes an invisible searchable text layer. Changing image geometry or p
 
 ## Export
 
-Open **Save & export** from navigation or All tools to choose paper, orientation, margins, resolution, and encoding. JPEG suits color scans and photographs; PNG preserves line art without lossy compression. Black-and-white scans use lossless encoding. Increasing DPI cannot create detail missing from the source.
+Open **Save & export** from document navigation or All tools. The PDF output actions appear first: **Export PDF** writes the document, **Selected pages** writes the selection, and **Page as PNG** writes the current processed page with annotations. The separate **Editable project** group provides **Save project** and **Open project**. On a phone, the header's export icon provides the direct PDF action.
 
-Set the title, optional author/subject, watermark, and page numbering. **Export PDF** writes the document; **Selected pages** writes the selection; **Page as PNG** writes the current processed page with annotations. On a phone, the header's export icon provides the direct PDF action.
+Expand **PDF export options** to choose paper, orientation, margins, resolution, encoding, annotation flattening, metadata, watermarks, and page numbering. JPEG suits color scans and photographs; PNG preserves line art without lossy compression. Black-and-white scans use lossless encoding. Increasing DPI cannot create detail missing from the source.
 
-Unmodified imported PDF content is retained as vectors. Edited or redacted pages are rendered from the original PDF at the requested resolution within memory limits. Form appearances are flattened for creation/export workflows; the app does not provide an interactive form editor.
+A complete original PDF can retain its source object graph, vector content, supported native edits, interactive form fields, and review records when the original-document save conditions are met. Combining sources, extracting or duplicating pages, image processing, OCR, changed paper layout, and explicit flattening use the composition path; form appearances are flattened in that output. Redacted pages are rendered without their original streams or OCR. See [original-document saving and exact boundaries](editing-workspace.md#original-document-saves) before choosing an output workflow.
+
+## Edit PDF text and forms
+
+Open **Edit PDF** for supported existing text runs, new text, page images, page boundaries, document properties, and bookmarks. Apply each change explicitly; an incomplete input draft does not mutate PDF content. Unsupported text or image resources remain visible with a reason. Native editing supports restricted text runs rather than arbitrary paragraph reflow or font reconstruction.
+
+Open **Forms** to fill supported AcroForm text, checkbox, radio, and choice fields, or create supported new fields. Choose **Apply field value** before moving to another field. Export through the original-document path to retain interactive fields; save a project to retain the complete workspace. XFA, PDF JavaScript calculations, and signature-widget form editing are not supported. [Editing workspace details](editing-workspace.md) describe the supported operations and save conditions.
+
+## Request signatures
+
+Open **E-sign** to configure and connect a DocuSign account. The account section starts open until connected, then collapses so the agreement workflow is prominent. Prepare an agreement, choose its recipients, review signing fields, and explicitly send the selected draft. The Agreements section provides envelope review, delivery management, and completed-document downloads where available. A registered integration and account permission are required; the app does not supply provider entitlements or certificate trust services. See [the signing capability boundary](editing-workspace.md#precise-capability-boundaries).
 
 ## Save and recover
 
@@ -99,6 +115,8 @@ Automatic recovery uses IndexedDB. Browser quotas, private browsing, or clearing
 ## Browser workspace and connected files
 
 Open **Files** to choose a location. **Browser workspace** stores named files/folders in this site's IndexedDB and works without a cloud account. **Device folder** uses a browser-supported directory picker. **iCloud / Files** opens the operating system picker, where iCloud Drive and installed providers may be available. A save may use the system save picker or download fallback depending on the browser; select the desired destination in that UI.
+
+Wide Files layouts place location and browsing on the left and current-document saves and selected-file details on the right. The two columns scroll independently. Compact layouts use one scrollable page: expand **Save current document** for project/PDF output, and select a file to see its actions directly below that row. Save controls distinguish **Save project** from **Save PDF**.
 
 Google Drive, Dropbox, and OneDrive connections require a public application client ID configured for this deployment. Enter it in connection settings and choose **Connect** to select your account and grant permission. Reconnect if the short-lived session expires or the page is reloaded. No client secret belongs in these fields. [Provider registration instructions](storage.md) give the exact origins, callback, and scopes.
 
@@ -112,8 +130,8 @@ A known-location save checks the file revision last opened/saved by this tab. If
 - Responsive phone, tablet, and desktop layouts are implemented. Automated viewport emulation does not replace physical iOS/Android checks for camera capture, touch, software keyboards, and system file pickers. See [adaptive workspace validation](adaptive-workspace.md#verification-and-pending-rendered-checks) and [validation](validation.md) for the recorded scope; a configured CI case does not by itself establish a passed run.
 - Cloud APIs are implemented, but each deployment must supply registered public client IDs and obtain the account owner's consent. iCloud Drive access follows system Files capabilities; CloudKit app containers are not substituted for the user's iCloud Drive.
 - Perspective correction assumes a planar page. The imaging crate has manual curved-surface mesh remapping, but automatic 3D book reconstruction is not exposed by the editor.
-- Creation and page assembly are supported; arbitrary replacement of existing PDF text objects is not.
+- Creation, page assembly, restricted native text editing, and common AcroForm editing are supported. Arbitrary CID/subset-font rewriting, paragraph reflow, complex-script shaping, and general layout reconstruction are outside the native editor's current scope. See the [precise editing boundaries](editing-workspace.md#precise-capability-boundaries).
 - OCR is optional and can contain errors. The PDF font covers common Latin, Greek, and Cyrillic text; the Rust writer does not provide complex-script shaping.
-- Output is ordinary PDF. PDF/A/PDF/UA certification, encryption, digital signatures, certificate management, and prepress color management are not implemented.
+- Output is ordinary PDF; PDF/A/PDF/UA conformance certification and prepress color management are not implemented. Reusable Rust APIs provide password-aware opening and incremental CMS preparation, and the app has configured DocuSign workflows. Browser password entry, certificate trust and management, TSA/OCSP/CRL, and PAdES/LTV are not supplied.
 - JPEG/PNG/WebP and other browser-supported images are accepted. Unsupported HEIC/TIFF/RAW codecs report an error rather than creating a damaged page.
 - Analysis, preview, and full-resolution processing use bounded image dimensions to respect browser memory. Project originals remain retained.

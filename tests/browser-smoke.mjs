@@ -18,6 +18,18 @@ const failures = [];
 const requests = new Map();
 const viewportReport = [];
 
+async function captureSettled(file, clip) {
+  // Native NavigationView selection indicators animate for 600 ms, including
+  // travel between menu rows and shrink/grow between the menu and footer.
+  // Wait for that motion and paint before recording visual evidence; semantic
+  // selection and layout assertions still run independently without this delay.
+  await sleep(700);
+  await page.evaluate(
+    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))',
+  );
+  return page.screenshot(file, clip);
+}
+
 try {
   page = await open(site, { width: 1280, height: 900, network: true, navigate: false });
   page.on('Network.requestWillBeSent', (p) => requests.set(p.requestId, p.request.url));
@@ -101,16 +113,50 @@ try {
     await sleep(150);
   }
   async function navigate(destination, touch = false) {
-    const before = await workspace();
+    const applicationDestinations = new Set(['home', 'files', 'tools', 'document', 'settings']);
+    if (!applicationDestinations.has(destination) && (await workspace()).destination !== 'document')
+      await navigate('document', touch);
+    let before = await workspace();
     const activate = touch ? tap : click;
-    if (before.phone && !before.navigationOpen) await activate('toggle-navigation');
+    if (before.focus) {
+      await activate('exit-focus');
+      await page.waitFor(`!${workspaceExpression}.focus`, 15_000);
+      before = await workspace();
+    }
+    if (before.phone && !before.navigationOpen) {
+      await activate('toggle-navigation');
+      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15_000);
+    }
     const inNativeMenu = await page.evaluate(
       `(()=>{const elements=${layoutExpression};const menu=elements.find(x=>x.name==='MenuItemsScrollViewer'&&x.width>0&&x.height>0);const item=elements.find(x=>x.name===${JSON.stringify(`nav-${destination}`)}&&x.width>0&&x.height>0);return menu&&item&&item.x>=menu.x-1&&item.x+item.width<=menu.x+menu.width+1;})()`,
     );
-    if (inNativeMenu) await scrollControlTo(`nav-${destination}`, 'MenuItemsScrollViewer');
+    if (inNativeMenu && destination !== 'settings')
+      await scrollControlTo(`nav-${destination}`, 'MenuItemsScrollViewer');
     await activate(`nav-${destination}`);
-    if (before.phone) await page.waitFor(`!${workspaceExpression}.navigationOpen`, 15_000);
+    if (before.phone) await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 15_000);
+    await page.waitFor(
+      applicationDestinations.has(destination)
+        ? `${workspaceExpression}.destination===${JSON.stringify(destination)}`
+        : `${workspaceExpression}.panel===${JSON.stringify(destination)} && ${workspaceExpression}.panelVisible`,
+      15_000,
+    );
     await settled();
+  }
+  async function fileCommand(action, touch = false) {
+    if ((await workspace()).destination !== 'document') await navigate('document', touch);
+    await (touch ? tap : click)('document-actions');
+    await expectPanel('document');
+    await scrollInspectorTo(`document-${action}`);
+    await (touch ? tap : click)(`document-${action}`);
+  }
+  async function openTask(task, touch = false) {
+    if (!touch) return navigate(task);
+    await tap('task-tools');
+    await expectPanel('tools');
+    const card = `tool-${task === 'adjust' ? 'scan' : task}`;
+    await scrollInspectorTo(card);
+    await tap(card);
+    await expectPanel(task);
   }
   async function closePanel(touch = false) {
     if ((await workspace()).panelVisible) {
@@ -135,8 +181,13 @@ try {
       `${label}: the browser host overflows its viewport: ${JSON.stringify(host)}`,
     );
     const names = ['document-header', 'workspace-navigation'];
-    const compactNavigation = !snapshot.phone && !snapshot.focus && !snapshot.navigationOpen;
+    const compactNavigation = snapshot.navigationPresentation === 'compact';
     if (compactNavigation) names.push('PART_PaneRoot');
+    if (snapshot.navigationOverlayOpen)
+      assert(
+        !elements.some((element) => ['inspector-pane', 'mobile-taskbar'].includes(element.name)),
+        `${label}: navigation overlaps a second sheet or taskbar`,
+      );
     if (snapshot.phone && snapshot.shortHeight && snapshot.panelVisible)
       assert(
         !elements.some((element) => element.name === 'mobile-taskbar'),
@@ -148,10 +199,37 @@ try {
       if (
         snapshot.phone &&
         !snapshot.focus &&
+        !snapshot.navigationOverlayOpen &&
         (await state()).tool !== 'crop' &&
         !(snapshot.shortHeight && snapshot.panelVisible)
       )
         names.push('mobile-taskbar');
+    }
+    assert(
+      !elements.some((element) => element.name === 'command-bar'),
+      `${label}: a duplicate global document command row is visible`,
+    );
+    if (snapshot.destination !== 'document') {
+      assert(
+        !elements.some((element) =>
+          [
+            'document-actions',
+            'document-title',
+            'export',
+            'mobile-taskbar',
+            'inspector-pane',
+          ].includes(element.name),
+        ),
+        `${label}: document chrome leaks into the ${snapshot.destination} destination`,
+      );
+      assert(
+        !elements.some((element) =>
+          /^nav-(adjust|annotate|edit|forms|sign|ocr|pages|comments|export|view)$/.test(
+            element.name,
+          ),
+        ),
+        `${label}: document task navigation is visible outside the document`,
+      );
     }
     const bounds = {};
     for (const name of names) bounds[name] = await controlBounds(name);
@@ -190,6 +268,12 @@ try {
     viewportReport.push({ label, host, workspace: snapshot, bounds });
     return snapshot;
   }
+  async function selectedNavigation(expected) {
+    await page.waitFor(
+      `(()=>{const visible=new Set(${layoutExpression}.filter(x=>x.name?.startsWith('nav-')).map(x=>x.name));const selected=[...document.querySelectorAll('[data-ferroui-name^="nav-"][aria-selected="true"]')].filter(node=>visible.has(node.getAttribute('data-ferroui-name')));return selected.length===1&&selected[0].getAttribute('data-ferroui-name')===${JSON.stringify(`nav-${expected}`)};})()`,
+      15_000,
+    );
+  }
   async function accessibleState(name, disabled) {
     const selector = JSON.stringify(`[data-ferroui-name="${name}"]`);
     await page.waitFor(
@@ -221,7 +305,19 @@ try {
     }
     throw new Error(`Control ${name} was not reachable in ${containerName} by scrolling`);
   }
-  const scrollInspectorTo = (name) => scrollControlTo(name, 'inspector-scroll');
+  async function scrollInspectorTo(name) {
+    if (name.startsWith('tool-')) {
+      const catalogue = await page.evaluate(
+        `(()=>{const elements=${layoutExpression};return !elements.some(x=>x.name===${JSON.stringify(name)})&&elements.some(x=>x.name==='annotation-tool-catalog');})()`,
+      );
+      if (catalogue) {
+        await scrollControlTo('annotation-tool-catalog', 'inspector-scroll');
+        await click('annotation-tool-catalog');
+        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+      }
+    }
+    await scrollControlTo(name, 'inspector-scroll');
+  }
   async function imageRect() {
     await page.waitFor(
       'globalThis.pdfStudio?.studioImageBounds && JSON.parse(globalThis.pdfStudio.studioImageBounds())?.width>100',
@@ -229,7 +325,24 @@ try {
     );
     return page.evaluate('JSON.parse(globalThis.pdfStudio.studioImageBounds())');
   }
-  const scrollFilesTo = (name) => scrollControlTo(name, 'files-scroll');
+  async function scrollFilesTo(name) {
+    const contextAction =
+      /^storage-(save-|open-selected$|start-move$|move-|delete-|replace-|rename)/.test(name);
+    const details = await page.evaluate(
+      `${layoutExpression}.some(x=>x.name==='files-details-scroll')`,
+    );
+    if (contextAction && !details && /^storage-save-(project|pdf)$/.test(name)) {
+      const visible = await page.evaluate(
+        `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`,
+      );
+      if (!visible) {
+        await scrollControlTo('storage-document-actions', 'files-scroll');
+        await click('storage-document-actions');
+        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+      }
+    }
+    await scrollControlTo(name, contextAction && details ? 'files-details-scroll' : 'files-scroll');
+  }
   async function selectedStorageProvider() {
     await scrollFilesTo('storage-provider');
     const snapshot = await state();
@@ -254,14 +367,34 @@ try {
   }
 
   await settled('s.pages.length===0');
-  const emptyExport = await accessibleState('export', true);
+  await recordLayout('home: empty');
+  await selectedNavigation('home');
   assert(
-    (await accessibleState('document-title', false)).label === 'Document title',
-    'Document title textbox has no accessible label',
+    (await workspace()).navigationPresentation === 'expanded' &&
+      (await workspace()).navigationWidth === 224,
+    'Wide desktop did not start with labeled Fluent navigation',
   );
-  const empty = await page.screenshot();
+  await click('toggle-navigation');
+  await page.waitFor(`${workspaceExpression}.navigationPresentation==='compact'`, 15_000);
+  await navigate('files');
+  await selectedNavigation('files');
+  await navigate('home');
+  await page.resize(1024, 768);
+  await page.waitFor(`${workspaceExpression}.width===1024`, 15_000);
+  await page.resize(1280, 900);
+  await page.waitFor(`${workspaceExpression}.width===1280`, 15_000);
+  assert(
+    (await workspace()).navigationPresentation === 'compact' &&
+      (await workspace()).navigationWidth === 56,
+    'Navigation collapse preference was lost across destinations or resizing',
+  );
+  await click('toggle-navigation');
+  await page.waitFor(`${workspaceExpression}.navigationPresentation==='expanded'`, 15_000);
+  const empty = await captureSettled();
   assert(colours(empty) > 40, 'The application did not paint a usable interface');
-  console.log('ok  FerroUI editor loads and paints');
+  console.log(
+    'ok  Fluent navigation, destination-scoped chrome and session-preserved desktop collapse',
+  );
 
   await scrollControlTo('sample', 'home-scroll');
   await click('sample');
@@ -270,8 +403,22 @@ try {
     imported.pages[0].width === 1100 && imported.pages[0].height === 850,
     'Unexpected sample image dimensions',
   );
-  const loadedExport = await accessibleState('export', false);
-  assert(loadedExport.id === emptyExport.id, 'Import recreated the Export accessibility element');
+  await accessibleState('export', false);
+  assert(!(await workspace()).panelVisible, 'Opening a document unexpectedly opened a task drawer');
+  const documentActions = await accessibleState('document-actions', false);
+  assert(
+    documentActions.label?.includes(imported.title),
+    'The document menu has no accessible title',
+  );
+  await click('document-actions');
+  await expectPanel('document');
+  await scrollInspectorTo('document-save');
+  assert(
+    (await accessibleState('document-save', false)).label === 'Save project',
+    'Project saving is not explicitly distinguished from PDF export',
+  );
+  await closePanel();
+  await navigate('adjust');
   await accessibleState('auto-crop', false);
   assert(
     (await accessibleState('adjust-brightness', false)).label === 'Brightness',
@@ -283,11 +430,15 @@ try {
     thumbnail.label?.startsWith('Page 1: ') && thumbnail.label.includes(imported.pages[0].name),
     `The page thumbnail has an unhelpful accessible name: ${thumbnail.label}`,
   );
-  console.log('ok  empty-to-loaded accessibility state and page names');
+  console.log('ok  reading-first import, explicit project save and accessible page names');
   console.log('ok  sample photo imports through the visible editor');
-  await navigate('adjust');
-  await click('workspace-mode');
+  await navigate('settings');
+  await scrollControlTo('settings-experience', 'settings-scroll');
+  await click('settings-experience');
+  await page.press('End');
+  await page.press('Enter');
   await settled("s.workspaceMode==='advanced'");
+  await navigate('adjust');
 
   await click('auto-crop');
   const detected = await settled("s.tool==='crop' && Array.isArray(s.crop)");
@@ -310,11 +461,13 @@ try {
   await settled('s.pages.length===1 && s.canRedo');
   await click('redo');
   await settled('s.pages.length===2');
-  await navigate('adjust');
-  await accessibleState('compare', false);
-  await page.evaluate(`document.querySelector('[data-ferroui-name="compare"]').click()`);
+  await navigate('view');
+  await scrollInspectorTo('view-compare');
+  await accessibleState('view-compare', false);
+  await page.evaluate(`document.querySelector('[data-ferroui-name="view-compare"]').click()`);
   await settled('s.compareOriginal');
-  await click('compare');
+  await scrollInspectorTo('view-compare');
+  await click('view-compare');
   await settled('!s.compareOriginal');
   console.log('ok  page duplication, undo/redo, and original comparison');
 
@@ -322,6 +475,10 @@ try {
   await scrollInspectorTo('tool-rectangle');
   await click('tool-rectangle');
   await settled("s.tool==='rectangle'");
+  assert(
+    (await accessibleState('active-tool', false)).label?.includes('Rectangle'),
+    'The current annotation tool is not identified in the document toolbar',
+  );
   const image = await imageRect(),
     a = [image.x + image.width * 0.3, image.y + image.height * 0.3],
     b = [image.x + image.width * 0.65, image.y + image.height * 0.5];
@@ -484,7 +641,7 @@ try {
   await scrollInspectorTo('comment-resolve');
   await click('comment-resolve');
   await settled(`s.comments.find(a=>a.id==='${note.id}').resolved`);
-  await page.screenshot('tmp/review-editor.png');
+  await captureSettled('tmp/review-editor.png');
   await scrollInspectorTo('comments-export');
   await click('comments-export');
   const commentsFile = await waitForDownload('.xfdf');
@@ -500,6 +657,7 @@ try {
 
   // Hold the real font request so the actual export remains busy long enough to
   // observe its semantic state. No application state or processing result is mocked.
+  const exportBeforeBusy = await accessibleState('export', false);
   let heldFontRequest;
   page.on('Fetch.requestPaused', (request) => {
     heldFontRequest = request.requestId;
@@ -515,7 +673,7 @@ try {
     await click('export');
     await page.waitFor(`${stateExpression}.busy`, 15_000);
     const busyExport = await accessibleState('export', true);
-    assert(busyExport.id === loadedExport.id, 'Busy state recreated the accessibility element');
+    assert(busyExport.id === exportBeforeBusy.id, 'Busy state recreated the accessibility element');
     await accessibleState('auto-crop', true);
     assert(heldFontRequest, 'Export did not reach the held font request');
   } finally {
@@ -543,7 +701,7 @@ try {
   );
   await settled();
   const idleExport = await accessibleState('export', false);
-  assert(idleExport.id === loadedExport.id, 'Idle state recreated the accessibility element');
+  assert(idleExport.id === exportBeforeBusy.id, 'Idle state recreated the accessibility element');
   await accessibleState('auto-crop', false);
   console.log('ok  busy-to-idle accessibility state without replacing semantic controls');
   console.log('ok  actual PDF download parses independently and contains both pages');
@@ -554,7 +712,7 @@ try {
   await click('save-project');
   const projectFile = await waitForDownload('.pdfstudio');
   await settled();
-  await click('new-document');
+  await fileCommand('new');
   await settled('s.pages.length===0 && !s.selectedId');
 
   let chooser;
@@ -567,6 +725,7 @@ try {
     `Could not intercept project file chooser: ${JSON.stringify(intercepted)}`,
   );
   try {
+    await scrollControlTo('open-project', 'home-scroll');
     await click('open-project');
     const chooserDeadline = Date.now() + 15_000;
     while (!chooser && Date.now() < chooserDeadline) await sleep(50);
@@ -602,6 +761,7 @@ try {
     ),
     'Project reopening lost review threads',
   );
+  await navigate('adjust');
   await click('tool-crop');
   const restoredCrop = await settled("s.tool==='crop' && Array.isArray(s.crop)");
   assert(
@@ -617,20 +777,102 @@ try {
   );
 
   await navigate('files');
-  await page.waitFor(
-    `${layoutExpression}.some(x=>x.name==='storage-save-project' && x.width>0)`,
-    15_000,
-  );
   await selectedStorageProvider();
   console.log('ok  native Files provider picker displays the active location');
+
+  // Public application registrations are local settings. Exercise independent
+  // provider drafts without connecting accounts or requesting remote files.
+  const originalStorage = await page.evaluate(`(()=>{
+    const storage=globalThis.pdfStudioHost.storage.snapshot();
+    const persisted=JSON.parse(localStorage.getItem('pdf-studio-storage-public-config-v1')||'{}');
+    const configuration=id=>{
+      const provider=storage.providers.find(provider=>provider.id===id);
+      return {...persisted[id],clientId:provider.clientId||'',tenant:provider.tenant||'common'};
+    };
+    return {activeProvider:storage.activeProvider,dropbox:configuration('dropbox'),onedrive:configuration('onedrive')};
+  })()`);
+  async function chooseStorageLocation(id) {
+    const index = (await state()).storage.providers.findIndex((provider) => provider.id === id);
+    assert(index >= 0, `Storage location ${id} is unavailable`);
+    await scrollFilesTo('storage-provider');
+    await click('storage-provider');
+    await page.press('Home');
+    for (let step = 0; step < index; step++) await page.press('ArrowDown');
+    await page.press('Enter');
+    await settled(`s.storage.activeProvider===${JSON.stringify(id)}`);
+    await selectedStorageProvider();
+  }
+  async function connectionText(name, text) {
+    await scrollFilesTo(name);
+    await click(name);
+    await page.press('a', ['ctrl']);
+    await page.type(text);
+  }
+  async function connectionTextIs(name, text) {
+    await scrollFilesTo(name);
+    await page.waitFor(
+      `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)}&&x.text===${JSON.stringify(text)})`,
+      15_000,
+    );
+  }
+  try {
+    await chooseStorageLocation('dropbox');
+    await connectionText('storage-client-id', 'pdf-studio-ui-dropbox-fixture');
+    await scrollFilesTo('storage-configure');
+    await click('storage-configure');
+    await settled(
+      "s.storage.providers.find(p=>p.id==='dropbox').clientId==='pdf-studio-ui-dropbox-fixture'",
+    );
+    await chooseStorageLocation('onedrive');
+    await connectionTextIs('storage-client-id', originalStorage.onedrive.clientId || '');
+    await connectionText('storage-client-id', 'pdf-studio-ui-onedrive-fixture');
+    await connectionText('storage-tenant', 'organizations');
+    await scrollFilesTo('storage-configure');
+    await click('storage-configure');
+    await settled(
+      "s.storage.providers.find(p=>p.id==='onedrive').clientId==='pdf-studio-ui-onedrive-fixture'",
+    );
+    await chooseStorageLocation('dropbox');
+    await connectionTextIs('storage-client-id', 'pdf-studio-ui-dropbox-fixture');
+    await chooseStorageLocation('onedrive');
+    await connectionTextIs('storage-client-id', 'pdf-studio-ui-onedrive-fixture');
+    await connectionTextIs('storage-tenant', 'organizations');
+    assert(
+      !(await state()).storage.providers.some(
+        (provider) => ['dropbox', 'onedrive'].includes(provider.id) && provider.connected,
+      ),
+      'Editing local connection settings unexpectedly connected a provider',
+    );
+  } finally {
+    await page.evaluate(`(async()=>{
+      const host=globalThis.pdfStudioHost,original=${JSON.stringify(originalStorage)};
+      host.storage.configure('dropbox',original.dropbox);
+      host.storage.configure('onedrive',original.onedrive);
+      await host.dispatch({type:'storage-select-provider',value:original.activeProvider});
+    })()`);
+    await settled(`s.storage.activeProvider===${JSON.stringify(originalStorage.activeProvider)}`);
+  }
+  assert(
+    ![...requests.values()].some((url) =>
+      /https:\/\/([^/]*\.)?(dropbox\.com|dropboxapi\.com|login\.microsoftonline\.com|graph\.microsoft\.com)\//i.test(
+        url,
+      ),
+    ),
+    'Local provider configuration unexpectedly contacted a remote account service',
+  );
+  console.log(
+    'ok  independent native storage-provider configuration drafts without remote traffic',
+  );
+
   await scrollFilesTo('storage-save-project');
   await click('storage-save-project');
   const savedWorkspace = await settled(
       "s.storage.items.some(item=>item.name.endsWith('.pdfstudio'))",
     ),
     workspaceItem = savedWorkspace.storage.items.find((item) => item.name.endsWith('.pdfstudio'));
-  await click('new-document');
+  await fileCommand('new');
   await settled('s.pages.length===0');
+  await scrollControlTo('home-files', 'home-scroll');
   await click('home-files');
   await scrollFilesTo(`storage-item-${workspaceItem.id}`);
   await click(`storage-item-${workspaceItem.id}`);
@@ -687,7 +929,7 @@ try {
     (await controlBounds('document-canvas')).width >= 359,
     'Expanded drawer crowded out the document',
   );
-  await page.screenshot('tmp/expanded-view-drawer-editor.png');
+  await captureSettled('tmp/expanded-view-drawer-editor.png');
   await click('expand-inspector');
   await page.waitFor(`!${workspaceExpression}.expandedPanel`, 15_000);
   await closePanel();
@@ -706,7 +948,7 @@ try {
     gridCanvas.y + secondTile.y + secondTile.height / 2,
   );
   await settled('s.selectedId===s.pages[1].id');
-  await page.screenshot('tmp/multipage-grid-editor.png');
+  await captureSettled('tmp/multipage-grid-editor.png');
   await click('previous-page');
   await settled('s.selectedId===s.pages[0].id');
   await choosePageLayout('facing');
@@ -722,7 +964,7 @@ try {
   await settled('s.showCover');
   await closePanel();
   await page.waitFor(`${pageViewExpression}.extentHeight>${spreadHeight}`, 15_000);
-  await page.screenshot('tmp/multipage-facing-cover-editor.png');
+  await captureSettled('tmp/multipage-facing-cover-editor.png');
   await click('document-view');
   await scrollInspectorTo('view-cover');
   await click('view-cover');
@@ -739,7 +981,7 @@ try {
   await click('next-page');
   await settled('s.selectedId===s.pages[1].id');
   await page.waitFor(`${pageViewExpression}.visible.some(item=>item.index===1)`, 15_000);
-  await page.screenshot('tmp/multipage-continuous-editor.png');
+  await captureSettled('tmp/multipage-continuous-editor.png');
   if ((await state()).selectedId !== originalSelection) await click('previous-page');
   await choosePageLayout('single');
   assert(
@@ -783,16 +1025,16 @@ try {
       sizeClass: 'phone',
       presentation: 'side-sheet',
     },
-    { name: 'tablet', width: 768, height: 1024, sizeClass: 'tablet', presentation: 'left' },
+    { name: 'tablet', width: 768, height: 1024, sizeClass: 'tablet', presentation: 'right' },
     {
       name: 'compact-desktop',
       width: 1024,
       height: 768,
       sizeClass: 'desktop',
-      presentation: 'left',
+      presentation: 'right',
     },
-    { name: 'desktop', width: 1280, height: 900, sizeClass: 'desktop', presentation: 'left' },
-    { name: 'wide-desktop', width: 1600, height: 1000, sizeClass: 'wide', presentation: 'left' },
+    { name: 'desktop', width: 1280, height: 900, sizeClass: 'desktop', presentation: 'right' },
+    { name: 'wide-desktop', width: 1600, height: 1000, sizeClass: 'wide', presentation: 'right' },
   ];
   await navigate('adjust');
   for (const viewport of viewports) {
@@ -825,14 +1067,14 @@ try {
       `${viewport.name}: resizing lost the selected task or pane intent`,
     );
     await documentIntact(viewport.name);
-    if (!touch) await page.screenshot(`tmp/${viewport.name}-editor.png`);
+    if (!touch) await captureSettled(`tmp/${viewport.name}-editor.png`);
     await closePanel(touch);
     const canvas = await controlBounds('document-canvas');
     assert(
       canvas.width >= 200 && canvas.height >= 128,
       `${viewport.name}: closing the pane did not restore usable document space: ${JSON.stringify(canvas)}`,
     );
-    const capture = await page.screenshot(touch ? `tmp/${viewport.name}-editor.png` : undefined);
+    const capture = await captureSettled(touch ? `tmp/${viewport.name}-editor.png` : undefined);
     assert(colours(capture) > 40, `${viewport.name}: the document workspace did not paint`);
     await recordLayout(`${viewport.name}: document`);
 
@@ -840,11 +1082,10 @@ try {
       for (const name of [
         'toggle-navigation',
         'export',
-        'panel-adjust',
-        'panel-annotate',
-        'toggle-pages',
-        'panel-comments',
-        'open-all-tools',
+        'task-tools',
+        'task-pages',
+        'task-comments',
+        'task-view',
       ]) {
         const target = await controlBounds(name);
         assert(
@@ -853,25 +1094,40 @@ try {
         );
       }
 
-      await tap('panel-annotate');
-      await expectPanel('annotate');
+      await openTask('annotate', true);
+      for (const name of [
+        'annotation-tool',
+        'annotation-quick-note',
+        'annotation-quick-highlight',
+        'annotation-quick-ink',
+      ]) {
+        await scrollInspectorTo(name);
+        const target = await controlBounds(name);
+        assert(
+          target.height >= 44,
+          `${viewport.name}: annotation entry ${name} is not touch-sized`,
+        );
+      }
       await scrollInspectorTo('tool-rectangle');
       await tap('tool-rectangle');
       await settled("s.tool==='rectangle'");
       await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      assert(
+        (await accessibleState('active-tool', false)).label?.includes('Rectangle'),
+        `${viewport.name}: active drawing mode is not exposed after the drawer closes`,
+      );
       // Choosing the active tool a second time must also return to the canvas.
-      await tap('panel-annotate');
+      await tap('active-tool');
       await expectPanel('annotate');
       await scrollInspectorTo('tool-rectangle');
       await tap('tool-rectangle');
       await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
 
-      await tap('panel-adjust');
-      await expectPanel('adjust');
+      await openTask('adjust', true);
       await scrollInspectorTo('adjust-brightness');
       await controlBounds('adjust-brightness');
       await scrollInspectorTo('auto-crop');
-      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-tools-editor.png');
+      if (viewport.name === 'mobile') await captureSettled('tmp/mobile-tools-editor.png');
       await tap('auto-crop');
       await settled("s.tool==='crop' && Array.isArray(s.crop)");
       await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
@@ -881,31 +1137,44 @@ try {
       }
       await recordLayout(`${viewport.name}: crop operation`);
       if (viewport.name === 'phone-small' || viewport.name === 'phone-landscape')
-        await page.screenshot(`tmp/${viewport.name}-crop-editor.png`);
+        await captureSettled(`tmp/${viewport.name}-crop-editor.png`);
       await tap('crop-cancel');
       await settled("s.tool==='select' && !s.crop");
 
-      await tap('toggle-pages');
+      await tap('task-pages');
       await expectPanel('pages');
       await scrollControlTo('select-all', 'pages-scroll');
       await controlBounds('select-all');
       await scrollControlTo(`page-${workspaceRestored.selectedId}`, 'pages-scroll');
-      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-pages-editor.png');
+      if (viewport.name === 'mobile') await captureSettled('tmp/mobile-pages-editor.png');
       await tap(`page-${workspaceRestored.selectedId}`);
       await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
       await documentIntact(`${viewport.name}: page selection`);
 
-      await tap('panel-comments');
+      await tap('task-view');
+      await expectPanel('view');
+      await scrollInspectorTo('view-layout-single');
+      await controlBounds('view-layout-single');
+      await closePanel(true);
+
+      await tap('task-comments');
       await expectPanel('comments');
       await scrollInspectorTo('comments-export');
       await controlBounds('comments-export');
       await recordLayout(`${viewport.name}: comments pane`);
       await tap('toggle-navigation');
-      await page.waitFor(`${workspaceExpression}.navigationOpen`, 15_000);
-      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-navigation-editor.png');
+      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15_000);
+      await selectedNavigation('comments');
+      await recordLayout(`${viewport.name}: navigation replaces the task sheet`);
+      assert(
+        (await workspace()).panel === 'comments' && !(await workspace()).panelVisible,
+        'Opening navigation lost the comment intent or left its sheet visible',
+      );
+      if (viewport.name === 'mobile') await captureSettled('tmp/mobile-navigation-editor.png');
       await page.press('Escape');
-      await page.waitFor(`!${workspaceExpression}.navigationOpen`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 15_000);
       assert((await workspace()).panel === 'comments', 'Escape dismissed two presentation levels');
+      await expectPanel('comments');
       await page.press('Escape');
       await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
 
@@ -917,10 +1186,10 @@ try {
       await controlBounds('save-project');
       await closePanel(true);
 
-      await tap('open-all-tools');
+      await tap('task-tools');
       await expectPanel('tools');
       await scrollInspectorTo('tools-search');
-      if (viewport.name === 'mobile') await page.screenshot('tmp/mobile-all-tools-editor.png');
+      if (viewport.name === 'mobile') await captureSettled('tmp/mobile-all-tools-editor.png');
       await tap('tools-search');
       await page.type('ocr');
       await page.waitFor(
@@ -988,29 +1257,73 @@ try {
     if (viewport.name === 'phone-small' || viewport.name === 'wide-desktop') {
       await navigate('home', touch);
       await page.waitFor(`${workspaceExpression}.destination==='home'`, 15_000);
+      if (!touch) await selectedNavigation('home');
       for (const name of ['empty-import', 'empty-camera', 'open-project', 'home-files']) {
         await scrollControlTo(name, 'home-scroll');
         await controlBounds(name);
       }
       await scrollControlTo('empty-import', 'home-scroll');
-      await page.screenshot(`tmp/${viewport.name}-home-editor.png`);
+      await captureSettled(`tmp/${viewport.name}-home-editor.png`);
       await recordLayout(`${viewport.name}: home`);
       await navigate('files', touch);
       await page.waitFor(`${workspaceExpression}.destination==='files'`, 15_000);
+      if (!touch) await selectedNavigation('files');
       await selectedStorageProvider();
       await scrollFilesTo('storage-save-project');
       await controlBounds('storage-save-project');
-      await page.screenshot(`tmp/${viewport.name}-files-editor.png`);
+      await captureSettled(`tmp/${viewport.name}-files-editor.png`);
       await recordLayout(`${viewport.name}: files`);
+      if (!touch) {
+        const browser = await controlBounds('files-scroll');
+        const details = await controlBounds('files-details-scroll');
+        assert(
+          browser.x + browser.width <= details.x + 1,
+          'Files browsing and contextual actions overlap on a wide viewport',
+        );
+      }
       await navigate('tools', touch);
       await page.waitFor(`${workspaceExpression}.destination==='tools'`, 15_000);
+      if (!touch) await selectedNavigation('tools');
       await scrollControlTo('tools-search', 'tools-scroll');
       await controlBounds('tools-search');
-      await page.screenshot(`tmp/${viewport.name}-tools-editor.png`);
+      await captureSettled(`tmp/${viewport.name}-tools-editor.png`);
+      await recordLayout(`${viewport.name}: all tools`);
+      for (const tool of [
+        'import',
+        'camera',
+        'blank',
+        'project',
+        'edit',
+        'annotate',
+        'comments',
+        'forms',
+        'scan',
+        'ocr',
+        'pages',
+        'view',
+        'export',
+        'sign',
+      ]) {
+        await scrollControlTo(`tool-${tool}`, 'tools-scroll');
+        const target = await controlBounds(`tool-${tool}`);
+        assert(
+          target.width >= 44 && target.height >= 44,
+          `${viewport.name}: catalogue task ${tool} is not reachable at a usable size`,
+        );
+        await accessibleState(`tool-${tool}`, false);
+      }
       await scrollControlTo('tool-export', 'tools-scroll');
       await (touch ? tap : click)('tool-export');
       await expectPanel('export');
       await closePanel(touch);
+      await navigate('settings', touch);
+      await scrollControlTo('settings-appearance', 'settings-scroll');
+      await controlBounds('settings-appearance');
+      await scrollControlTo('settings-experience', 'settings-scroll');
+      await controlBounds('settings-experience');
+      if (!touch) await selectedNavigation('settings');
+      await captureSettled(`tmp/${viewport.name}-settings-editor.png`);
+      await recordLayout(`${viewport.name}: settings`);
     }
     await documentIntact(`${viewport.name}: all routes`);
     await navigate('adjust', touch);
@@ -1029,7 +1342,7 @@ try {
     `${workspaceExpression}.width===1280 && ${workspaceExpression}.height===900`,
     15_000,
   );
-  await click('new-document');
+  await fileCommand('new');
   await settled('s.pages.length===0');
   const originalPdf = await PDFDocument.create();
   const originalPage = originalPdf.addPage([420, 600]);
@@ -1085,12 +1398,13 @@ try {
   );
   await navigate('edit');
   await expectPanel('edit');
-  await click('pdf-inspect-edit');
   const nativeDetails = await settled('s.pdfEditing.loaded && s.pdfEditing.runs.length>0');
   assert(
     nativeDetails.pdfEditing.info.fields.some((field) => field.name === 'customer'),
     'Existing interactive field was not inspected',
   );
+  await click('pdf-inspect-edit');
+  await settled('s.pdfEditing.loaded && s.pdfEditing.runs.length>0');
   await chooseFirst('pdf-text-run');
   await settled("s.pdfEditing.draft.selectedRun!==''");
   await editText('pdf-replacement', 'Reviewed invoice text');
@@ -1113,15 +1427,10 @@ try {
     "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
   );
   await click('undo');
-  await settled('!s.pdfEditing.loaded && s.canRedo');
-  await scrollInspectorTo('pdf-inspect-forms');
-  await click('pdf-inspect-forms');
   await settled(
-    "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Original customer'",
+    "s.canRedo && s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Original customer'",
   );
   await click('redo');
-  await settled('!s.pdfEditing.loaded');
-  await click('pdf-inspect-forms');
   await settled(
     "s.pdfEditing.loaded && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
   );
@@ -1189,7 +1498,7 @@ try {
   } finally {
     await loadingNative.destroy();
   }
-  await click('new-document');
+  await fileCommand('new');
   await settled('s.pages.length===0');
   await scrollControlTo('empty-import', 'home-scroll');
   await pickFile('empty-import', join(downloads, nativeFile));
@@ -1197,7 +1506,6 @@ try {
     "s.pages.length===1 && s.comments.some(annotation=>annotation.contents==='Original PDF review')",
   );
   await navigate('edit');
-  await click('pdf-inspect-edit');
   await settled(
     "s.pdfEditing.loaded && s.pdfEditing.runs.some(run=>run.text==='Reviewed invoice text') && s.pdfEditing.info.fields.find(field=>field.name==='customer')?.value.value==='Ada Lovelace'",
   );
@@ -1208,10 +1516,10 @@ try {
   // Theme tests observe both browser chrome state and the actual native canvas.
   const appearanceExpression = 'JSON.parse(globalThis.pdfStudio.studioAppearance())';
   const nativeIdentity = documentIdentity(await state());
-  await click('panel-view');
-  await expectPanel('view');
-  await scrollInspectorTo('view-appearance');
-  await click('view-appearance');
+  await navigate('settings');
+  await selectedNavigation('settings');
+  await scrollControlTo('settings-appearance', 'settings-scroll');
+  await click('settings-appearance');
   await page.press('Home');
   await page.press('ArrowDown');
   await page.press('Enter');
@@ -1219,9 +1527,11 @@ try {
     `${appearanceExpression}.preference==='light' && document.documentElement.dataset.theme==='light'`,
     15_000,
   );
+  await navigate('document');
+  await closePanel();
   const canvasArea = await controlBounds('document-canvas');
   const backgroundPoint = [Math.floor(canvasArea.x + 8), Math.floor(canvasArea.y + 8)];
-  const lightCapture = await page.screenshot('tmp/native-light-editor.png');
+  const lightCapture = await captureSettled('tmp/native-light-editor.png');
   const lightBackground = lightCapture.pixel(...backgroundPoint).reduce((a, b) => a + b, 0);
   const emulatedDark = await page.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-color-scheme', value: 'dark' }],
@@ -1232,15 +1542,19 @@ try {
     (await page.evaluate(appearanceExpression)).effective === 'light',
     'System appearance overrode explicit Light',
   );
-  await click('view-appearance');
+  await navigate('settings');
+  await scrollControlTo('settings-appearance', 'settings-scroll');
+  await click('settings-appearance');
   await page.press('Home');
   await page.press('Enter');
   await page.waitFor(
     `${appearanceExpression}.preference==='system' && ${appearanceExpression}.effective==='dark' && document.documentElement.dataset.theme==='dark'`,
     15_000,
   );
+  await navigate('document');
+  await closePanel();
   await sleep(180);
-  const darkCapture = await page.screenshot('tmp/native-dark-editor.png');
+  const darkCapture = await captureSettled('tmp/native-dark-editor.png');
   const darkBackground = darkCapture.pixel(...backgroundPoint).reduce((a, b) => a + b, 0);
   assert(
     darkBackground < lightBackground - 150,
@@ -1258,7 +1572,9 @@ try {
     documentIdentity(await state()) === nativeIdentity,
     'Theme switching modified document content or history',
   );
-  await click('view-appearance');
+  await navigate('settings');
+  await scrollControlTo('settings-appearance', 'settings-scroll');
+  await click('settings-appearance');
   await page.press('End');
   await page.press('Enter');
   await page.waitFor(`${appearanceExpression}.preference==='dark'`, 15_000);
@@ -1266,6 +1582,9 @@ try {
     await page.evaluate("localStorage.getItem('pdf-studio-appearance')==='dark'"),
     'Explicit appearance was not persisted',
   );
+  await captureSettled('tmp/native-settings-editor.png');
+  await navigate('document');
+  await closePanel();
   const previousOrigin = await page.evaluate('performance.timeOrigin');
   const reloaded = await page.send('Page.reload', {});
   assert(!reloaded.error, 'Could not reload the isolated workspace');
@@ -1287,7 +1606,6 @@ try {
   );
 
   await navigate('edit');
-  await click('pdf-inspect-edit');
   await settled('s.pdfEditing.loaded');
   for (const viewport of [
     { name: 'native-phone', width: 320, height: 568, touch: true },
@@ -1319,7 +1637,7 @@ try {
       );
       assert(control.height >= 44, `${viewport.name}: ${target} is not a touch-sized control`);
       await recordLayout(`${viewport.name}: ${destination}`);
-      await page.screenshot(`tmp/${viewport.name}-${destination}-editor.png`);
+      await captureSettled(`tmp/${viewport.name}-${destination}-editor.png`);
       if (destination === 'sign') {
         await scrollInspectorTo('signing-connect');
         await accessibleState('signing-connect', true);

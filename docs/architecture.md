@@ -2,7 +2,15 @@
 
 ## Application boundary
 
-`apps/pdf-studio` starts FerroUI's browser platform and installs the WinUI theme. `pdf-studio-ui` renders the toolbar, page rail, viewport, inspector, and adaptive panes using FerroUI controls. A custom document canvas handles images, crop handles, magnification, pan/zoom, and annotation gestures. Standard controls retain the framework's templates and theme behavior.
+`apps/pdf-studio` starts FerroUI's browser platform and installs the WinUI theme.
+`pdf-studio-ui` composes one native application navigation, destination-scoped headers,
+the document toolbar and canvas, and contextual task drawers. Home, Files, All tools,
+Document and Settings share the layout and typography primitives in `design.rs` and
+`widgets.rs`; `workspace.rs` owns adaptive presentation intent independently of document
+history. A custom document canvas handles images, crop handles, magnification, pan/zoom,
+and annotation gestures. Standard controls retain the framework's templates and theme
+behavior. See [fluent-workspace.md](fluent-workspace.md) for the destination/workflow
+contract and [adaptive-workspace.md](adaptive-workspace.md) for responsive policy.
 
 The host installs one command dispatcher for UI commands, keyboard shortcuts, and file inputs. It sends small serializable view snapshots to the UI. Pixel buffers use typed arrays rather than JSON. Snapshot delivery is deferred to avoid reentrant mutations while FerroUI handles input.
 

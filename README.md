@@ -2,15 +2,17 @@
 
 **Scan, edit, annotate, prepare forms, and sign PDFs in a native FerroUI workspace.**
 
-[Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Adaptive workspace](docs/adaptive-workspace.md) · [Architecture](docs/architecture.md)
+[Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Fluent workspace](docs/fluent-workspace.md) · [Architecture](docs/architecture.md)
 
 Pdf Studio is a document creation and review workspace built with **FerroUI**, its **WinUI theme**, and reusable **Rust imaging, document, review, and storage APIs**. The actual editor is rendered by FerroUI; browser adapters provide files, camera capture, persistence, cloud connections, PDF import, and OCR. Image processing and PDF assembly run on the device. Files transfer to cloud storage when you choose a connected provider.
 
-## A guided start and an advanced workspace
+## One Fluent workspace across desktop and mobile
 
-The Home screen offers photo/PDF import, camera scanning, project restoration, Files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode expands the additional scan controls. One native FerroUI NavigationView connects **Home, All tools, Files, and Document**, with task entries for original PDF editing, forms, E-sign, scanning, annotation, OCR, pages, comments, and export. All tools has a searchable catalog of real actions.
+One native FerroUI NavigationView connects **Home, Files, All tools, Document, and Settings**. Wide desktops start with labeled navigation; smaller windows use a compact rail, and phones use an overlay menu. Document tasks are grouped within the Document destination. Home offers a clear open/create/resume workflow, Files puts browsing first, and All tools groups searchable actions into editing/review, page preparation, sharing/signing, and adding/opening content.
 
-The editor keeps its document canvas while navigation and panels adapt to the available width and height. Desktop layouts show one supporting panel at a time: scan/annotation/OCR tools on the left, or pages/comments/export on the right. Phones use **Scan, Annotate, Pages, Comments, and Tools** in a labeled bottom task bar, with bounded bottom or side sheets and 44-pixel command targets. Focus mode hides supporting chrome and restores the previous panel when closed. See the [adaptive workspace](docs/adaptive-workspace.md) for implemented layout rules and validation status.
+Opening a document starts on its canvas. One contextual toolbar contains selection, the active tool, undo/redo, task options, and focus. Every task drawer uses the right side on desktop; compact windows use bounded sheets. Phones have four labeled shortcuts: **Tools, Pages, Comments, and View**. Opening navigation hides an existing sheet until navigation closes, preserving its intent. Home, Files, All tools, and Settings have their own destination headers without document commands. See the [adaptive workspace](docs/adaptive-workspace.md) for exact sizing, focus, and dismissal behavior.
+
+The document-title button opens **Document actions**. **Export PDF** creates a shareable PDF; **Save project** preserves editable sources in a `.pdfstudio` file. Those names are consistent in document actions, Files, and Save & export. **Settings** owns Light/Dark/System appearance and Guided/Advanced scan detail. Control templates, focus visuals, interaction states, and colors come from the built-in WinUI theme; shared layout and typography helpers keep pages and drawers consistent.
 
 ## Document views and contextual drawers
 
@@ -57,11 +59,11 @@ Closing a supporting panel returns its space to the document. Keyboard shortcuts
 
 ## Edit existing PDFs and forms
 
-Open a PDF through **Import files**. A standalone PDF starts with original page size and zero margins, enabling an original-document save path that retains text/vector streams, interactive forms, attachments, bookmarks, unsupported annotations, and unknown catalog data. An unchanged save returns the original bytes. Scan effects, raster redaction, partial/mixed-page assembly, and explicit output layout use the separate export path.
+Open a PDF through **Open files** on Home. Importing while a document is open adds pages; opening a project switches to that project. A standalone PDF starts with original page size and zero margins, enabling an original-document save path that retains text/vector streams, interactive forms, attachments, bookmarks, unsupported annotations, and unknown catalog data. An unchanged save returns the original bytes. Scan effects, raster redaction, partial/mixed-page assembly, and explicit output layout use the separate export path.
 
-**Edit PDF** inspects supported native text runs and replaces their actual PDF content. It also adds Unicode text, inserts/replaces page-local image resources, changes page crop boxes, edits document properties, and adds bookmarks. **Fill & prepare forms** fills text, checkbox, radio, and choice fields and creates text/multiline/checkbox fields with native appearances. Native content edits become immutable source revisions inside the same project undo history. Unsupported text encodings are reported instead of being silently rewritten.
+**Edit PDF** and **Fill & prepare forms** load available PDF details automatically when opened. Edit PDF replaces supported native text runs, adds Unicode text, inserts/replaces page-local image resources, changes page crop boxes, edits document properties, and adds bookmarks. Forms fills text, checkbox, radio, and choice fields and creates text/multiline/checkbox fields with native appearances. Native content edits become immutable source revisions inside the same project undo history. Unsupported text encodings are reported instead of being silently rewritten. Failed inspection remains visible for an explicit retry rather than repeating requests.
 
-Light, Dark, and System appearance are available in Home and View settings. The preference persists; System follows operating-system changes while the app is open. Native controls, workspace surfaces, the document canvas surround, and the loading screen follow the same theme.
+Light, Dark, and System appearance are available in **Settings**. The preference persists; System follows operating-system changes while the app is open. Native controls, workspace surfaces, the document canvas surround, and the loading screen follow the same theme.
 
 ## Signing and DocuSign
 

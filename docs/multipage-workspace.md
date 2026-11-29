@@ -2,7 +2,8 @@
 
 Pdf Studio keeps one retained FerroUI `DocumentCanvas` for both document viewing and
 annotation editing. The **View** button beside the page counter opens display settings;
-the same drawer contains fit, zoom, pan, appearance and focus controls.
+the same drawer contains fit, zoom, pan, original comparison and focus controls. Application
+appearance and the Guided/Advanced scan preference live in **Settings**.
 
 ## Document display
 
@@ -16,8 +17,9 @@ the same drawer contains fit, zoom, pan, appearance and focus controls.
 The page bar provides previous/next actions, the current page and total, and the View
 entry point. Wider document surfaces also expose zoom controls directly. When the viewport
 is shorter than 500 logical pixels, the extra page bar is hidden to preserve editing space;
-View settings remain available through the document menu on phones and the utility rail on
-desktop. The View drawer provides **Go to page**, **Fit page** and **Fit width**. Page Up/Down and
+View settings remain available through the document title's actions and document navigation,
+and through **View** on the phone task bar. The View drawer provides **Go to page**, **Fit page**
+and **Fit width**. Page Up/Down and
 Home/End navigate pages while the canvas owns keyboard focus. Navigation retains zoom;
 view choices never write document history or change PDF objects.
 
@@ -29,12 +31,18 @@ comparison temporarily use the single-page surface and restore the chosen layout
 
 ## Contextual drawers
 
-One supporting panel remains visible at a time. Scan, annotation, native editing, form and
-signing tools occupy the task side; page organization, comments and View occupy the other
-side on desktop. **Expand drawer** provides additional form and review space without adding
+One supporting panel remains visible at a time. All document tasks share the right-hand
+desktop drawer: scan, annotation, native editing, forms, signing, page organization, comments,
+export and View. **Expand drawer** provides additional form and review space without adding
 another permanent panel. A docked expanded drawer retains at least 360 logical pixels for
-the document. On compact layouts, expansion uses the available sheet height. Close, Escape
-and focus mode retain the existing one-layer dismissal rules.
+the document. Compact layouts use a bounded bottom or side sheet; expansion uses the available
+sheet height. Close, Escape and focus mode retain the existing one-layer dismissal rules.
+
+The application navigation contains Home, Files, All tools, Document and Settings. Document
+task groups and editing/page controls are shown in Document; the other destinations have
+their own page layouts. On phones, **Tools, Pages, Comments and View** provide the document's
+four bottom shortcuts. There is no separate desktop utility rail. The [Fluent workspace](fluent-workspace.md)
+describes how these destinations and drawers fit together.
 
 The page counter, navigation, view choices and drawer controls use standard WinUI templates.
 The document background and selection border follow theme resources. The paper and PDF

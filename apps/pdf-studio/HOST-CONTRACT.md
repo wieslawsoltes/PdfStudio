@@ -25,7 +25,9 @@ viewport lifecycle, and validation scope.
 | `studioSetViewport(width, height)`                        | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                                                  |
 | `studioResize(width)`                                     | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                                           |
 | `studioDismiss()`                                         | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                                       |
-| `studioWorkspaceState()`                                  | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationOpen`, `focus`, `expandedPanel`, `pageLayout`, and `showCover`. |
+| `studioWorkspaceState()`                                  | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationPresentation`, `navigationWidth`, `navigationOpen`, `navigationOverlayOpen`, `focus`, `expandedPanel`, `pageLayout`, and `showCover`. |
+| `studioSetAppearance(preference, systemDark)` | Apply the native appearance state. `preference` is `system`, `light`, or `dark`; `systemDark` is the browser-resolved system preference. The host appearance adapter calls this before and after native initialization. |
+| `studioAppearance()` | Read a JSON string containing `preference`, `effective` (`light` or `dark`), and `systemDark`. This is separate from document snapshots and history. |
 | `studioState()`                                           | Read the current native UI snapshot as a JSON string.                                                                                                                                                                                                |
 | `studioLayout()`                                          | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`.                    |
 | `studioImageBounds()`                                     | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                                                 |
@@ -36,6 +38,83 @@ The command receiver is `globalThis.pdfStudioHost.dispatch(command)`, accepting 
 object or serialized JSON. Native controls send serialized JSON. The host also exposes
 `snapshot()`, returning the serializable view snapshot directly as an object, and the
 provider-neutral `storage` API described in [storage.md](../../docs/storage.md).
+
+### Workspace navigation and presentation
+
+Navigation is native presentation state. `studioWorkspaceState()` describes it; these fields
+are not writable document fields for `studioSetState`, and route names are not host commands.
+The global destination keys are:
+
+| Destination | Native navigation ID | Purpose |
+| --- | --- | --- |
+| `home` | `nav-home` | Open, create, scan, restore, or resume a document. |
+| `files` | `nav-files` | Browse this browser or a connected storage location. |
+| `tools` | `nav-tools` | Search the complete task catalog. Choosing a document task opens Document. |
+| `document` | `nav-document` | The retained document canvas and contextual task drawer. |
+| `settings` | `nav-settings` | Application appearance, scan-tool detail, and workspace guidance. Settings is a native navigation footer item. |
+
+Document navigation groups are visible only in the Document destination. Their keys are
+`edit`, `annotate`, `comments`, `forms`, `sign`, `adjust`, `ocr`, `pages`, `view`, and `export`;
+the native IDs are `nav-` followed by the key. `task` retains the active editing task.
+`panel` retains optional drawer intent, including `tools` and `document` for the task catalog
+and document-actions drawer. It can remain non-null while the drawer is temporarily hidden.
+Use `panelVisible` and `panelPresentation` to determine the current presentation. Docked
+drawers use `right`; temporary drawers use `side-sheet` or `bottom-sheet`; a hidden drawer
+reports `none`. All tasks share the same drawer side and one retained canvas.
+
+| Navigation diagnostic | Meaning |
+| --- | --- |
+| `navigationPresentation` | `expanded` for pinned labeled navigation, `compact` for a compact rail, `overlay` for phone navigation, or `hidden` during focus mode. |
+| `navigationWidth` | Space allocated beside the content: 224 CSS pixels when expanded, 56 when compact, and 0 for overlay/hidden. An open transient menu does not add to this value. |
+| `navigationOpen` | Effective open state: true for either pinned expanded navigation or an open transient menu. |
+| `navigationOverlayOpen` | True only while transient navigation covers the workspace. Use this field when checking modal input ownership. |
+
+Wide windows (at least 1280 CSS pixels) initially use labeled navigation. The header toggle
+switches the wide-desktop compact preference independently of transient menu state. Medium
+windows use the compact rail. Phone layouts (width below 640 CSS pixels, or height below 500
+with width below 1000) use an overlay. Resizing changes presentation without changing
+document history, task intent, or the retained canvas.
+
+Opening transient navigation temporarily hides the task drawer and mobile taskbar. Drawer
+intent and the selected navigation item remain stable; dismissing the menu restores the
+drawer. For example, these diagnostic fields can describe an open compact-rail menu over
+an existing Comments task:
+
+```json
+{
+  "destination": "document",
+  "task": "edit",
+  "panel": "comments",
+  "panelVisible": false,
+  "panelPresentation": "none",
+  "navigationPresentation": "compact",
+  "navigationWidth": 56,
+  "navigationOpen": true,
+  "navigationOverlayOpen": true
+}
+```
+
+The mobile taskbar uses `task-tools`, `task-pages`, `task-comments`, and `task-view`.
+The document header's `document-actions` button exposes rename (`document-name`),
+`document-new`, `document-open`, `document-import`, `document-camera`, `document-save`, and
+`document-export`. `document-title` is a read-only title element, not a TextBox. Native file-opening
+actions and opening a project through Files return to the document canvas with the drawer
+closed. Global destinations do not show document-header actions or the export command. While drawing,
+`active-tool` exposes the current annotation tool through its accessible name and opens its
+options; the selected tool remains authoritative in the host snapshot.
+
+Settings owns `settings-appearance` and `settings-experience`. They send the existing
+`appearance` and `ui-mode` host commands; the View drawer is limited to document display and
+navigation. To change user appearance, dispatch `{type:"appearance", value:"dark"}` (or
+`light`/`system`) through the host so the browser adapter updates persistence, CSS, and native
+controls together. Calling `studioSetAppearance` directly updates the native runtime only.
+
+Entering a visible Edit PDF or Forms drawer lazily requests `pdf-inspect` when an original
+PDF source is available and the host is idle. The request is guarded by immutable source
+identity and page index. A failed request does not repeat on render or merely reopening the
+drawer; the visible Refresh action explicitly retries. A new source revision, page selection,
+or history transition can initiate a new request. Hidden drawers and global destinations do
+not initiate inspection, and late results remain subject to the host's source/epoch checks.
 
 ### Viewport and coordinate ownership
 
@@ -96,7 +175,8 @@ Escape is routed through native controls first. TextBox editing and an open Comb
 dropdown retain their own handling. DocumentCanvas and the shell root handle an unconsumed
 Escape outside text editing: dismiss one visible workspace level, then cancel camera,
 crop, or shape creation, or clear selection when no workspace layer remains. A panel
-hidden by an active operation is not a dismissal target.
+hidden by an active operation or navigation overlay is not a dismissal target. Pinned expanded
+navigation is not dismissible: `navigationOpen:true` alone does not mean Escape should close it.
 
 The browser key listener returns when `event.defaultPrevented` is true to avoid repeating
 native handling. For unprevented Escape outside editing, its fallback calls
@@ -119,6 +199,7 @@ All commands carry `type`. These have no additional fields: `new-document`, `imp
 | `move-page`                                 | `direction`: -1 or +1                                                                                                                                                                                                                                                     |
 | `rotate`                                    | `degrees`: 90                                                                                                                                                                                                                                                             |
 | `tool`                                      | `tool`: `select`, `pan`, `crop`, or an annotation kind listed below                                                                                                                                                                                                       |
+| `appearance` | `value`: `system`, `light`, or `dark`; a persistent application preference outside document history. |
 | `ui-mode`                                   | `value`: `guided` or `advanced`                                                                                                                                                                                                                                           |
 | `zoom`                                      | `value`: fit-relative factor, 0.25–8                                                                                                                                                                                                                                      |
 | `page-layout`                               | `value`: `single`, `continuous`, `facing`, or `grid`; persisted separately from document history.                                                                                                                                                                         |
