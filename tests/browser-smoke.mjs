@@ -46,6 +46,17 @@ try {
 
   const state = () => page.evaluate(stateExpression);
   const workspace = () => page.evaluate(workspaceExpression);
+  const documentIdentity = (snapshot) =>
+    JSON.stringify({
+      title: snapshot.title,
+      pages: snapshot.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
+      selectedId: snapshot.selectedId,
+      annotations: snapshot.annotations,
+      comments: snapshot.comments,
+      adjustments: snapshot.adjustments,
+      cropAspect: snapshot.cropAspect,
+      export: snapshot.export,
+    });
   async function settled(predicate = 'true', timeout = 60_000) {
     await page.waitFor(
       `(()=>{const s=${stateExpression};return !s.busy && (${predicate});})()`,
@@ -489,17 +500,25 @@ try {
   );
   console.log('ok  browser Files workspace saves and reopens complete editable projects');
 
+  const beforeSameProject = documentIdentity(await state());
+  await navigate('files');
+  await scrollFilesTo(`storage-item-${workspaceItem.id}`);
+  await click(`storage-item-${workspaceItem.id}`);
+  await scrollFilesTo('storage-open-selected');
+  await click('storage-open-selected');
+  await settled(
+    `s.pages.length===2 && s.selectedId===${JSON.stringify(workspaceRestored.selectedId)}`,
+  );
+  await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+  assert(
+    documentIdentity(await state()) === beforeSameProject,
+    'Reopening the currently loaded project changed document content or identities',
+  );
+  console.log('ok  opening the same saved project returns from Files to its unchanged document');
+
   // Preserve the exported/reopened document while exercising the actual shell at
   // each width and height. Short height is an explicit viewport case, not a claim
   // that desktop Chromium reproduces a particular phone's virtual keyboard.
-  const documentIdentity = (snapshot) =>
-    JSON.stringify({
-      pages: snapshot.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
-      selectedId: snapshot.selectedId,
-      annotations: snapshot.annotations,
-      comments: snapshot.comments,
-      preset: snapshot.adjustments.preset,
-    });
   const retainedDocument = documentIdentity(await state());
   async function documentIntact(label) {
     assert(
