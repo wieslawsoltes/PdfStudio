@@ -15,7 +15,7 @@ pub fn pane(state: &UiSnapshot, phone: bool) -> Element {
         let id=page.id.clone();let select_id=id.clone();let checked_id=id.clone();
         let current=state.selected_id.as_deref()==Some(&id);
         let source=crate::thumbnail(&id);
-        let thumbnail=rsx! {Border{background:"White",width:if phone{74.0}else{124.0},height:if phone{88.0}else{144.0},corner_radius:3.0,
+        let thumbnail=rsx! {Border{background:"White",width:if phone{64.0}else{124.0},height:if phone{72.0}else{144.0},corner_radius:3.0,
             Grid{
                 TextBlock{is_visible:source.is_none(),text:format!("{}",index+1),font_size:24.0,
                     horizontal_alignment:HorizontalAlignment::Center,vertical_alignment:VerticalAlignment::Center}
@@ -27,7 +27,7 @@ pub fn pane(state: &UiSnapshot, phone: bool) -> Element {
             .class(if current{"accent"}else{""}).horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
             .on_click(move |_|dispatch(json!({"type":"select-page","id":select_id})))
-            .child(rsx!{Grid{column_definitions:if phone{"74,*"}else{"*"},row_definitions:if phone{"*"}else{"Auto,Auto"},
+            .child(rsx!{Grid{column_definitions:if phone{"64,*"}else{"*"},row_definitions:if phone{"*"}else{"Auto,Auto"},
                 Border{horizontal_alignment:HorizontalAlignment::Center,{thumbnail}}
                 StackPanel{Grid.column:if phone{1}else{0},Grid.row:if phone{0}else{1},spacing:4.0,
                     margin:if phone{(12.0,0.0,0.0,0.0)}else{(0.0,10.0,0.0,0.0)},vertical_alignment:VerticalAlignment::Center,
