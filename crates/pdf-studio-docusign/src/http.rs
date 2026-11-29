@@ -66,6 +66,8 @@ impl HttpRequest {
     }
     pub fn bearer(mut self, token: &AccessToken) -> Self {
         self.headers
+            .retain(|name, _| !name.eq_ignore_ascii_case("Authorization"));
+        self.headers
             .insert("Authorization".into(), format!("Bearer {}", token.expose()));
         self
     }

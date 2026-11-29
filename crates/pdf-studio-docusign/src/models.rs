@@ -38,6 +38,21 @@ fn draft_status() -> String {
 }
 impl EnvelopeDefinition {
     pub fn validate(&self) -> Result<()> {
+        reject_collisions(
+            &self.extra,
+            &[
+                "emailSubject",
+                "emailBlurb",
+                "documents",
+                "recipients",
+                "status",
+                "templateId",
+                "templateRoles",
+                "compositeTemplates",
+                "notification",
+                "transactionId",
+            ],
+        )?;
         if self.email_subject.trim().is_empty() || self.email_subject.chars().count() > 100 {
             return Err(invalid("Envelope subject must contain 1–100 characters"));
         }
@@ -51,6 +66,10 @@ impl EnvelopeDefinition {
         }
         let mut ids = BTreeSet::new();
         for document in &self.documents {
+            reject_collisions(
+                &document.extra,
+                &["documentId", "name", "fileExtension", "documentBase64"],
+            )?;
             if document.document_id.is_empty()
                 || !ids.insert(&document.document_id)
                 || document.name.trim().is_empty()
@@ -63,6 +82,9 @@ impl EnvelopeDefinition {
         }
         if let Some(recipients) = &self.recipients {
             recipients.validate()?;
+        }
+        for role in &self.template_roles {
+            reject_collisions(&role.extra, &["roleName", "name", "email"])?;
         }
         // Drafts may intentionally omit recipients: sender view can add them later.
         Ok(())
@@ -124,10 +146,11 @@ impl EnvelopeDefinition {
                         y_offset,
                     } => {
                         tab["anchorString"] = json!(text);
-                        tab["anchorUnits"] = json!("pixels");
-                        // DocuSign's legacy anchor "pixels" are 72 dpi PDF points.
-                        tab["anchorXOffset"] = json!(x_offset.to_string());
-                        tab["anchorYOffset"] = json!(y_offset.to_string());
+                        // Explicit physical units avoid anchor drift with document DPI.
+                        // https://developers.docusign.com/docs/esign-rest-api/esign101/concepts/tabs/auto-place
+                        tab["anchorUnits"] = json!("inches");
+                        tab["anchorXOffset"] = json!((x_offset / 72.0).to_string());
+                        tab["anchorYOffset"] = json!((y_offset / 72.0).to_string());
                         tab["anchorIgnoreIfNotPresent"] = json!("false");
                     }
                 }
@@ -190,6 +213,10 @@ pub struct Recipients {
 }
 impl Recipients {
     pub fn validate(&self) -> Result<()> {
+        reject_collisions(
+            &self.extra,
+            &["signers", "carbonCopies", "certifiedDeliveries"],
+        )?;
         let mut ids = BTreeSet::new();
         for recipient in self
             .signers
@@ -197,6 +224,19 @@ impl Recipients {
             .chain(&self.carbon_copies)
             .chain(&self.certified_deliveries)
         {
+            reject_collisions(
+                &recipient.extra,
+                &[
+                    "recipientId",
+                    "name",
+                    "email",
+                    "routingOrder",
+                    "clientUserId",
+                    "tabs",
+                    "accessCode",
+                    "identityVerification",
+                ],
+            )?;
             if recipient.name.trim().is_empty()
                 || !pdf_studio_signing::valid_email(&recipient.email)
                 || recipient.recipient_id.is_empty()
@@ -310,6 +350,16 @@ pub struct RecipientViewRequest {
 }
 impl RecipientViewRequest {
     pub fn validate(&self) -> Result<()> {
+        reject_collisions(
+            &self.extra,
+            &[
+                "returnUrl",
+                "userName",
+                "email",
+                "clientUserId",
+                "authenticationMethod",
+            ],
+        )?;
         crate::api::validate_return_url(&self.return_url)?;
         if self.user_name.trim().is_empty()
             || !pdf_studio_signing::valid_email(&self.email)
@@ -338,4 +388,13 @@ pub struct EnvelopeSummary {
 #[serde(rename_all = "camelCase")]
 pub struct ViewUrl {
     pub url: String,
+}
+
+fn reject_collisions(extra: &Extensions, reserved: &[&str]) -> Result<()> {
+    if let Some(name) = reserved.iter().find(|name| extra.contains_key(**name)) {
+        return Err(invalid(format!(
+            "Provider extension may not override typed property {name}"
+        )));
+    }
+    Ok(())
 }

@@ -240,6 +240,7 @@ impl DocuSignApi {
         id: &str,
         recipients: &crate::Recipients,
     ) -> Result<HttpRequest> {
+        recipients.validate()?;
         self.operation("Recipients_PutRecipients", envelope(id).body(recipients)?)
     }
     pub fn recipient_tabs(&self, id: &str, recipient: &str) -> Result<HttpRequest> {

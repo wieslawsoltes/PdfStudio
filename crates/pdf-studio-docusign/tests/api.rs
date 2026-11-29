@@ -122,6 +122,67 @@ fn planner_rejects_untrusted_destinations_and_encodes_path_segments() {
         .is_err());
 }
 
+#[test]
+fn extension_fields_cannot_override_draft_status_or_recipient_identity() {
+    let api = DocuSignApi::new("https://demo.docusign.net", "account").unwrap();
+    let mut draft: EnvelopeDefinition =
+        serde_json::from_value(json!({"emailSubject":"Review","templateId":"template"})).unwrap();
+    draft.extra.insert("status".into(), json!("sent"));
+    assert!(api.create_draft(&draft).is_err());
+    let mut recipients: Recipients = serde_json::from_value(json!({"signers":[{"recipientId":"1","name":"Intended signer","email":"signer@example.test","routingOrder":"1"}]})).unwrap();
+    recipients.signers[0]
+        .extra
+        .insert("email".into(), json!("other@example.test"));
+    assert!(recipients.validate().is_err());
+    assert!(api.update_recipients("envelope", &recipients).is_err());
+}
+
+#[test]
+fn neutral_workflow_maps_anchor_points_to_explicit_physical_units() {
+    use pdf_studio_signing::*;
+    let mut workflow = SigningWorkflow {
+        subject: "Review".into(),
+        message: String::new(),
+        documents: vec![SigningDocument {
+            id: "1".into(),
+            name: "Contract.pdf".into(),
+            mime_type: "application/pdf".into(),
+            bytes: b"%PDF-1.7\nfixture".to_vec(),
+        }],
+        recipients: vec![SigningRecipient {
+            id: "1".into(),
+            name: "Signer".into(),
+            email: "signer@example.test".into(),
+            role: RecipientRole::Signer,
+            routing_order: 1,
+            client_user_id: None,
+            fields: vec![SigningField {
+                document_id: "1".into(),
+                kind: SigningFieldKind::Signature,
+                label: "approval".into(),
+                required: true,
+                value: None,
+                placement: FieldPlacement::Anchor {
+                    text: "/sign-here/".into(),
+                    x_offset: 72.0,
+                    y_offset: -18.0,
+                },
+            }],
+        }],
+    };
+    let envelope = EnvelopeDefinition::from_workflow(&workflow).unwrap();
+    let tab = &envelope.recipients.as_ref().unwrap().signers[0]
+        .tabs
+        .as_ref()
+        .unwrap()
+        .0["signHereTabs"][0];
+    assert_eq!(tab["anchorUnits"], "inches");
+    assert_eq!(tab["anchorXOffset"], "1");
+    assert_eq!(tab["anchorYOffset"], "-0.25");
+    workflow.recipients[0].fields[0].document_id = "unknown".into();
+    assert!(EnvelopeDefinition::from_workflow(&workflow).is_err());
+}
+
 struct FixtureTransport {
     requests: RefCell<Vec<HttpRequest>>,
     status: u16,

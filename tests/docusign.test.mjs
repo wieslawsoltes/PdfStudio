@@ -1,7 +1,7 @@
-import test from 'node:test';
+import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
-import { setImmediate } from 'node:timers/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   DocuSignClient,
   DOCUSIGN_API,
@@ -31,6 +31,11 @@ const user = {
     },
   ],
 };
+const activeClients = new Set();
+afterEach(() => {
+  for (const client of activeClients) client.disconnect();
+  activeClients.clear();
+});
 function harness(responses = []) {
   const listeners = new Set(),
     calls = [],
@@ -77,8 +82,17 @@ function harness(responses = []) {
     },
   });
   client.configure({ clientId: 'public-integration-key', environment: 'demo' });
+  activeClients.add(client);
+  const connect = client.connect.bind(client);
+  client.connect = (options) => {
+    const pending = connect(options);
+    // Cleanup after a failed setup assertion must not cause an unhandled rejection.
+    pending.catch(() => {});
+    return pending;
+  };
   const callback = async (extra = {}) => {
-    for (let i = 0; i < 100 && popup.location.href === 'about:blank'; i++) await setImmediate();
+    const deadline = Date.now() + 5000;
+    while (popup.location.href === 'about:blank' && Date.now() < deadline) await delay(10);
     const url = new URL(popup.location.href);
     assert.equal(url.origin, 'https://account-d.docusign.com');
     await Promise.all(

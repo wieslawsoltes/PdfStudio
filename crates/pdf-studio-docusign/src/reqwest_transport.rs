@@ -13,6 +13,7 @@ impl ReqwestTransport {
             client: reqwest::Client::builder()
                 .https_only(true)
                 .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
                 .timeout(timeout)
                 .build()
                 .map_err(|_| Error::Network("Could not create DocuSign HTTPS transport".into()))?,

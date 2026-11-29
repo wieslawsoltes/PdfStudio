@@ -42,6 +42,7 @@ export class DocuSignError extends Error {
     super(message, details.cause ? { cause: details.cause } : undefined);
     this.name = 'DocuSignError';
     this.code = code;
+    this.kind = code;
     Object.assign(this, details);
   }
 }
@@ -153,7 +154,9 @@ export function planDocuSignOperation(
   { path = {}, query = {}, body, contentType, headers = {} } = {},
 ) {
   const base = validateDocuSignBaseUri(baseUri);
-  const operation = catalog.operations[operationId];
+  const operation = Object.hasOwn(catalog.operations, operationId)
+    ? catalog.operations[operationId]
+    : null;
   if (!operation) throw invalid(`Unknown DocuSign operation: ${operationId}`);
   const parameters = { accountId, ...path };
   let route = operation.path;
@@ -555,7 +558,7 @@ export class DocuSignClient {
     if (
       !tokenValid(data.access_token) ||
       data.token_type?.toLowerCase() !== 'bearer' ||
-      !Number.isFinite(seconds) ||
+      !Number.isSafeInteger(seconds) ||
       seconds <= 0
     )
       throw new DocuSignError('auth_failed', 'DocuSign returned an invalid token or expiration.');
@@ -743,7 +746,12 @@ export class DocuSignClient {
     operationId,
     { path = {}, query = {}, body, contentType, headers, responseType = 'json', signal } = {},
   ) {
+    if (!['json', 'bytes'].includes(responseType))
+      throw invalid('Choose a JSON or binary API response.');
+    const generation = this.#generation,
+      accountId = this.#accountId;
     const token = await this.#token(signal);
+    if (generation !== this.#generation || accountId !== this.#accountId) throw cancelled();
     const account = this.#accounts.find((item) => item.accountId === this.#accountId);
     if (!account)
       throw new DocuSignError('no_account', 'Select a DocuSign account before using the API.');
@@ -760,7 +768,9 @@ export class DocuSignClient {
       body: request.body,
       signal,
     });
-    return this.#decode(response, responseType);
+    const data = await this.#decode(response, responseType);
+    if (generation !== this.#generation || accountId !== this.#accountId) throw cancelled();
+    return data;
   }
   listEnvelopes({
     fromDate = new Date(this.now() - 30 * 86400000).toISOString(),

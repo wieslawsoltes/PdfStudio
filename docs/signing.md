@@ -1,0 +1,131 @@
+# Signing architecture and integration
+
+Pdf Studio has two distinct signing paths: DocuSign eSignature workflows and local PDF detached-CMS preparation. A drawn or typed signature annotation remains a visual annotation; the certificate path adds an actual `/Sig` field and `/ByteRange`.
+
+## Reusable packages
+
+| Package                                  | Responsibility                                                                                                                                                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pdf-studio-signing`                     | Provider-neutral documents, recipients, routing and field placement; workflow validation; incremental PDF signature preparation and completion.                                                                                 |
+| `pdf-studio-docusign`                    | Public OAuth/PKCE request planning, account endpoint validation, typed common workflows, injectable asynchronous transport, optional native reqwest transport, complete generated eSignature v2.1 operation and schema catalog. |
+| `web/lib/docusign.js`                    | Browser public-client OAuth, memory-only token lifecycle, account discovery/selection, request execution and typed workflow helpers. Accepts injected fetch, Web Crypto, window, clock, and public-settings storage.            |
+| `web/lib/signing-workspace.js`           | Current-document export, account/envelope navigation, recipient review, explicit draft/send actions, and PDF/certificate downloads.                                                                                             |
+| `PdfSigningSession` in `pdf-studio-wasm` | Worker-owned local signing reservation; typed-array digest, prepared bytes and completion; bounded inputs and cancellation.                                                                                                     |
+
+## DocuSign setup
+
+Register an integration key as a **public client** using Authorization Code Grant with PKCE. Register the deployed application's `oauth-callback.html` as a redirect URI, enable CORS for OAuth calls, and register the application origin for API CORS. The browser requests the `signature cors` scopes. Demo and production use different OAuth hosts; the eSignature API base URI is always discovered from authenticated UserInfo rather than guessed from the deployment region.
+
+The app's connection settings accept the public integration key and demo/production environment. The optional reusable-client `redirectUri` must use the app's origin. No client secret, RSA private key, or JWT impersonation credential belongs in the static Pages application. OAuth state, PKCE verifier, access token and refresh token remain in the client instance's private memory. Only public connection settings are saved. The callback verifies state, origin and popup identity, and consumes state before exchanging the authorization code. Disconnect/reconfiguration prevents late in-flight results from restoring a prior session.
+
+Token expiry comes from the provider's `expires_in`. Expiring sessions can refresh with the in-memory refresh token; refresh failure requires another interactive connection. The client does not persist a refresh token or assume it has an unlimited lifetime. Account selection only permits accounts returned by the current sign-in. Bearer requests use HTTPS DocuSign endpoints with redirects disabled.
+
+Official setup references:
+
+- [Public Authorization Code Grant](https://developers.docusign.com/platform/auth/public-authcode-get-token)
+- [Configure an integration application](https://developers.docusign.com/platform/configure-app)
+- [Embedded signing from a CORS-enabled browser app](https://developers.docusign.com/docs/esign-rest-api/how-to/request-signature-in-cors-app-embedded)
+- [Remote signing from a CORS-enabled browser app](https://developers.docusign.com/docs/esign-rest-api/how-to/request-signature-email-browser-cors)
+
+## Browser application flow
+
+1. Configure and connect a DocuSign account.
+2. Enter the envelope subject and initial recipient, then create a **draft** from the current exported PDF. `createDraft` always forces `status: "created"`, including when its caller passes a different status.
+3. Open DocuSign's sender view to position signing fields and configure additional recipients or account-specific options. Sender view is a separate DocuSign window, with the editor kept intact.
+4. Refresh/review the selected envelope. The app displays the current subject, recipient names, email addresses, roles and routing order. Explicit sending requires a review acknowledgement tied to that selected account/envelope data.
+5. Immediately before sending, the workspace retrieves the envelope and recipients again. A status other than `created`, changed subject, changed recipient identity/routing/delivery mode, changed account, or changed selection invalidates the action. The provider remains authoritative; this client-side recheck is not a server-side transaction lock.
+6. Refresh status or download the combined envelope PDF and completion certificate. Resend and void are separate user actions; void requires a reason.
+
+Draft construction and request planning perform no network activity. Creating a remote draft, sending, resending, voiding, opening an embedded recipient experience, and retrieving documents each require an explicit client method call. The implementation and tests never contact recipients or use a live account.
+
+## API coverage and extension points
+
+The official eSignature specification is pinned to commit `858a3ae59b0edbc8beea4fa3a6d7fe803833dd68`, with source SHA-256 `77f1998c313d69701eca52cb80e860c2a4b7e97bdceea11fd0427f9405f06c2e`. The generated catalog contains **414 operations and 619 schemas**. Every declared operation is exercised by deterministic request-planning tests, including service discovery endpoints outside `/v2.1/accounts`.
+
+`DocuSignApi::operation` and browser `invoke(operationId, input)` cover the entire pinned **eSignature v2.1** API surface. Parameters and request/response schemas remain available for client tooling. Typed convenience methods cover envelope drafts/status/send/void/resend, recipients and tabs, templates, sender/correction/recipient views, documents, completion certificates, audit events, form data, reminders and expiry. Generic invocation provides the rest of the catalog, including bulk sending, account configuration, custom tabs, folders, document generation, locks, sharing, responsive signing and other eSignature operations. Binary and multipart operations accept explicit raw bodies/content types; the browser also accepts `FormData`.
+
+Rust models preserve unknown provider fields through extension maps. Extension maps may not replace the same model's typed properties, so an extension cannot bypass draft-only creation or replace an already validated recipient identity. The catalog is metadata for planning and tooling; it does not claim complete local JSON-schema validation of every service business rule. Provider validation errors and trace IDs are returned to the caller. Rate-limit responses retain `Retry-After`. Writes are not automatically retried.
+
+This is complete routing coverage for the pinned eSignature API, **not** a claim that every DocuSign product or paid account entitlement is available. IAM, CLM, Navigator, Maestro, Rooms and other APIs have separate specifications. Advanced identity verification, qualified signatures, payments, notary and bulk-send availability depends on the connected account and integration's permissions. `DOCUSIGN_CAPABILITIES` deliberately reports account entitlements as unverified until the service establishes them. The app cannot supply a user's commercial account privileges or complete a production integration's provider approval process.
+
+Regenerate from the exact official source:
+
+```sh
+python scripts/generate-docusign-api.py /path/to/esignature.rest.swagger-v2.1.json
+```
+
+The generator rejects a digest mismatch. The source is MIT licensed; its notice is retained at `crates/pdf-studio-docusign/api/LICENSE-DOCUSIGN`.
+
+- [Official OpenAPI repository](https://github.com/docusign/OpenAPI-Specifications)
+- [Pinned eSignature v2.1 specification](https://github.com/docusign/OpenAPI-Specifications/blob/858a3ae59b0edbc8beea4fa3a6d7fe803833dd68/esignature.rest.swagger-v2.1.json)
+- [Generating custom tooling from official OpenAPI files](https://developers.docusign.com/tools/openapi-files)
+- [Fixed field positioning in PDF points](https://developers.docusign.com/docs/esign-rest-api/esign101/concepts/tabs/fixed)
+- [Anchor field placement and physical offset units](https://developers.docusign.com/docs/esign-rest-api/esign101/concepts/tabs/auto-place)
+
+### Browser API example
+
+```js
+import { DocuSignClient, envelopeFromPdf } from './lib/docusign.js';
+
+const signing = new DocuSignClient({ onChange: renderSigningState });
+signing.configure({ clientId: publicIntegrationKey, environment: 'demo' });
+// Call directly in the user's Connect button handler to retain popup activation.
+await signing.connect();
+
+const definition = envelopeFromPdf({
+  bytes: exportedPdfBytes,
+  name: 'Agreement.pdf',
+  subject: 'Agreement for review',
+  recipients: [{ name: 'Example Signer', email: 'signer@example.test' }],
+});
+const draft = await signing.createDraft(definition);
+const recipients = await signing.listRecipients(draft.envelopeId);
+// A separate explicit send action, after review, calls signing.sendDraft(id).
+
+const result = await signing.downloadDocument(draft.envelopeId, 'combined');
+// result: { bytes: Uint8Array, contentType: string, filename: string }
+
+const audit = await signing.invoke('AuditEvents_GetAuditEvents', {
+  path: { envelopeId: draft.envelopeId },
+});
+```
+
+Use an authenticated `clientUserId` and matching recipient identity for embedded signing. Obtaining a recipient view URL does not itself authenticate the recipient in the host application. The adapter returns the validated DocuSign URL; the application controls when and how to present it.
+
+## Local detached-CMS PDF signing
+
+`prepare_pdf_signature(original_bytes, options)` uses an incremental PDF revision. The full original byte sequence remains an identical prefix of the prepared document. It adds an AcroForm signature widget, `/Sig`, `/Filter /Adobe.PPKLite`, `/SubFilter /adbe.pkcs7.detached`, fixed-width `/ByteRange`, and a zero-filled hexadecimal `/Contents` reservation. It preserves existing form fields and sets the append-only/signature flags.
+
+The prepared object provides two signed byte slices and their SHA-256 digest. Your external certificate signer must construct detached DER CMS ContentInfo/SignedData over exactly those slices (or their SHA-256 digest, according to that signer's API). CMS signed attributes, certificate chain and signature algorithm are the external signer's responsibility. `complete(cms)` checks container framing/capacity and embeds CMS without changing file length, offsets, or bytes outside `/Contents`.
+
+The default CMS capacity is 32 KiB, configurable from 1 KiB to 1 MiB. An oversized CMS requires a new reservation and a new signature; it cannot be inserted by growing the existing range. Signature names must be unique. The browser bridge accepts PDF inputs up to 128 MiB and option JSON up to 64 KiB. It owns one reservation and consumes it on completion attempt, or releases it on `cancel`.
+
+Core signing preparation rejects encrypted input, XFA forms, certification permissions (`/Perms`/DocMDP), and field-lock policies until an adapter can evaluate those policies. Ordinary earlier approval signatures retain their original bytes when an additional signature revision is appended. Whether an existing signature's certification permissions allow a subsequent change is a separate question from preservation of its hash input.
+
+The crate **does not** claim to construct or cryptographically verify CMS, establish certificate trust, perform OCSP/CRL checks, acquire trusted timestamps, or implement PDF/A or PAdES B-T/LT/LTA conformance. It does not contain private-key management or a certificate chooser. These operations have explicit integration points instead of being simulated by a visual signature stamp.
+
+```rust,ignore
+use pdf_studio_signing::{prepare_pdf_signature, SignatureOptions};
+
+let prepared = prepare_pdf_signature(&original_pdf, SignatureOptions {
+    field_name: "ApprovalSignature".into(),
+    signer_name: "Example Signer".into(),
+    reason: "Approval".into(),
+    ..Default::default()
+})?;
+let digest = prepared.sha256_digest();
+let cms_der = external_certificate_signer.sign_detached_sha256(digest).await?;
+let signed_pdf = prepared.complete(&cms_der)?;
+```
+
+The external signer shown above is a caller-supplied integration, not a built-in provider or an assertion that signing occurred.
+
+## Verification
+
+```sh
+node --test tests/docusign.test.mjs tests/signing-workspace.test.mjs
+cargo test -p pdf-studio-signing -p pdf-studio-docusign \
+  --features pdf-studio-docusign/reqwest-transport
+```
+
+Fixtures cover all API routes, PKCE challenges, callback origin/window/state rejection, cancellation, in-memory refresh rotation, no implicit send, no automatic write retry, byte-exact downloads, account switches, stale review rejection, incremental signing, duplicate field rejection and prior-revision preservation. They exercise contracts with deterministic transports; they do not claim live account, delivered-envelope, trusted-certificate or production entitlement verification.
