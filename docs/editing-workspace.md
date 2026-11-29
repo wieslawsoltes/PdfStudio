@@ -4,11 +4,15 @@ Pdf Studio has two coordinated output paths. An existing, complete PDF can retai
 
 ## Original-document saves
 
-When all pages belong to the same source PDF, each original page appears exactly once, no pixel operations/redactions/OCR or output decorations are requested, and original page size/zero margins are selected, `saveOriginalPdf` loads the original graph with metadata updates disabled. It retains catalog extensions, form hierarchies, named destinations, attachments, unsupported annotations, text/vector content, and page dictionaries. Page reordering keeps the original page references. It removes only managed review annotations and writes replacement native annotations with explicit appearance streams. Annotation coordinates are transformed back from the rotated PDF.js viewport to the original user-space crop box.
+When all pages belong to the same source PDF, each original page appears exactly once, no pixel operations/redactions/OCR or output decorations are requested, and original page size/zero margins are selected, `saveOriginalPdf` loads the original graph with metadata updates disabled. It retains catalog extensions, form hierarchies, named destinations, attachments, unsupported annotations, text/vector content, and page dictionaries. Page reordering keeps the original page references and reindexes the page-label number tree so Roman, alphabetic, decimal and prefixed labels follow their original physical pages. Malformed label trees are rejected before the catalog is changed. Missing label trees remain absent; leading gaps in sparse label trees retain PDF.js's empty-label behavior.
+
+Review edits are reconciled against the imported baseline. Unchanged annotations retain their original dictionaries and custom appearances. Edited annotations and replies keep their object references, private extension keys, popup relationships and flags that the editor does not control. Comment-only edits and page rotation preserve existing appearance streams; visual edits replace only the affected appearance. Deleting a thread removes its associated replies and popups without leaving orphaned references. Independent PDF `Marked` and `Review` states are retained separately. New text annotations receive a unique, page-local font resource without wrapping or altering existing page content streams.
+
+Annotation coordinates are transformed back from the rotated PDF.js viewport to the original user-space crop box. The portable review model remains independent of the browser renderer, and saves use the source graph even while the user views pages in continuous, facing-page or grid mode.
 
 A no-op returns original bytes exactly. Changed digitally signed content is rejected by the app instead of silently invalidating signatures. This is a full rewrite for changed review/content data, not an incremental signature-preserving edit. The reusable editor requires an explicit option to modify a signed document or save decrypted input without encryption.
 
-The composition path remains responsible for mixed sources, page extraction/duplication, image processing, OCR insertion, explicit flattening, changed paper layout, and raster redaction. Form widgets are flattened for that composed output. Save a project to retain editable originals and recipes.
+The composition path remains responsible for mixed sources, page extraction/deletion/duplication, image processing, OCR insertion, explicit flattening, changed paper layout, and raster redaction. Form widgets are flattened for that composed output; document-level bookmarks and attachments are not carried over. Save a project to retain editable originals and recipes. The reusable native editor has separate structural page operations for callers that need to retain and explicitly manage the original catalog.
 
 ## Reusable native editor
 
@@ -46,6 +50,8 @@ The host bridge applies content/form/property/annotation operations to existing 
 The retained NavigationView and searchable All tools catalog select one task pane at a time. Edit PDF, Forms, and E-sign reuse the same adaptive left panel or bounded phone sheet as scan and review tools. Advanced image, geometry, metadata, bookmark, and integration sections are collapsible. Explicit Apply buttons commit content changes; intermediate input values do not mutate the document. Text and image resources that cannot be edited safely remain visible with a reason.
 
 Appearance is a separate application preference, not document state. The reusable adapter resolves System/Light/Dark, updates CSS and the native WinUI ThemeVariant, synchronizes tabs, handles BFCache restore, and disposes media/storage listeners. Native UI theme changes leave the white document page and image pixels intact.
+
+The [multipage workspace](multipage-workspace.md) describes continuous and facing-page viewing, cover presentation, responsive page grids, viewport-limited previews and expandable contextual drawers.
 
 ## Precise capability boundaries
 

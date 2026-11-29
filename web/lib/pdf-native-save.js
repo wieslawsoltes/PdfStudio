@@ -4,6 +4,7 @@ import { isEdited } from './model.js';
 import { hasRedactions, rotateAnnotation } from './annotations.js';
 import { visibleBox } from './pdf-source.js';
 import { reconcileNativeAnnotations } from './pdf-review-save.js';
+import { reorderPageLabels } from './pdf-page-labels.js';
 
 /** Whether pages can be saved in their original object graph, without re-layout. */
 export function originalSaveCandidate(document) {
@@ -171,6 +172,10 @@ export async function saveOriginalPdf(
     );
     const tree = pdf.catalog.Pages();
     const parent = pdf.catalog.get(PDFName.of('Pages'));
+    reorderPageLabels(
+      pdf,
+      document.pages.map((page) => page.pdfPage),
+    );
     tree.set(
       PDFName.of('Kids'),
       pdf.context.obj(document.pages.map((page) => pages[page.pdfPage].ref)),
