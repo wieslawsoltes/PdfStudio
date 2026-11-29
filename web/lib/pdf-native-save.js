@@ -1,0 +1,82 @@
+import { PDFDocument, PDFName, PDFDict, degrees } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { isEdited } from './model.js';
+import { hasRedactions, rotateAnnotation } from './annotations.js';
+import { visibleBox } from './pdf-source.js';
+import { stripManagedAnnotations, writeNativeAnnotations } from './pdf-annotations.js';
+
+/** Whether pages can be saved in their original object graph, without re-layout. */
+export function originalSaveCandidate(document) {
+  const sourceId = document.pages[0]?.pdfSourceId;
+  return !!sourceId && document.pages.every((page) =>
+    page.pdfSourceId === sourceId && !isEdited(page) && !hasRedactions(page),
+  ) && new Set(document.pages.map((page) => page.pdfPage)).size === document.pages.length;
+}
+
+export function hasDigitalSignatures(pdf) {
+  for (const [, object] of pdf.context.enumerateIndirectObjects()) {
+    if (object instanceof PDFDict &&
+      (object.has(PDFName.of('ByteRange')) ||
+        object.get(PDFName.of('Type'))?.toString() === '/Sig')) return true;
+  }
+  return false;
+}
+
+/**
+ * Save the existing catalog, page dictionaries, forms, outlines, attachments and
+ * unknown annotations intact. Managed review annotations are the only replaced
+ * objects. Re-layout, redaction and scan effects use the separate export path.
+ * Font loading is injected so this API also works outside the browser.
+ */
+export async function saveOriginalPdf(document, assets, { loadFont, allowSignatureInvalidation = false } = {}) {
+  if (!originalSaveCandidate(document)) return null;
+  const original = await assets.get(document.pages[0].pdfSourceId);
+  const bytes = new Uint8Array(await original.arrayBuffer());
+  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+  const pages = pdf.getPages();
+  // Extraction/mixed-source assembly has different document-level semantics.
+  // Never claim to retain a complete form/catalog for a partial page set.
+  if (pages.length !== document.pages.length || document.pages.some((p) => !pages[p.pdfPage])) return null;
+  const changed = document.pages.some((page, index) =>
+    page.rotation !== 0 || page.pdfPage !== index ||
+    JSON.stringify(page.annotations) !== page.pdfAnnotationBaseline,
+  );
+  if (!changed) return new Blob([bytes], { type: 'application/pdf' });
+  if (hasDigitalSignatures(pdf) && !allowSignatureInvalidation)
+    throw new Error('This PDF contains a digital signature. Editing its signed contents would invalidate that signature; open an unsigned original to make content changes.');
+  let font;
+  const ensureFont = async () => {
+    if (!font) {
+      if (!loadFont) throw new Error('A Unicode font is required to save review annotations.');
+      pdf.registerFontkit(fontkit);
+      font = await pdf.embedFont(await loadFont(), { subset: false });
+    }
+    return font;
+  };
+  for (const source of document.pages) {
+    const page = pages[source.pdfPage];
+    const rotation = ((page.getRotation().angle + source.rotation) % 360 + 360) % 360;
+    if (source.rotation) page.setRotation(degrees(rotation));
+    if (JSON.stringify(source.annotations) === source.pdfAnnotationBaseline && !source.rotation) continue;
+    stripManagedAnnotations(page, source.pdfImportedAnnotationIds);
+    if (!source.annotations.length) continue;
+    const box = visibleBox(page);
+    const geometry = {
+      left: box.left, bottom: box.bottom,
+      width: box.right - box.left, height: box.top - box.bottom,
+      pageWidth: page.getWidth(), pageHeight: page.getHeight(),
+    };
+    // Review geometry is normalized in the rotated PDF.js viewport. Convert
+    // it back to unrotated PDF user space before writing native annotations.
+    const annotations = source.annotations.map((annotation) => rotateAnnotation(annotation, -rotation / 90));
+    await writeNativeAnnotations(page, annotations, geometry, await ensureFont());
+  }
+  if (document.pages.some((page, index) => page.pdfPage !== index)) {
+    const tree = pdf.catalog.Pages();
+    const parent = pdf.catalog.get(PDFName.of('Pages'));
+    tree.set(PDFName.of('Kids'), pdf.context.obj(document.pages.map((page) => pages[page.pdfPage].ref)));
+    tree.set(PDFName.of('Count'), pdf.context.obj(document.pages.length));
+    for (const page of pages) page.node.set(PDFName.of('Parent'), parent);
+  }
+  return new Blob([await pdf.save({ updateFieldAppearances: false, useObjectStreams: true })], { type: 'application/pdf' });
+}

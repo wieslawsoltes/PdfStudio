@@ -164,6 +164,7 @@ export async function importPdf(file, assets, onProgress = () => {}, remaining =
                 transform: [...viewport.transform],
               },
               annotations: reviews[index].annotations,
+              pdfAnnotationBaseline: JSON.stringify(reviews[index].annotations),
               pdfImportedAnnotationIds: reviews[index].importedIds,
               pdfImportWarnings: reviews[index].warnings,
             },
