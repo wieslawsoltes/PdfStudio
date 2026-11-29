@@ -72,13 +72,14 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
             )
             .on_changed(SelectingItemsControl::selected_index_property(), {
                 let providers = storage.providers.clone();
-                let active_provider = storage.active_provider.clone();
                 move |index| {
                     // Initialization can raise this event as the selected item
-                    // arrives. Reflecting host state must not reset its folder.
+                    // arrives. A patch also sets properties before swapping
+                    // handlers, so compare against live host state, not the
+                    // previous render's captured active provider.
                     if let Some(p) = providers
                         .get(*index as usize)
-                        .filter(|p| p.id != active_provider)
+                        .filter(|p| p.id != crate::snapshot().storage.active_provider)
                     {
                         inputs.delete_id.set(None);
                         inputs.replace_id.set(None);
