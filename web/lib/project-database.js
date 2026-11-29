@@ -79,6 +79,8 @@ export function upgradeProjectLibrary(database, transaction, validate) {
   request.onsuccess = () => {
     const legacy = request.result;
     if (!legacy || legacy.projectId) return;
+    // Keep raw recovery even when validation fails and a later save replaces `current`.
+    documents.put(legacy, 'legacy-current-v1');
     let document;
     try {
       document = validate(structuredClone(legacy));
@@ -90,7 +92,6 @@ export function upgradeProjectLibrary(database, transaction, validate) {
       time = Number.isFinite(date.getTime()) ? date.toISOString() : now();
     documents.put(document, projectKey(document.id));
     catalog.put(metadataFor(document, null, time));
-    documents.put(legacy, 'legacy-current-v1');
     documents.put({ projectId: document.id }, 'current');
   };
 }

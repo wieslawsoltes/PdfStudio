@@ -90,6 +90,13 @@ test('invalid legacy recovery remains intact and is reported without destroying 
     invalid,
   );
   await assert.rejects(store.restore(), /Unsupported or invalid/);
+  const fresh = project('New work after damaged recovery');
+  await store.save(fresh);
+  assert.equal((await store.restore()).id, fresh.id);
+  assert.deepEqual(
+    await store.transaction('documents', 'readonly', (s) => s.get('legacy-current-v1')),
+    invalid,
+  );
 });
 
 test('catalog browsing is bounded, indexed and never reads document snapshots or assets', async (t) => {
