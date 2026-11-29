@@ -1578,6 +1578,7 @@ dependencies = [
  "ferroui-base",
  "ferroui-controls",
  "ferroui-view",
+ "pdf-studio-storage",
  "serde",
  "serde_json",
 ]

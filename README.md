@@ -81,27 +81,29 @@ See [editing and integration boundaries](docs/editing-workspace.md) and [DocuSig
 
 ## Files and cloud storage
 
-- Browser workspace: named projects/files and folders in IndexedDB, separate from automatic recovery.
-- Device folders: browser File System Access where supported.
+- **My projects:** automatically saved editable documents with Recent, All projects, Favorites, search, rename, duplicate, Trash, restore, and complete paged browsing. Home shows recent projects independently of the selected storage location.
+- Project metadata and document snapshots use separate IndexedDB stores; originals remain immutable and shared by managed duplicates. Existing recovery data migrates in place. Concurrent-tab revision checks preserve newer work, with **Save current copy** and portable export for conflicting edits.
+- **Locations:** browser files and folders in IndexedDB with recent/favorite/project/PDF views, restorable Trash, and explicit permanent deletion.
+- Device folders: remembered browser File System Access handles where supported, with explicit permission renewal and Forget folder. Browser storage usage and persistent-storage requests are available in My projects.
 - Google Drive, Dropbox, and OneDrive: connect, browse/search, open, save, create folders, rename, move, delete, page through results, and cancel transfers. Large uploads use provider upload sessions.
-- iCloud / Files: the operating system file picker exposes iCloud Drive and installed file providers; save uses a writable handle or browser download fallback. This does not present CloudKit as a generic iCloud Drive REST service.
+- System Files: the operating system file picker exposes iCloud Drive and installed file providers using the OS-managed connection; save uses a writable handle or browser download fallback.
 - Known-location saves carry the last observed revision. Save a copy and explicit replacement are separate actions. Provider capabilities distinguish atomic revision conditions from best-effort checks.
 
-Cloud connections require your own public OAuth application client IDs and provider consent. Tokens and PKCE state stay in memory; app configuration contains no client secrets. See [storage setup and reusable API](docs/storage.md), including exact GitHub Pages origin and callback configuration. The browser API is also exposed as `pdfStudioHost.storage` for embedding.
+Cloud sign-in uses public OAuth application registrations configured once for the deployment. The build reads `PDF_STUDIO_GOOGLE_CLIENT_ID`, `PDF_STUDIO_DROPBOX_CLIENT_ID`, `PDF_STUDIO_ONEDRIVE_CLIENT_ID`, and optional `PDF_STUDIO_ONEDRIVE_TENANT` repository variables and emits public `storage-config.json`. Users can then choose provider-specific Sign in actions; individual public app overrides remain under Application settings. Tokens and PKCE state stay in memory. See [storage setup and reusable API](docs/storage.md) for origin/callback registration and OS integration. Embedding APIs are exposed as `pdfStudioHost.storage` and `pdfStudioHost.projects`.
 
 ## Reusable crates
 
-| Package               | Responsibility                                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pdf-studio-imaging`  | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency.                                                 |
-| `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency. |
-| `pdf-studio-storage`  | Provider-neutral metadata, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency.                 |
-| `pdf-studio-pdf` | Transactional editing of existing PDF object graphs, native content, annotations, forms, page trees, outlines, and metadata. |
-| `pdf-studio-signing` | Provider-neutral signing models and incremental PDF ByteRange / detached-CMS preparation. |
-| `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter. |
-| `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                            |
-| `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                |
-| `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                             |
+| Package               | Responsibility                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pdf-studio-imaging`  | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency.                                                              |
+| `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency.              |
+| `pdf-studio-storage`  | Provider-neutral metadata, project catalog projections, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency. |
+| `pdf-studio-pdf`      | Transactional editing of existing PDF object graphs, native content, annotations, forms, page trees, outlines, and metadata.                                                                           |
+| `pdf-studio-signing`  | Provider-neutral signing models and incremental PDF ByteRange / detached-CMS preparation.                                                                                                              |
+| `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter.                                                                          |
+| `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                                         |
+| `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                             |
+| `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                                          |
 
 See [scanning algorithms and research](docs/scanning.md), [PDF engine design](docs/pdf-engine.md), [review and XFDF](docs/annotations.md), [storage APIs](docs/storage.md), and the [browser host contract](apps/pdf-studio/HOST-CONTRACT.md).
 

@@ -1,19 +1,22 @@
 import { zip, unzip, strToU8, strFromU8 } from 'fflate';
 import { validateDocument } from './model.js';
 import { validateAnnotations } from './annotations.js';
+import { ProjectDatabase, upgradeProjectLibrary } from './project-database.js';
+import { browserStorageInfo, requestBrowserPersistence } from './browser-database.js';
 
 const DB_NAME = 'pdf-studio-v1';
 const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024,
   MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 const ASSET_ID = /^[a-zA-Z0-9-]{1,80}$/;
-function requestResult(request) {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
 function validateProject(value) {
   const document = validateDocument(value);
+  if (
+    typeof document.id !== 'string' ||
+    !document.id ||
+    document.id.length > 200 ||
+    /[\u0000-\u001f\u007f]/.test(document.id)
+  )
+    throw new Error('Invalid project identity.');
   for (const page of document.pages) {
     if (!ASSET_ID.test(page.sourceId) || (page.pdfSourceId && !ASSET_ID.test(page.pdfSourceId)))
       throw new Error('Invalid original asset identity.');
@@ -29,13 +32,27 @@ const assetIds = (document) =>
 
 /** Originals are immutable blobs; history stores references instead of image copies. */
 export class AssetStore {
-  constructor({ memoryLimit = 96 * 1024 * 1024 } = {}) {
+  constructor({
+    memoryLimit = 96 * 1024 * 1024,
+    indexedDBImpl = globalThis.indexedDB,
+    name = DB_NAME,
+    navigatorImpl = globalThis.navigator,
+  } = {}) {
     this.memory = new Map();
     this.memoryBytes = 0;
     this.memoryLimit = Math.max(0, memoryLimit);
     this.db = null;
     this.error = null;
     this.unsaved = new Set();
+    this.factory = indexedDBImpl;
+    this.name = name;
+    this.storage = navigatorImpl?.storage;
+    this.library = new ProjectDatabase({
+      database: () => this.db,
+      validate: validateProject,
+      assetIds,
+      compare: (a, b) => this.factory.cmp(a, b),
+    });
   }
   remember(id, blob) {
     const previous = this.memory.get(id);
@@ -55,15 +72,34 @@ export class AssetStore {
   }
   async open() {
     try {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore('assets');
-        request.result.createObjectStore('documents');
-      };
-      this.db = await requestResult(request);
-      this.db.onversionchange = () => {
-        this.db.close();
-        this.db = null;
+      if (this.db) return this;
+      if (!this.factory) throw new Error('Local browser storage is unavailable.');
+      const request = this.factory.open(this.name, 2);
+      request.onupgradeneeded = () =>
+        upgradeProjectLibrary(request.result, request.transaction, validateProject);
+      const database = await new Promise((resolve, reject) => {
+        let blocked = false;
+        request.onblocked = () => {
+          blocked = true;
+          reject(
+            new Error('Close other Pdf Studio tabs, then reload to upgrade your project library.'),
+          );
+        };
+        request.onsuccess = () => {
+          if (blocked) request.result.close();
+          else resolve(request.result);
+        };
+        request.onerror = () => reject(request.error);
+      });
+      if (this.db) {
+        database.close();
+        return this;
+      }
+      this.db = database;
+      this.error = null;
+      database.onversionchange = () => {
+        database.close();
+        if (this.db === database) this.db = null;
         this.error = new Error('Browser storage changed in another tab. Reload before continuing.');
       };
     } catch (error) {
@@ -128,20 +164,46 @@ export class AssetStore {
       throw new Error(
         'Some originals are only in memory. Save a project file before closing this tab.',
       );
-    await this.transaction('documents', 'readwrite', (store) => store.put(snapshot, 'current'));
+    return this.library.save(snapshot);
   }
   async restore() {
     if (!this.db) return null;
-    const value = await this.transaction('documents', 'readonly', (store) => store.get('current'));
-    if (!value) return null;
-    const document = validateProject(value);
-    // Do not claim a recovered project is intact when its immutable assets are missing.
-    for (const id of assetIds(document))
-      if ((await this.transaction('assets', 'readonly', (store) => store.getKey(id))) === undefined)
-        throw new Error(
-          'A recovered project is missing an original image. Open a saved project file.',
-        );
-    return document;
+    return this.library.restoreCurrent();
+  }
+  listProjects(options) {
+    return this.library.list(options);
+  }
+  listProjectPage(options) {
+    return this.library.page(options);
+  }
+  openProject(id) {
+    return this.library.open(id);
+  }
+  renameProject(id, title) {
+    return this.library.rename(id, title);
+  }
+  duplicateProject(id, title) {
+    return this.library.duplicate(id, title);
+  }
+  favoriteProject(id, favorite) {
+    return this.library.favorite(id, favorite);
+  }
+  trashProject(id) {
+    return this.library.trash(id);
+  }
+  restoreProject(id) {
+    return this.library.restore(id);
+  }
+  deleteProject(id) {
+    return this.library.delete(id);
+  }
+  async storageInfo() {
+    const info = await browserStorageInfo(this.storage);
+    return { ...info, ...(this.db ? await this.library.summary() : { projects: 0, trash: 0 }) };
+  }
+  async requestPersistence() {
+    await requestBrowserPersistence(this.storage);
+    return this.storageInfo();
   }
   async pack(value) {
     const document = validateProject(structuredClone(value)),

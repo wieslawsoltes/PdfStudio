@@ -12,6 +12,7 @@ mod inspector;
 mod interaction_geometry;
 pub mod page_layout;
 mod pages;
+mod projects;
 mod review;
 mod settings;
 mod shell;

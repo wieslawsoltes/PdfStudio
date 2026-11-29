@@ -374,6 +374,18 @@ try {
     return page.evaluate('JSON.parse(globalThis.pdfStudio.studioImageBounds())');
   }
   async function scrollFilesTo(name) {
+    if (!(await page.evaluate(`${layoutExpression}.some(x=>x.name==='storage-provider')`))) {
+      await click('files-locations-tab');
+      await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-provider')`, 15_000);
+    }
+    if (
+      /^storage-(client-id|tenant|configure)$/.test(name) &&
+      !(await page.evaluate(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`))
+    ) {
+      await scrollControlTo('storage-application-settings', 'files-scroll');
+      await click('storage-application-settings');
+      await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+    }
     const contextAction =
       /^storage-(save-|open-selected$|start-move$|move-|delete-|replace-|rename)/.test(name);
     const details = await page.evaluate(
@@ -976,7 +988,8 @@ try {
   console.log('ok  opening the same saved project returns from Files to its unchanged document');
 
   await navigate('home');
-  const savedProjectAction = `home-project-${workspaceItem.id}`;
+  await page.evaluate('globalThis.pdfStudioHost.projects.flush()');
+  const savedProjectAction = `home-project-${(await state()).projectLibrary.currentId}`;
   await scrollControlTo(savedProjectAction, 'home-scroll');
   await controlBounds(savedProjectAction);
   await click(savedProjectAction);
@@ -988,7 +1001,171 @@ try {
     documentIdentity(await state()) === beforeSameProject,
     'Opening a genuine saved project from Home changed document content or identities',
   );
-  console.log('ok  Home opens a real saved Browser workspace project without changing its content');
+  console.log(
+    'ok  Home opens a managed project independently of file locations and without changing content',
+  );
+
+  // Exercise real database-backed project management through native controls.
+  const managedOriginal = (await state()).projectLibrary.currentId;
+  async function projectsTab() {
+    await navigate('files');
+    await click('files-projects-tab');
+    await page.waitFor(`${layoutExpression}.some(x=>x.name==='project-new')`, 15_000);
+  }
+  async function projectControl(name) {
+    const details = await page.evaluate(
+      `${layoutExpression}.some(x=>x.name==='projects-details-scroll')`,
+    );
+    const context = /^(project-(open|favorite|duplicate|trash|restore|rename|delete))/.test(name);
+    await scrollControlTo(name, details && context ? 'projects-details-scroll' : 'projects-scroll');
+  }
+  async function projectView(index) {
+    await projectControl('project-filter');
+    await click('project-filter');
+    await page.press('Home');
+    for (let i = 0; i < index; i++) await page.press('ArrowDown');
+    await page.press('Enter');
+    await settled();
+  }
+  async function selectProject(id) {
+    await projectControl(`project-item-${id}`);
+    await click(`project-item-${id}`);
+    await settled(`s.projectLibrary.selectedId===${JSON.stringify(id)}`);
+  }
+  await projectsTab();
+  await selectProject(managedOriginal);
+  await projectControl('project-favorite');
+  await click('project-favorite');
+  await settled(
+    `s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedOriginal)}&&p.favorite)`,
+  );
+  const beforeDuplicate = (await state()).projectLibrary.items.map((p) => p.id);
+  await projectControl('project-duplicate');
+  await click('project-duplicate');
+  const duplicated = await settled(
+    `s.projectLibrary.items.some(p=>!${JSON.stringify(beforeDuplicate)}.includes(p.id))`,
+  );
+  const managedCopy = duplicated.projectLibrary.items.find(
+    (p) => !beforeDuplicate.includes(p.id),
+  ).id;
+  await selectProject(managedCopy);
+  await projectControl('project-rename-options');
+  await click('project-rename-options');
+  await projectControl('project-rename-name');
+  await click('project-rename-name');
+  await page.press('a', ['ctrl']);
+  await page.type('Review copy');
+  await projectControl('project-rename');
+  await click('project-rename');
+  await settled(
+    `s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedCopy)}&&p.title==='Review copy')`,
+  );
+  await projectControl('project-open');
+  await click('project-open');
+  await settled(`s.projectLibrary.currentId===${JSON.stringify(managedCopy)}&&s.pages.length===2`);
+  assert(
+    documentIdentity({ ...(await state()), title: JSON.parse(beforeSameProject).title }) ===
+      beforeSameProject,
+    'Duplicating a managed project changed its pages or annotations',
+  );
+  await projectsTab();
+  await captureSettled('tmp/desktop-projects-editor.png');
+  await projectControl('project-new');
+  await click('project-new');
+  const created = await settled(
+    `s.projectLibrary.currentId && s.projectLibrary.currentId!==${JSON.stringify(managedCopy)}&&s.pages.length===0`,
+  );
+  const emptyProject = created.projectLibrary.currentId;
+  await projectsTab();
+  await selectProject(managedOriginal);
+  await projectControl('project-open');
+  await click('project-open');
+  await settled(
+    `s.projectLibrary.currentId===${JSON.stringify(managedOriginal)}&&s.pages.length===2`,
+  );
+  await projectsTab();
+  await selectProject(managedCopy);
+  await projectControl('project-trash');
+  await click('project-trash');
+  await settled(`!s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedCopy)})`);
+  await projectView(3);
+  await settled(
+    `s.projectLibrary.view==='trash'&&s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedCopy)})`,
+  );
+  await selectProject(managedCopy);
+  await projectControl('project-restore');
+  await click('project-restore');
+  await settled(`!s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedCopy)})`);
+  await projectView(0);
+  await settled(
+    `s.projectLibrary.view==='recent'&&s.projectLibrary.items.some(p=>p.id===${JSON.stringify(managedCopy)})`,
+  );
+  await selectProject(emptyProject);
+  await projectControl('project-trash');
+  await click('project-trash');
+  await settled(`!s.projectLibrary.items.some(p=>p.id===${JSON.stringify(emptyProject)})`);
+  await projectView(3);
+  await settled(
+    `s.projectLibrary.view==='trash'&&s.projectLibrary.items.some(p=>p.id===${JSON.stringify(emptyProject)})`,
+  );
+  await selectProject(emptyProject);
+  await projectControl('project-delete-request');
+  await click('project-delete-request');
+  await projectControl('project-delete-confirm');
+  await click('project-delete-confirm');
+  await settled(`!s.projectLibrary.items.some(p=>p.id===${JSON.stringify(emptyProject)})`);
+  await projectView(0);
+  await settled(`s.projectLibrary.view==='recent'`);
+  await page.resize(390, 844);
+  await settled();
+  await selectProject(managedOriginal);
+  await projectControl('project-open');
+  await captureSettled('tmp/mobile-projects-editor.png');
+  await page.resize(1024, 768);
+  await page.evaluate('globalThis.pdfStudioHost.projects.flush()');
+  await page.navigate();
+  await page.waitFor(
+    `globalThis.pdfStudioHost&&globalThis.pdfStudio?.studioState&&(()=>{const s=${stateExpression};return s.projectLibrary?.currentId===${JSON.stringify(managedOriginal)}&&s.pages.length===2&&!s.busy})()`,
+    180_000,
+  );
+  await page.waitFor(
+    `(()=>{const splash=document.querySelector('.ferroui-splash');return splash?.classList.contains('splash-close')&&getComputedStyle(splash).display==='none';})()`,
+    60_000,
+  );
+  assert(
+    documentIdentity(await state()) === beforeSameProject,
+    'Reload changed the managed project content',
+  );
+  await navigate('document');
+  await writeFile(
+    'tmp/project-storage.json',
+    JSON.stringify(
+      {
+        database: 'IndexedDB',
+        original: managedOriginal,
+        duplicate: managedCopy,
+        workflows: [
+          'create',
+          'autosave',
+          'open',
+          'rename',
+          'duplicate',
+          'favorite',
+          'trash',
+          'restore',
+          'permanent-delete',
+          'reload',
+        ],
+        recoveredPages: (await state()).pages.length,
+        preservedDocument: true,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    'ok  native project catalog create, rename, duplicate, favorite, trash, restore, deletion and reload preserve complete editable documents',
+  );
 
   // Multipage layouts reuse the retained editable canvas. Exercise the actual
   // controls, page hit testing, bounded preview bridge and reversible drawers.

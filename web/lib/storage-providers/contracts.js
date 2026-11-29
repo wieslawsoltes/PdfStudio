@@ -109,6 +109,11 @@ export function itemMetadata(value) {
     revision: value.revision == null ? '' : String(value.revision),
     ...(value.webUrl ? { webUrl: value.webUrl } : {}),
     ...(value.path != null ? { path: value.path } : {}),
+    ...(typeof value.favorite === 'boolean' ? { favorite: value.favorite } : {}),
+    ...(value.createdTime ? { createdTime: value.createdTime } : {}),
+    ...(value.openedTime ? { openedTime: value.openedTime } : {}),
+    ...(value.trashedAt ? { trashedAt: value.trashedAt } : {}),
+    ...(value.documentKind ? { documentKind: value.documentKind } : {}),
   };
 }
 export function progress(callback, loaded, total) {

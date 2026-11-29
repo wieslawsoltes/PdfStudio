@@ -6,7 +6,8 @@
   "scripts": {
     "build:host": "node scripts/build-host.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser-smoke.mjs && node tests/browser-scroll.mjs",
+    "test:browser": "node tests/browser-smoke.mjs && node tests/browser-scroll.mjs && node tests/browser-storage.mjs",
+    "test:browser:storage": "node tests/browser-storage.mjs",
     "test:browser:scroll": "node tests/browser-scroll.mjs",
     "build": "node scripts/build-host.mjs",
     "format": "prettier --write web tests scripts apps/pdf-studio/wwwroot package.json .github/workflows/pages.yml",

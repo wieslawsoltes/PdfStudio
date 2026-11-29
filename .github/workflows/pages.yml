@@ -81,6 +81,11 @@ jobs:
           ferroui: FerroUI
       - run: rustup target add wasm32-unknown-unknown
       - run: scripts/build-web.sh
+        env:
+          PDF_STUDIO_GOOGLE_CLIENT_ID: ${{ vars.PDF_STUDIO_GOOGLE_CLIENT_ID }}
+          PDF_STUDIO_DROPBOX_CLIENT_ID: ${{ vars.PDF_STUDIO_DROPBOX_CLIENT_ID }}
+          PDF_STUDIO_ONEDRIVE_CLIENT_ID: ${{ vars.PDF_STUDIO_ONEDRIVE_CLIENT_ID }}
+          PDF_STUDIO_ONEDRIVE_TENANT: ${{ vars.PDF_STUDIO_ONEDRIVE_TENANT }}
       - name: Exercise the compiled processing engine
         run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
@@ -91,6 +96,8 @@ jobs:
           cp tmp/*editor.png dist/screenshots/
           cp tmp/responsive-layout.json dist/screenshots/
           cp tmp/scroll-performance.json dist/screenshots/
+          cp tmp/project-storage.json dist/screenshots/
+          cp tmp/storage-access.json dist/screenshots/
       - name: Save browser verification screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -100,6 +107,8 @@ jobs:
             tmp/*editor.png
             tmp/responsive-layout.json
             tmp/scroll-performance.json
+            tmp/project-storage.json
+            tmp/storage-access.json
           if-no-files-found: ignore
       - name: Save browser failure screenshot
         if: failure()

@@ -2,11 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>Pdf Studio storage connection</title>
   </head>
   <body>
-    <p id="status">Completing your storage connection…</p>
+    <p id="status" role="status">Completing your storage connection…</p>
     <script>
       (() => {
         const params = new URLSearchParams(location.search);
@@ -15,18 +16,59 @@
           state: params.get('state'),
           code: params.get('code'),
           error: params.get('error'),
-          error_description: params.get('error_description'),
         };
+        // Authorization codes never remain in history or enter persistent storage.
         history.replaceState(null, '', location.pathname);
-        if (!window.opener) {
-          document.getElementById('status').textContent =
-            'Return to Pdf Studio and choose Connect again. This sign-in window no longer has an active request.';
+        const status = document.getElementById('status');
+        if (!/^[A-Za-z0-9_-]{32,128}$/.test(message.state || '')) {
+          status.textContent =
+            'This sign-in request is invalid. Return to Pdf Studio and try again.';
           return;
         }
-        window.opener.postMessage(message, location.origin);
-        document.getElementById('status').textContent =
-          'You can close this window and return to Pdf Studio.';
-        window.close();
+        let delivered = false;
+        try {
+          if (window.opener) {
+            window.opener.postMessage(message, location.origin);
+            delivered = true;
+          }
+        } catch {}
+        let channel;
+        try {
+          // COOP and mobile browsers may remove opener; an origin-bound channel still reaches the app.
+          channel = new BroadcastChannel(`pdf-studio-storage-oauth:${message.state}`);
+        } catch {}
+        if (!channel) {
+          status.textContent = delivered
+            ? 'You can close this window and return to Pdf Studio.'
+            : 'Return to Pdf Studio and retry sign-in, or open your files through System Files.';
+          if (delivered) window.close();
+          return;
+        }
+        const finish = () => {
+          clearInterval(retry);
+          clearTimeout(timeout);
+          channel.close();
+        };
+        channel.onmessage = (event) => {
+          if (
+            event.data?.type !== 'pdf-studio-storage-oauth-accepted' ||
+            event.data.state !== message.state ||
+            (event.origin && event.origin !== location.origin)
+          )
+            return;
+          finish();
+          status.textContent =
+            'Sign-in received. You can close this window and return to Pdf Studio.';
+          window.close();
+        };
+        const retry = setInterval(() => channel.postMessage(message), 350);
+        const timeout = setTimeout(() => {
+          finish();
+          status.textContent =
+            'Return to Pdf Studio to finish. If sign-in is still pending, cancel and retry or use System Files.';
+        }, 10000);
+        channel.postMessage(message);
+        status.textContent = 'Returning your connection to Pdf Studio…';
       })();
     </script>
   </body>

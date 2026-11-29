@@ -2,13 +2,16 @@ import { StudioController } from './lib/controller.js';
 import { installCommands } from './lib/commands.js';
 import { storageApi } from './lib/storage-actions.js';
 import { PdfSignatureService } from './lib/pdf-signatures.js';
+import { projectApi } from './lib/project-library.js';
+import { loadStorageConfiguration } from './lib/storage-config.js';
 export { setupAppearance } from './lib/appearance.js';
 
 export { setupViewport } from './lib/viewport.js';
 
 /** Browser capabilities adapter. Every visible editor control is rendered by FerroUI. */
 export async function setupHost(runtime, { appearance } = {}) {
-  const studio = new StudioController(runtime);
+  const storageConfig = await loadStorageConfiguration();
+  const studio = new StudioController(runtime, { storageConfig });
   studio.appearance = appearance;
   function picker(accept, multiple) {
     const input = document.createElement('input');
@@ -49,8 +52,24 @@ export async function setupHost(runtime, { appearance } = {}) {
   });
   files.addEventListener('change', () => {
     const picked = [...files.files];
+    const newProject = studio.projectImportRequested;
+    studio.projectImportRequested = false;
     files.value = '';
-    if (picked.length) void studio.run('Importing files…', () => studio.importFiles(picked));
+    if (picked.length)
+      void studio.run('Importing files…', async () => {
+        if (newProject && !picked.some((file) => /\.(pdfstudio|xfdf)$/i.test(file.name))) {
+          const title =
+            picked.length === 1
+              ? picked[0].name.replace(/\.[^.]+$/, '').slice(0, 200)
+              : 'Imported documents';
+          await studio.projectLibrary.create(title || 'Imported document');
+        }
+        await studio.importFiles(picked);
+        if (newProject) await studio.projectLibrary.flush();
+      });
+  });
+  files.addEventListener('cancel', () => {
+    studio.projectImportRequested = false;
   });
   project.addEventListener('change', () => {
     const picked = project.files[0];
@@ -153,7 +172,7 @@ export async function setupHost(runtime, { appearance } = {}) {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (!studio.assets.error && studio.assets.db)
-        void studio.assets.save(studio.document).catch(() => {});
+        void studio.projectLibrary.flush().catch(() => {});
       if (studio.cameraOpen) {
         studio.camera.stop();
         studio.cameraOpen = false;
@@ -167,6 +186,7 @@ export async function setupHost(runtime, { appearance } = {}) {
     ready: () => studio.ready(),
     snapshot: () => studio.snapshot(),
     storage: storageApi(studio.storage),
+    projects: projectApi(studio.projectLibrary),
     pdf: {
       inspect: () =>
         studio.run('Inspecting PDF…', () => studio.pdfEditing.refresh(), { rethrow: true }),

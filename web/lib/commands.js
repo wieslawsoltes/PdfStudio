@@ -14,6 +14,7 @@ import { cropMargin, reliableSkew } from './scan-workflow.js';
 import { validOcrLanguage } from './ocr.js';
 import { dispatchPdfEditing } from './pdf-editing.js';
 import { dispatchSigning } from './signing-workspace.js';
+import { dispatchProject } from './project-library.js';
 
 /** UI commands, keyboard shortcuts, and integrations share the same dispatcher. */
 export function installCommands(studio, pickers) {
@@ -60,6 +61,12 @@ export function installCommands(studio, pickers) {
       )
         return;
       if (type.startsWith('storage-')) return dispatchStorage(studio, command);
+      if (type === 'project-import') {
+        studio.projectImportRequested = true;
+        pickers.files.click();
+        return;
+      }
+      if (type.startsWith('project-')) return dispatchProject(studio, command);
       if (type === 'pdf-add-image' || type === 'pdf-replace-image') {
         if (!studio.page?.pdfSourceId) throw new Error('Open an existing PDF first.');
         studio.pdfImageRequest = {
@@ -100,6 +107,8 @@ export function installCommands(studio, pickers) {
           studio.publish();
           return;
         case 'new-document':
+          if (studio.projectLibrary?.available)
+            return studio.run('Creating project…', () => studio.projectLibrary.create());
           invalidate();
           studio.camera.stop();
           studio.cameraOpen = false;
@@ -114,6 +123,7 @@ export function installCommands(studio, pickers) {
           studio.publish();
           return;
         case 'import':
+          studio.projectImportRequested = false;
           pickers.files.click();
           return;
         case 'open-project':

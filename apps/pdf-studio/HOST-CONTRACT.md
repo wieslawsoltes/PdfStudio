@@ -13,32 +13,34 @@ viewport lifecycle, and validation scope.
 
 ## Exports
 
-| Export                                                    | Purpose                                                                                                                                                                                                                                              |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runMain(query)`                                          | Initialize the WinUI theme and browser lifetime in `#out`.                                                                                                                                                                                           |
-| `studioSetState(json)`                                    | Apply the camelCase `UiSnapshot` from `crates/pdf-studio-ui/src/state.rs`. Missing fields take defaults.                                                                                                                                             |
-| `studioSetPreview(rgba, width, height)`                   | Set the currently visible image, maximum 8192 × 8192; RGBA length must match.                                                                                                                                                                        |
-| `studioClearPreview()`                                    | Release the current preview.                                                                                                                                                                                                                         |
-| `studioSetThumbnail(id, rgba, width, height)`             | Update one current-page gallery thumbnail; removed page IDs are ignored. The reference host fits thumbnails within 130 × 195 pixels. Delivery refreshes mounted rows for that ID rather than the whole workspace. |
-| `studioSetPagePreview(id, revision, rgba, width, height)` | Supply one visible-page preview, at most 1200 pixels per side. RGBA length must match. Results for an old revision or removed page are ignored.                                                                                                      |
-| `studioPageView()`                                        | Read canvas diagnostics as a JSON string: effective mode, visible page bounds/range, native extent/viewport/offset, preview count/bytes, layout/render/request/delivery counters and gesture/inertia state. See the field contract below. |
-| `studioPagesView()`                                       | Read native Pages ListBox diagnostics as a JSON string: realization, selected index, extent/viewport/offset, inertia/chaining configuration, and source/reveal/render counters. Returns `null` when the list is unmounted. |
-| `studioSetViewport(width, height)`                        | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                                                  |
-| `studioResize(width)`                                     | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                                           |
-| `studioDismiss()`                                         | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                                       |
-| `studioWorkspaceState()`                                  | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationPresentation`, `navigationWidth`, `navigationOpen`, `navigationOverlayOpen`, `focus`, `expandedPanel`, `pageLayout`, and `showCover`. |
-| `studioSetAppearance(preference, systemDark)` | Apply the native appearance state. `preference` is `system`, `light`, or `dark`; `systemDark` is the browser-resolved system preference. The host appearance adapter calls this before and after native initialization. |
-| `studioAppearance()` | Read a JSON string containing `preference`, `effective` (`light` or `dark`), and `systemDark`. This is separate from document snapshots and history. |
-| `studioState()`                                           | Read the current native UI snapshot as a JSON string.                                                                                                                                                                                                |
-| `studioLayout()`                                          | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`. Button records additionally expose `icons`, an array of arranged visible native PathIcon rectangles in the same coordinate system (null for other controls).                    |
-| `studioImageBounds()`                                     | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                                                 |
+| Export                                                    | Purpose                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runMain(query)`                                          | Initialize the WinUI theme and browser lifetime in `#out`.                                                                                                                                                                                                                                                                                                                                     |
+| `studioSetState(json)`                                    | Apply the camelCase `UiSnapshot` from `crates/pdf-studio-ui/src/state.rs`. Missing fields take defaults.                                                                                                                                                                                                                                                                                       |
+| `studioSetPreview(rgba, width, height)`                   | Set the currently visible image, maximum 8192 × 8192; RGBA length must match.                                                                                                                                                                                                                                                                                                                  |
+| `studioClearPreview()`                                    | Release the current preview.                                                                                                                                                                                                                                                                                                                                                                   |
+| `studioSetThumbnail(id, rgba, width, height)`             | Update one current-page gallery thumbnail; removed page IDs are ignored. The reference host fits thumbnails within 130 × 195 pixels. Delivery refreshes mounted rows for that ID rather than the whole workspace.                                                                                                                                                                              |
+| `studioSetPagePreview(id, revision, rgba, width, height)` | Supply one visible-page preview, at most 1200 pixels per side. RGBA length must match. Results for an old revision or removed page are ignored.                                                                                                                                                                                                                                                |
+| `studioPageView()`                                        | Read canvas diagnostics as a JSON string: effective mode, visible page bounds/range, native extent/viewport/offset, preview count/bytes, layout/render/request/delivery counters and gesture/inertia state. See the field contract below.                                                                                                                                                      |
+| `studioPagesView()`                                       | Read native Pages ListBox diagnostics as a JSON string: realization, selected index, extent/viewport/offset, inertia/chaining configuration, and source/reveal/render counters. Returns `null` when the list is unmounted.                                                                                                                                                                     |
+| `studioSetViewport(width, height)`                        | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                                                                                                                                                                                            |
+| `studioResize(width)`                                     | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                                                                                                                                                                                     |
+| `studioDismiss()`                                         | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                                                                                                                                                                                 |
+| `studioWorkspaceState()`                                  | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationPresentation`, `navigationWidth`, `navigationOpen`, `navigationOverlayOpen`, `focus`, `expandedPanel`, `pageLayout`, and `showCover`.                                                                     |
+| `studioSetAppearance(preference, systemDark)`             | Apply the native appearance state. `preference` is `system`, `light`, or `dark`; `systemDark` is the browser-resolved system preference. The host appearance adapter calls this before and after native initialization.                                                                                                                                                                        |
+| `studioAppearance()`                                      | Read a JSON string containing `preference`, `effective` (`light` or `dark`), and `systemDark`. This is separate from document snapshots and history.                                                                                                                                                                                                                                           |
+| `studioState()`                                           | Read the current native UI snapshot as a JSON string.                                                                                                                                                                                                                                                                                                                                          |
+| `studioLayout()`                                          | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`. Button records additionally expose `icons`, an array of arranged visible native PathIcon rectangles in the same coordinate system (null for other controls). |
+| `studioImageBounds()`                                     | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                                                                                                                                                                                           |
 
 The runtime is available as `globalThis.pdfStudio`. Parse the JSON-returning exports with
 `JSON.parse`. Diagnostic reads do not change document selection, content, or view state.
 The command receiver is `globalThis.pdfStudioHost.dispatch(command)`, accepting a command
 object or serialized JSON. Native controls send serialized JSON. The host also exposes
 `snapshot()`, returning the serializable view snapshot directly as an object, and the
-provider-neutral `storage` API described in [storage.md](../../docs/storage.md).
+provider-neutral `storage` API and managed `projects` facade described in [storage.md](../../docs/storage.md).
+`projects` exposes `snapshot()`, `refresh()`, and `flush()`; project mutations use the typed
+commands below so history, editor activation, and persistence remain coordinated.
 
 ### Workspace navigation and presentation
 
@@ -46,13 +48,13 @@ Navigation is native presentation state. `studioWorkspaceState()` describes it; 
 are not writable document fields for `studioSetState`, and route names are not host commands.
 The global destination keys are:
 
-| Destination | Native navigation ID | Purpose |
-| --- | --- | --- |
-| `home` | `nav-home` | Open, create, scan, restore, or resume a document. |
-| `files` | `nav-files` | Browse this browser or a connected storage location. |
-| `tools` | `nav-tools` | Search the complete task catalog. Choosing a document task opens Document. |
-| `document` | `nav-document` | The retained document canvas and contextual task drawer. |
-| `settings` | `nav-settings` | Application appearance, scan-tool detail, and workspace guidance. Settings is a native navigation footer item. |
+| Destination | Native navigation ID | Purpose                                                                                                        |
+| ----------- | -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `home`      | `nav-home`           | Open, create, scan, restore, or resume a document.                                                             |
+| `files`     | `nav-files`          | Manage editable My projects or browse browser/device/cloud Locations.                                          |
+| `tools`     | `nav-tools`          | Search the complete task catalog. Choosing a document task opens Document.                                     |
+| `document`  | `nav-document`       | The retained document canvas and contextual task drawer.                                                       |
+| `settings`  | `nav-settings`       | Application appearance, scan-tool detail, and workspace guidance. Settings is a native navigation footer item. |
 
 Document navigation groups are visible only in the Document destination. Their keys are
 `edit`, `annotate`, `comments`, `forms`, `sign`, `adjust`, `ocr`, `pages`, `view`, and `export`;
@@ -63,12 +65,12 @@ Use `panelVisible` and `panelPresentation` to determine the current presentation
 drawers use `right`; temporary drawers use `side-sheet` or `bottom-sheet`; a hidden drawer
 reports `none`. All tasks share the same drawer side and one retained canvas.
 
-| Navigation diagnostic | Meaning |
-| --- | --- |
-| `navigationPresentation` | `expanded` for pinned labeled navigation, `compact` for a compact rail, `overlay` for phone navigation, or `hidden` during focus mode. |
-| `navigationWidth` | Space allocated beside the content: 224 CSS pixels when expanded, 56 when compact, and 0 for overlay/hidden. An open transient menu does not add to this value. |
-| `navigationOpen` | Effective open state: true for either pinned expanded navigation or an open transient menu. |
-| `navigationOverlayOpen` | True only while transient navigation covers the workspace. Use this field when checking modal input ownership. |
+| Navigation diagnostic    | Meaning                                                                                                                                                         |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `navigationPresentation` | `expanded` for pinned labeled navigation, `compact` for a compact rail, `overlay` for phone navigation, or `hidden` during focus mode.                          |
+| `navigationWidth`        | Space allocated beside the content: 224 CSS pixels when expanded, 56 when compact, and 0 for overlay/hidden. An open transient menu does not add to this value. |
+| `navigationOpen`         | Effective open state: true for either pinned expanded navigation or an open transient menu.                                                                     |
+| `navigationOverlayOpen`  | True only while transient navigation covers the workspace. Use this field when checking modal input ownership.                                                  |
 
 Wide windows (at least 1280 CSS pixels) initially use labeled navigation. The header toggle
 switches the wide-desktop compact preference independently of transient menu state. Medium
@@ -199,15 +201,15 @@ expanded docked drawers preserve at least 360 logical pixels for the document.
 
 `studioPageView()` reports these read-only fields (indices are zero-based):
 
-| Fields | Meaning |
-| --- | --- |
-| `backend`, `mode`, `totalPages`, `selectedIndex`, `revision` | Native backend `ferroui-logical-scroll`, effective mode and document identity/selection context. |
-| `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`, `extentWidth`, `extentHeight` | Native logical scroll metrics in pixels. |
-| `visible`, `firstVisibleIndex`, `lastVisibleIndex` | Visible page records and range; each record has ID, index and local canvas bounds. Single mode uses an empty `visible` array and the selected index for its range. |
-| `cachedPages`, `cachedBytes`, `cacheLimit`, `cacheByteLimit` | Current readable-preview cache occupancy and both enforced limits. |
-| `layoutBuilds`, `renderedPages`, `previewRequests`, `previewDeliveries`, `scrollUpdates` | Geometry-build counter, last rendered page count, emitted request counter, accepted native preview-delivery counter, and native offset-update counter. |
-| `thumbnailInvalidations` | Canvas repaint requests caused by a thumbnail that is currently a visible fallback; offscreen and higher-resolution resident pages are excluded. |
-| `gestureActive`, `inertiaActive`, `gesturesEnded` | Observed native scroll gesture/inertia state and completed-gesture counter. |
+| Fields                                                                                   | Meaning                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `backend`, `mode`, `totalPages`, `selectedIndex`, `revision`                             | Native backend `ferroui-logical-scroll`, effective mode and document identity/selection context.                                                                   |
+| `scrollX`, `scrollY`, `viewportWidth`, `viewportHeight`, `extentWidth`, `extentHeight`   | Native logical scroll metrics in pixels.                                                                                                                           |
+| `visible`, `firstVisibleIndex`, `lastVisibleIndex`                                       | Visible page records and range; each record has ID, index and local canvas bounds. Single mode uses an empty `visible` array and the selected index for its range. |
+| `cachedPages`, `cachedBytes`, `cacheLimit`, `cacheByteLimit`                             | Current readable-preview cache occupancy and both enforced limits.                                                                                                 |
+| `layoutBuilds`, `renderedPages`, `previewRequests`, `previewDeliveries`, `scrollUpdates` | Geometry-build counter, last rendered page count, emitted request counter, accepted native preview-delivery counter, and native offset-update counter.             |
+| `thumbnailInvalidations`                                                                 | Canvas repaint requests caused by a thumbnail that is currently a visible fallback; offscreen and higher-resolution resident pages are excluded.                   |
+| `gestureActive`, `inertiaActive`, `gesturesEnded`                                        | Observed native scroll gesture/inertia state and completed-gesture counter.                                                                                        |
 
 Counters belong to the retained canvas lifetime; they are not document-history entries or
 performance guarantees. Reading diagnostics does not force layout, preview delivery or scrolling.
@@ -267,12 +269,12 @@ All commands carry `type`. These have no additional fields: `new-document`, `imp
 | `move-page`                                 | `direction`: -1 or +1                                                                                                                                                                                                                                                     |
 | `rotate`                                    | `degrees`: 90                                                                                                                                                                                                                                                             |
 | `tool`                                      | `tool`: `select`, `pan`, `crop`, or an annotation kind listed below                                                                                                                                                                                                       |
-| `appearance` | `value`: `system`, `light`, or `dark`; a persistent application preference outside document history. |
+| `appearance`                                | `value`: `system`, `light`, or `dark`; a persistent application preference outside document history.                                                                                                                                                                      |
 | `ui-mode`                                   | `value`: `guided` or `advanced`                                                                                                                                                                                                                                           |
 | `zoom`                                      | `value`: fit-relative factor, 0.25–8                                                                                                                                                                                                                                      |
 | `page-layout`                               | `value`: `single`, `continuous`, `facing`, or `grid`; persisted separately from document history.                                                                                                                                                                         |
 | `view-cover`                                | `value`: boolean; show the first page separately in facing mode.                                                                                                                                                                                                          |
-| `view-pages`                                | `revision`: current safe integer; `pages`: up to twelve `{id, maxSide}` requests generated by the native visible-page canvas; optional `cached`: up to twelve currently resident native preview IDs. |
+| `view-pages`                                | `revision`: current safe integer; `pages`: up to twelve `{id, maxSide}` requests generated by the native visible-page canvas; optional `cached`: up to twelve currently resident native preview IDs.                                                                      |
 | `compare`                                   | `value`: show unprocessed original                                                                                                                                                                                                                                        |
 | `crop-change`, `apply-crop`                 | `points`: four normalized clockwise points, TL/TR/BR/BL                                                                                                                                                                                                                   |
 | `crop-aspect`                               | `value`: auto, a4, a4-landscape, letter, or letter-landscape                                                                                                                                                                                                              |
@@ -325,27 +327,167 @@ New-annotation drafts use `annotationText`, `annotationContents`, `annotationAut
 `workspaceMode` persists Guided/Advanced preference. `scanReport` can include `summary`,
 `warnings`, `confidence`, `skewDegrees`, `shadowRange`, and `paperBrightness`.
 
+## Managed project library
+
+The snapshot field `projectLibrary` uses `pdf_studio_storage::ProjectLibrarySnapshot`, reused
+by the native UI. `ProjectSummary` and `ProjectView` are also exported from the reusable Rust
+storage crate. The shipped IndexedDB implementation belongs to the JavaScript host:
+`AssetStore` owns immutable originals and archives; `ProjectDatabase` owns indexed snapshots
+and summaries; the application `ProjectLibrary` coordinates saves and editor transitions.
+The native control tree receives metadata, never source Blobs, database handles, or tokens.
+
+| Snapshot fields               | Meaning                                                                                                     |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `available`, `busy`           | Local database availability and managed-project operation state.                                            |
+| `currentId`                   | Active managed project ID; empty for the untouched initial editor.                                          |
+| `view`, `query`, `selectedId` | `recent`, `all`, `favorites`, or `trash`; search text and selected catalog identity.                        |
+| `items`                       | At most 100 matching project summaries.                                                                     |
+| `recentItems`                 | Up to four independent recent summaries for Home, unaffected by Files filters or selected storage provider. |
+| `canLoadMore`                 | Another indexed catalog page is available through `project-more`.                                           |
+| `status`, `error`             | Operation result and recoverable failure information.                                                       |
+| `persisted`, `usage`, `quota` | Browser origin-wide persistence state and optional byte estimates; unknown estimates are `null`.            |
+
+Each project summary contains `id`, `title`, `pageCount`, `createdAt`, `modifiedAt`,
+`openedAt`, `favorite`, and nullable `trashedAt`. Timestamps are ISO-8601 strings. Summary
+lists use metadata indexes without deserializing full editable documents or original assets.
+The browser database retains multiple projects and a separate current recovery pointer.
+
+Files has native `files-projects-tab` (**My projects**) and `files-locations-tab`
+(**Locations**) controls. This presentation choice does not switch the editing document.
+My projects exposes `project-new`, `project-import`, `project-filter`, `project-query`, and
+`project-item-{id}`. Desktop uses adjacent catalog/details surfaces; compact widths stack
+within a native scroll surface. Home opens the managed recent catalog, not the current
+location's `.pdfstudio` listing.
+
+| Command             | Additional fields and behavior                                                                                                                                         |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project-new`       | Optional `title` (or `value`); flush current edits, persist a new empty managed project, then activate it.                                                             |
+| `project-import`    | None; open the file picker directly from the gesture. Selected PDFs/images create a new managed project; portable projects and XFDF retain their own import semantics. |
+| `project-open`      | `id`; flush current edits, validate/open the stored project, then replace editor history.                                                                              |
+| `project-select`    | `id` or null; select a catalog row without opening it.                                                                                                                 |
+| `project-filter`    | `value`: `recent`, `all`, `favorites`, or `trash`.                                                                                                                     |
+| `project-search`    | `value`: search text.                                                                                                                                                  |
+| `project-refresh`   | None; refresh catalog and origin storage estimates.                                                                                                                    |
+| `project-more`      | None; append the next bounded metadata page using the current view/query cursor.                                                                                       |
+| `project-rename`    | `id`, `title` (or `value`); renaming the active project is one undoable document change.                                                                               |
+| `project-duplicate` | `id`; create/select an independent project identity sharing immutable originals; preserve the active editor.                                                           |
+| `project-save-copy` | None; preserve the current in-memory document under a fresh ID, including after a concurrent-tab revision conflict.                                                    |
+| `project-favorite`  | `id`, boolean `value`.                                                                                                                                                 |
+| `project-trash`     | `id`; move the managed project to its Trash. Trashing the active project clears recovery and opens an untouched empty editor.                                          |
+| `project-restore`   | `id`; restore the same identity without opening it.                                                                                                                    |
+| `project-delete`    | `id`; permanently remove a project already in Trash after the UI's explicit confirmation.                                                                              |
+| `project-persist`   | None; request browser persistence directly from the gesture, subject to availability and busy guards.                                                                  |
+
+`new-document` creates a managed project when local storage is available. `import` continues
+to add pages to the active document; `project-import` is the explicit new-project import.
+`open-project` opens a portable `.pdfstudio` picker; imported archives get fresh project and
+asset identities. `save-project` exports a portable archive and remains separate from
+managed autosaving. Opening PDF/image items through Locations creates a managed project
+when available. XFDF remains an import into the matching current document.
+
+```js
+const host = globalThis.pdfStudioHost;
+await host.dispatch({ type: 'project-new', title: 'Invoices' });
+await host.projects.flush();
+const state = host.projects.snapshot();
+await host.dispatch({ type: 'project-favorite', id: state.currentId, value: true });
+await host.dispatch({ type: 'project-filter', value: 'favorites' });
+```
+
+Autosave captures immutable snapshots and serializes durable writes. Switching projects
+flushes prior edits; a failed flush preserves the active document. Successful activation
+resets selection, camera/crop state, preview epochs, and document history. Preview failure
+is reported as a display error after a valid open rather than misreported as an unsuccessful
+project load. Unchanged saved snapshots are not rewritten; an untouched initial empty
+editor is not added to the library. Background flush requests cannot overwrite the recovery
+pointer during an in-progress project switch. A successful write remains successful if a
+subsequent catalog refresh fails.
+
+The host requests a best-effort flush on `visibilitychange` when hidden. It does not promise
+completion after abrupt process termination. Browser persistence permission and quota are
+origin-wide, not per project. Projects remain local to this browser profile; explicit site-data
+removal also removes them. Managed-project permanent deletion preserves potentially shared
+original Blobs; it does not promise immediate reclamation of all image/PDF bytes. Browser
+file Trash is a separate catalog with separate permanent-deletion behavior. See the
+[storage persistence contract](../../docs/storage.md) for migration, reusable APIs, and backups.
+
 ## Storage workspace
 
-`storage` is the provider-neutral manager snapshot: providers and boolean capabilities,
-activeProvider, folder/breadcrumbs, items, selectedId, query, canLoadMore, busy, progress, status,
-and error. OAuth provider `mode` is `oauth`; other modes are `workspace`, `directory`, or
-`picker`. Provider modes and capabilities control visible operations. Tokens never enter the
-Rust UI state.
+`storage` is the provider-neutral manager snapshot: `providers`, `activeProvider`,
+`folder`, `breadcrumbs`, `items`, `selectedId`, `query`, `view`, `canLoadMore`, `busy`,
+`progress`, `status`, and `error`. OAuth provider `mode` is `oauth`; other modes are
+`workspace`, `directory`, or `picker`. Capabilities govern available operations.
+Provider records additionally expose `available`, `permission`, `rememberedName`,
+`authStatus`, and `configuredByDeployment`; cloud providers expose public `clientId` and
+`tenant`. Tokens and filesystem handles never enter the Rust UI snapshot.
 
-| Type                                                                                                       | Additional fields                                                                                 |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `storage-select-provider`                                                                                  | `value`: provider ID                                                                              |
-| `storage-configure`                                                                                        | `providerId`, public `clientId`, optional Microsoft `tenant`                                      |
-| `storage-connect`, `storage-disconnect`, `storage-refresh`, `storage-up`, `storage-more`, `storage-cancel` | None                                                                                              |
-| `storage-search`                                                                                           | `value`: query                                                                                    |
-| `storage-open`, `storage-select`                                                                           | `id`: item/folder ID                                                                              |
-| `storage-create-folder`                                                                                    | `name`                                                                                            |
-| `storage-rename`                                                                                           | `id`, `name`                                                                                      |
-| `storage-move`                                                                                             | `id`, `parentId`: destination selected through the folder browser                                 |
-| `storage-delete`                                                                                           | `id`: sent after visible confirmation                                                             |
-| `storage-save-pdf`, `storage-save-project`                                                                 | Optional `name`, `copy`; confirmed replacement additionally sends `existingId` and `replace:true` |
+Browser workspace `view` is `folder`, `recent`, `favorites`, `projects`, `documents`, or
+`trash`. Its projects view lists portable `.pdfstudio` files, while My projects manages
+editable snapshots in the project database. Catalogs span folders, retain true parent IDs,
+and rebuild ancestor breadcrumbs when opening a folder. Folder creation requires Folder
+view. Item metadata can include `favorite`, `createdTime`, `openedTime`, `trashedAt`, and
+`documentKind`, in addition to the existing name/type/size/revision fields.
 
-Ordinary Save retains the manager's optimistic revision checks. Save a copy explicitly keeps
-the previous item, and Replace selected file requires a separate confirmation. Provider
-connections and file operations remain host responsibilities.
+| Command                                                           | Additional fields                                                                                                                                                     |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage-select-provider`                                         | `value` or `providerId`: provider ID.                                                                                                                                 |
+| `storage-configure`                                               | `providerId`, public `clientId`, optional Microsoft `tenant` and same-origin `redirectUri`. Empty client ID resets the advanced override to deployment configuration. |
+| `storage-connect`                                                 | Optional `providerId`, `chooseNew` for device folders, and `prompt` for an explicit account chooser.                                                                  |
+| `storage-disconnect`                                              | Optional `providerId`; forgetting a device folder awaits removal of its remembered handle.                                                                            |
+| `storage-auth-prepare`                                            | Optional `providerId`; retry Google SDK preparation before another sign-in gesture.                                                                                   |
+| `storage-refresh`, `storage-up`, `storage-more`, `storage-cancel` | None.                                                                                                                                                                 |
+| `storage-view`                                                    | `value`: one of the browser workspace views above.                                                                                                                    |
+| `storage-search`                                                  | `value`: query.                                                                                                                                                       |
+| `storage-open`, `storage-select`                                  | `id`: item/folder ID.                                                                                                                                                 |
+| `storage-create-folder`                                           | `name`.                                                                                                                                                               |
+| `storage-rename`                                                  | `id`, `name`.                                                                                                                                                         |
+| `storage-move`                                                    | `id`, `parentId`: destination selected through the folder browser.                                                                                                    |
+| `storage-favorite`                                                | `id`, boolean `value`; local browser file catalog.                                                                                                                    |
+| `storage-trash`, `storage-restore`, `storage-purge`               | `id`; local recoverable deletion, restoration, or confirmed permanent deletion.                                                                                       |
+| `storage-persist`                                                 | None; request persistence for browser storage.                                                                                                                        |
+| `storage-delete`                                                  | `id`; provider-neutral permanent delete, sent after visible confirmation.                                                                                             |
+| `storage-save-pdf`, `storage-save-project`                        | Optional `name`, `copy`; confirmed replacement additionally sends `existingId` and `replace:true`.                                                                    |
+
+Ordinary Save retains optimistic revision checks. Save a copy keeps the previous item;
+Replace selected file requires a separate confirmation. Local Trash does not delete cloud
+copies. Browser workspace `purge()` removes the trashed file/folder subtree and transfer
+Blobs. A confirmed mutation remains successful when a following list refresh fails; the
+host reports a refresh error separately. Provider connections and transfers remain host
+responsibilities.
+
+### Deployment sign-in and OS access
+
+The host loads same-origin `storage-config.json` before controller creation. Its schema is
+`{version:1, providers:{...}}`, containing public registrations only. The build generates it
+from repository/build variables `PDF_STUDIO_GOOGLE_CLIENT_ID`,
+`PDF_STUDIO_DROPBOX_CLIENT_ID`, `PDF_STUDIO_ONEDRIVE_CLIENT_ID`, and optional
+`PDF_STUDIO_ONEDRIVE_TENANT` (`common` by default). `globalThis.pdfStudioStorageConfig`
+can override deployed providers before `setupHost()`; advanced per-browser overrides are
+persisted separately and include tenant/callback differences. Missing optional configuration
+keeps My projects and browser/device Locations usable. No registration IDs or account
+credentials are invented; configured web sign-in still requires valid provider registration
+and user consent. See [registration instructions](../../docs/storage.md).
+
+`authStatus` is `ready`, `loading`, `connecting`, `connected`, `error`, or `unavailable`.
+Google preparation has explicit readiness/retry handling; reconnects can reuse an existing
+grant. Google/Microsoft Switch account requests their account chooser; Dropbox Reconnect
+preserves its normal browser session. All popup/picker starts remain in the originating
+user gesture. The system picker is displayed as **System Files** and retains provider ID
+`icloud`; available iCloud/other provider locations and their sign-in are managed by the OS.
+
+Remembered device directory handles live in their own IndexedDB store. Startup queries
+permission without showing a prompt. Existing grants reconnect; expired grants expose
+Allow folder access, which requests permission from a click. `chooseNew:true` opens a
+replacement folder picker; disconnect forgets the bookmark. The snapshot's `permission`
+is `granted`, `prompt`, `denied`, or `unavailable`; the handle itself stays inside the host.
+
+PKCE callback window messages validate origin, source, expiry, and single-use state. A
+state-specific same-origin BroadcastChannel supports COOP/opener loss. Authorization codes
+are removed from callback URL history; access tokens and PKCE verifiers remain memory-only.
+Explicit Cancel aborts an in-flight exchange and invalidates late responses. With channel
+handoff available, a closed WindowProxy is not assumed to mean the sign-in tab closed;
+Cancel and a five-minute timeout own that lifecycle. No full-tab redirect flow is used.
+
+Automated validation uses mocked provider traffic, browser/IndexedDB fixtures, and callback
+handoff tests. It does not claim live Google, Dropbox, or Microsoft account consent or
+end-to-end cloud uploads without registered applications and deployment-specific validation.

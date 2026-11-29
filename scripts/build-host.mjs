@@ -4,12 +4,21 @@ import { mkdir, cp, copyFile, readFile, writeFile, readdir } from 'node:fs/promi
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { storageConfigurationFromEnvironment } from '../web/lib/storage-config.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2),
   outArg = args.indexOf('--out');
 const out = resolve(root, outArg >= 0 ? args[outArg + 1] : 'dist');
 await mkdir(out, { recursive: true });
+await writeFile(
+  join(out, 'storage-config.json'),
+  JSON.stringify(
+    { version: 1, providers: storageConfigurationFromEnvironment(process.env) },
+    null,
+    2,
+  ),
+);
 await mkdir(join(out, 'engine'), { recursive: true });
 await copyFile(
   join(root, 'web/lib/storage-providers/oauth-callback.html'),

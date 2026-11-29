@@ -14,6 +14,7 @@ import {
   paged,
   sortedItems,
 } from './contracts.js';
+import { DirectoryHandleStore } from './handle-store.js';
 const revision = (file) => `${file.lastModified}:${file.size}`;
 const pickerError = (error) =>
   error?.name === 'AbortError'
@@ -68,12 +69,22 @@ function relativeParts(id) {
   return id.split('/');
 }
 export class LocalDirectoryProvider {
-  constructor({ windowImpl = globalThis.window } = {}) {
+  constructor({
+    windowImpl = globalThis.window,
+    indexedDBImpl = globalThis.indexedDB,
+    handleStore,
+  } = {}) {
     this.id = 'local';
     this.label = 'Device folder';
     this.mode = 'directory';
     this.window = windowImpl;
     this.handle = null;
+    this.rememberedHandle = null;
+    this.handleStore = handleStore || new DirectoryHandleStore({ indexedDBImpl });
+    this.permission = this.available ? 'prompt' : 'unavailable';
+    this.persistence = Promise.resolve();
+    this.generation = 0;
+    this.initializing = null;
     this.capabilities = capabilities({
       list: true,
       search: true,
@@ -83,34 +94,111 @@ export class LocalDirectoryProvider {
       delete: true,
     });
     this.message =
-      'Choose a folder and grant read/write permission. Browser support varies; use iCloud / Files when folder access is unavailable. Local revision checks are best effort.';
+      'Choose a folder from this device or a synced cloud drive. Your browser controls access and can remember the connection. Use System Files when folder access is unavailable.';
+  }
+  get available() {
+    return typeof this.window?.showDirectoryPicker === 'function';
+  }
+  get rememberedName() {
+    return this.rememberedHandle?.name || '';
   }
   get connected() {
-    return !!this.handle;
+    return !!this.handle && this.permission === 'granted';
+  }
+  /** Restore metadata and already-granted access without showing a permission prompt. */
+  initialize() {
+    if (this.initializing) return this.initializing;
+    if (!this.available) return Promise.resolve();
+    const generation = this.generation;
+    this.initializing = (async () => {
+      try {
+        const handle = await this.handleStore.get();
+        if (!handle || handle.kind !== 'directory' || typeof handle.queryPermission !== 'function')
+          return;
+        const permission = await handle.queryPermission({ mode: 'readwrite' });
+        if (generation !== this.generation) return;
+        this.rememberedHandle = handle;
+        this.permission = permission;
+        this.handle = permission === 'granted' ? handle : null;
+      } catch {
+        // Browsing remains available when handle persistence is blocked or the OS entry vanished.
+      }
+    })();
+    return this.initializing;
+  }
+  remember(action) {
+    // Preserve mutation order if a disconnect races a previous handle write.
+    this.persistence = this.persistence.then(action).catch(() => {});
+    return this.persistence;
   }
   root() {
     return { id: ROOT, name: this.handle?.name || 'Device folder' };
   }
-  async connect({ signal } = {}) {
-    if (!this.window?.showDirectoryPicker)
+  async connect({ signal, chooseNew = false } = {}) {
+    checkSignal(signal);
+    if (!this.available)
       throw new StorageError(
         'unsupported',
-        'This browser cannot grant folder access. Choose iCloud / Files to use the system file picker.',
+        'This browser cannot grant folder access. Choose System Files to use the operating system file picker.',
       );
+    const generation = ++this.generation;
     try {
-      const handle = await this.window.showDirectoryPicker({ mode: 'readwrite' });
-      checkSignal(signal);
+      let handle;
+      if (!chooseNew && this.rememberedHandle) {
+        handle = this.rememberedHandle;
+        // Call before the first await: permission restoration requires this click's activation.
+        const permission = await handle.requestPermission({ mode: 'readwrite' });
+        checkSignal(signal);
+        if (generation !== this.generation) throw cancelled();
+        this.permission = permission;
+        if (permission !== 'granted') {
+          this.handle = null;
+          throw new StorageError(
+            'permission',
+            'Folder access was not granted. Choose Allow access or select another folder.',
+          );
+        }
+      } else {
+        // No asynchronous IndexedDB lookup precedes the picker; initialize() preloads the bookmark.
+        handle = await this.window.showDirectoryPicker({
+          id: 'pdf-studio-documents',
+          mode: 'readwrite',
+          ...(this.rememberedHandle ? { startIn: this.rememberedHandle } : {}),
+        });
+        checkSignal(signal);
+        if (generation !== this.generation) throw cancelled();
+      }
       this.handle = handle;
+      this.rememberedHandle = handle;
+      this.permission = 'granted';
+      await this.remember(() => this.handleStore.put(handle));
+      checkSignal(signal);
+      if (generation !== this.generation) throw cancelled();
     } catch (error) {
       throw error instanceof StorageError ? error : pickerError(error);
     }
   }
   disconnect() {
+    this.generation++;
     this.handle = null;
+    this.rememberedHandle = null;
+    this.permission = this.available ? 'prompt' : 'unavailable';
+    return this.remember(() => this.handleStore.clear());
   }
   async directory(id) {
     if (!this.handle) throw new StorageError('not_connected', 'Choose a device folder first.');
     let handle = this.handle;
+    if (typeof handle.queryPermission === 'function') {
+      const permission = await handle.queryPermission({ mode: 'readwrite' });
+      if (permission !== 'granted') {
+        this.permission = permission;
+        this.handle = null;
+        throw new StorageError(
+          'permission',
+          'Folder access has expired. Choose Allow access to reconnect.',
+        );
+      }
+    }
     for (const part of relativeParts(id)) handle = await handle.getDirectoryHandle(part);
     return handle;
   }
@@ -231,7 +319,7 @@ export class LocalDirectoryProvider {
 export class SystemFilesProvider {
   constructor({ windowImpl = globalThis.window, documentImpl = globalThis.document } = {}) {
     this.id = 'icloud';
-    this.label = 'iCloud / Files';
+    this.label = 'System Files';
     this.mode = 'picker';
     this.window = windowImpl;
     this.document = documentImpl;
@@ -240,7 +328,7 @@ export class SystemFilesProvider {
     this.opened = false;
     this.capabilities = capabilities({ read: true, write: true });
     this.message =
-      'Choose iCloud Drive or another location in your system Files picker. This is not a remote iCloud file browser. Save uses the system destination picker when supported, otherwise a browser download.';
+      'Use your device’s file picker to open iCloud Drive, installed cloud providers, or local files. Your operating system manages their sign-in. Saving uses the system picker when available, otherwise a download.';
   }
   get connected() {
     return this.opened;
@@ -269,6 +357,11 @@ export class SystemFilesProvider {
     }
   }
   inputFiles(signal) {
+    checkSignal(signal);
+    if (!this.document?.createElement)
+      return Promise.reject(
+        new StorageError('unsupported', 'System Files requires an operating system file picker.'),
+      );
     return new Promise((resolve, reject) => {
       const input = this.document.createElement('input');
       input.type = 'file';
@@ -318,6 +411,7 @@ export class SystemFilesProvider {
     return file;
   }
   async prepareWrite({ name = 'Document.pdf', mimeType = 'application/pdf', signal } = {}) {
+    checkSignal(signal);
     validateName(name);
     if (!this.window?.showSaveFilePicker) return null;
     try {

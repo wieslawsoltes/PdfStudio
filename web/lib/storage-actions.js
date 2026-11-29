@@ -115,10 +115,27 @@ export function dispatchStorage(studio, command) {
         storage.selectProvider(command.providerId || value),
       );
     case 'storage-connect':
-      return run('Connecting storage…', () => storage.connect(command.providerId));
+      return run('Connecting storage…', () => storage.connect(command.providerId, command));
+    case 'storage-auth-prepare':
+      return run('Preparing sign-in…', () => storage.prepareAuthentication(command.providerId));
     case 'storage-disconnect':
-      storage.disconnect(command.providerId);
-      return;
+      return run('Disconnecting storage…', () => storage.disconnect(command.providerId));
+    case 'storage-view':
+      return run('Loading workspace…', () => storage.setView(value));
+    case 'storage-favorite':
+      return run('Updating favorites…', () => storage.favorite(id, value));
+    case 'storage-trash':
+      return run('Moving file to Trash…', async () => {
+        const providerId = storage.activeProvider;
+        await storage.trash(id);
+        updateBindings(studio, providerId, id, null);
+      });
+    case 'storage-restore':
+      return run('Restoring file…', () => storage.restore(id));
+    case 'storage-purge':
+      return run('Permanently deleting file…', () => storage.purge(id));
+    case 'storage-persist':
+      return run('Requesting persistent storage…', () => storage.requestPersistence());
     case 'storage-refresh':
     case 'storage-list':
       return run('Loading files…', () => storage.refresh());
@@ -145,8 +162,15 @@ export function dispatchStorage(studio, command) {
         const file = new File([loaded.blob], loaded.item.name, {
           type: loaded.item.mimeType || loaded.blob.type,
         });
+        if (!isProject && !/\.xfdf$/i.test(loaded.item.name) && studio.projectLibrary?.available)
+          await studio.projectLibrary.create(
+            loaded.item.name.replace(/\.[^.]+$/, '').slice(0, 200),
+          );
         await studio.importFiles([file]);
         if (isProject) remember(studio, studio.document.id, 'project', loaded.item);
+        else if (/\.pdf$/i.test(loaded.item.name))
+          remember(studio, studio.document.id, 'pdf', loaded.item);
+        await studio.projectLibrary?.flush();
       });
     case 'storage-create-folder':
       return run('Creating folder…', () => storage.createFolder(command.name || value));
@@ -190,6 +214,8 @@ export function storageApi(manager) {
     'selectProvider',
     'connect',
     'disconnect',
+    'prepareAuthentication',
+    'setView',
     'refresh',
     'search',
     'openFolder',
@@ -204,6 +230,11 @@ export function storageApi(manager) {
     'rename',
     'move',
     'delete',
+    'favorite',
+    'trash',
+    'restore',
+    'purge',
+    'requestPersistence',
     'cancel',
   ];
   return Object.freeze(

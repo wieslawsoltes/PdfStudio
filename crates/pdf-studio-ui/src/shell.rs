@@ -177,13 +177,40 @@ pub fn Workspace() -> Element {
         },
     );
 
+    let file_inputs = files::FileInputs {
+        search: use_signal(String::new),
+        name: use_signal(String::new),
+        folder: use_signal(String::new),
+        rename: use_signal(String::new),
+        client_id: use_signal(String::new),
+        tenant: use_signal(|| "common".into()),
+        delete_id: use_signal(|| None),
+        move_id: use_signal(|| None),
+        copy: use_signal(|| false),
+        replace_id: use_signal(|| None),
+        show_projects: use_signal(|| true),
+        project: crate::projects::ProjectInputs {
+            search: use_signal(String::new),
+            rename: use_signal(String::new),
+            delete_id: use_signal(|| None),
+        },
+    };
+
     // Presentation follows commands even if the underlying document value does
     // not change (for example, choosing the already-selected drawing tool).
     crate::UI_INTENT.with(|slot| {
         *slot.borrow_mut() = Some(Rc::new(move |command| {
             if let Some(kind) = command.get("type").and_then(|v| v.as_str()) {
                 let mut next = workspace.get();
+                if kind.starts_with("storage-") {
+                    file_inputs.show_projects.set_if_changed(false);
+                } else if kind.starts_with("project-") {
+                    file_inputs.show_projects.set_if_changed(true);
+                }
                 next.before_command(kind, temporary);
+                if matches!(kind, "project-open" | "project-new") {
+                    next.show_document(true);
+                }
                 if kind == "auto-crop"
                     || (kind == "tool" && command["tool"].as_str() == Some("crop"))
                 {
@@ -244,18 +271,6 @@ pub fn Workspace() -> Element {
         filter: use_signal(|| "all".into()),
         reply: use_signal(String::new),
     };
-    let file_inputs = files::FileInputs {
-        search: use_signal(String::new),
-        name: use_signal(String::new),
-        folder: use_signal(String::new),
-        rename: use_signal(String::new),
-        client_id: use_signal(String::new),
-        tenant: use_signal(|| "common".into()),
-        delete_id: use_signal(|| None),
-        move_id: use_signal(|| None),
-        copy: use_signal(|| false),
-        replace_id: use_signal(|| None),
-    };
     let provider_settings = state
         .storage
         .providers
@@ -277,6 +292,26 @@ pub fn Workspace() -> Element {
                 tenant.clone()
             });
         }
+    });
+    // Selection can also change through duplication, restoration or the host API.
+    // Keep editor drafts attached to the selected project, never the previous row.
+    let selected_project = state
+        .project_library
+        .items
+        .iter()
+        .find(|item| Some(&item.id) == state.project_library.selected_id.as_ref())
+        .map(|item| (item.id.clone(), item.title.clone()));
+    use_effect_with(selected_project, move |project| {
+        file_inputs.project.rename.set_if_changed(
+            project
+                .as_ref()
+                .map(|(_, title)| title.clone())
+                .unwrap_or_default(),
+        );
+        file_inputs.project.delete_id.set_if_changed(None);
+    });
+    use_effect_with(state.project_library.query.clone(), move |query| {
+        file_inputs.project.search.set_if_changed(query.clone());
     });
     // A project opened from Files (or restored on startup) takes the user to
     // its page. Navigating Home/Files alone never mutates the selected page.

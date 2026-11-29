@@ -222,6 +222,16 @@ pub struct StorageProvider {
     pub message: String,
     pub client_id: String,
     pub tenant: String,
+    #[serde(default = "provider_available")]
+    pub available: bool,
+    pub permission: String,
+    pub remembered_name: String,
+    pub auth_status: String,
+    pub configured_by_deployment: bool,
+}
+
+fn provider_available() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -237,6 +247,8 @@ pub struct StorageItem {
     pub parent_id: Option<String>,
     pub provider_id: String,
     pub web_url: Option<String>,
+    pub favorite: bool,
+    pub trashed_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -256,12 +268,15 @@ pub struct StorageSnapshot {
     pub items: Vec<StorageItem>,
     pub selected_id: Option<String>,
     pub query: String,
+    pub view: String,
     pub can_load_more: bool,
     pub busy: bool,
     pub progress: f64,
     pub status: String,
     pub error: Option<String>,
 }
+
+pub use pdf_studio_storage::ProjectLibrarySnapshot;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -312,6 +327,7 @@ pub struct UiSnapshot {
     pub can_paste_annotation: bool,
     pub workspace_mode: String,
     pub storage: StorageSnapshot,
+    pub project_library: ProjectLibrarySnapshot,
     pub pdf_editing: serde_json::Value,
     pub signing: serde_json::Value,
     pub scan_report: Option<ScanReport>,
@@ -360,6 +376,7 @@ impl Default for UiSnapshot {
             can_paste_annotation: false,
             workspace_mode: "guided".into(),
             storage: StorageSnapshot::default(),
+            project_library: ProjectLibrarySnapshot::default(),
             pdf_editing: serde_json::Value::Null,
             signing: serde_json::Value::Null,
             scan_report: None,

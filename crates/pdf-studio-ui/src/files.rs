@@ -2,7 +2,7 @@
 //! Provider capabilities govern actions; credentials and file bytes stay in the host.
 
 use crate::{
-    design, dispatch, icons,
+    design, dispatch, icons, projects,
     state::{StorageItem, StorageProvider, UiSnapshot},
     widgets::*,
 };
@@ -25,6 +25,8 @@ pub struct FileInputs {
     pub move_id: Signal<Option<String>>,
     pub copy: Signal<bool>,
     pub replace_id: Signal<Option<String>>,
+    pub show_projects: Signal<bool>,
+    pub project: projects::ProjectInputs,
 }
 
 struct Context<'a> {
@@ -55,6 +57,7 @@ impl<'a> Context<'a> {
             picker,
             can_list: connected && provider.is_some_and(|p| p.capabilities.list),
             can_write: available
+                && state.storage.view != "trash"
                 && (connected || picker)
                 && provider.is_some_and(|p| p.capabilities.write),
         }
@@ -132,31 +135,67 @@ fn location(context: &Context<'_>, inputs: FileInputs) -> Element {
     };
     let connection = match context.provider {
         None => caption("Storage locations are starting…"),
-        Some(provider) if provider.id == "workspace" => Element::Empty,
+        Some(provider) if provider.id == "workspace" => caption("Files and folders saved in this browser. Your editable projects are also available in My projects."),
         Some(provider) => {
             let active = provider.id.clone();
+            let cloud = provider.mode == "oauth";
+            let directory = provider.mode == "directory";
+            let remembered = !provider.remembered_name.is_empty();
+            let choose_new = directory && context.connected;
+            let switch_account = cloud && context.connected && provider.id != "dropbox";
             let label = match provider.mode.as_str() {
                 "directory" if context.connected => "Change folder",
+                "directory" if remembered => "Allow folder access",
                 "directory" => "Choose folder",
                 "picker" if context.connected => "Choose more files",
-                "picker" => "Choose files",
-                _ if context.connected => "Reconnect",
-                _ => "Connect",
+                "picker" => "Open system Files",
+                _ if context.connected && provider.id == "dropbox" => "Reconnect",
+                _ if context.connected => "Switch account",
+                _ => match provider.id.as_str() {
+                    "google-drive" => "Sign in with Google",
+                    "onedrive" => "Sign in with Microsoft",
+                    "dropbox" => "Sign in with Dropbox",
+                    _ => "Sign in",
+                },
             };
-            rsx! {StackPanel{spacing:8.0,
-                Expander{name:"storage-connection-settings",header:if context.connected{"Manage connection"}else{"Connect location"},
-                    horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
-                    is_expanded:!context.connected,
-                    StackPanel{spacing:design::ITEM_GAP,margin:(0.0,12.0),
-                        Border{is_visible:!provider.message.is_empty(),{caption(provider.message.clone())}}
-                        {panel_action_rows([
-                            panel_button("storage-connect",label,if provider.mode=="oauth"{"connect"}else{"files"},context.available&&(provider.configured||provider.mode!="oauth"),false,
-                                ||dispatch(json!({"type":"storage-connect"}))),
-                            if context.connected{panel_button("storage-disconnect","Disconnect","disconnect",context.available,false,
-                                ||dispatch(json!({"type":"storage-disconnect"})))}else{Element::Empty},
-                        ])}
-                        StackPanel{spacing:design::ITEM_GAP,is_visible:provider.mode=="oauth",
-                            {section_header("Connection settings","Use your provider's public application ID to sign in.")}
+            let can_connect = context.available && provider.available
+                && (!cloud || provider.configured)
+                && !matches!(provider.auth_status.as_str(),"loading"|"connecting"|"unavailable");
+            let google_preparing = provider.id == "google-drive" && provider.configured
+                && matches!(provider.auth_status.as_str(),"loading"|"error");
+            rsx! {StackPanel{name:"storage-connection-settings",spacing:design::ITEM_GAP,
+                Border{is_visible:!cloud&&!provider.message.is_empty(),{caption(provider.message.clone())}}
+                Border{is_visible:directory&&remembered,
+                    {caption(format!("Saved folder: {}",provider.remembered_name))}}
+                Border{is_visible:cloud&&!provider.configured,
+                    {caption("Web sign-in is not available here yet. Use System Files to open documents from your device or connected services.")}}
+                Border{is_visible:directory&&!provider.available,
+                    {caption("Choose files through your device's Files picker in this browser.")}}
+                StackPanel{spacing:8.0,is_visible:google_preparing,
+                    {caption(if provider.auth_status=="loading"{"Preparing Google sign-in…"}
+                        else{"Google sign-in needs attention. Retry setup, then choose Sign in with Google."})}
+                    {panel_button("storage-auth-prepare",if provider.auth_status=="loading"{"Preparing sign-in…"}else{"Retry sign-in setup"},"refresh",
+                        context.available&&provider.auth_status!="loading",false,
+                        ||dispatch(json!({"type":"storage-auth-prepare","providerId":"google-drive"})))}
+                }
+                {panel_action_rows([
+                    panel_button("storage-connect",label,if cloud{"connect"}else{"files"},can_connect,true,
+                        move ||dispatch(json!({"type":"storage-connect","chooseNew":choose_new,"prompt":if switch_account{Some("select_account")}else{None}}))),
+                    if context.connected||remembered{panel_button("storage-disconnect",if directory{"Forget folder"}else if cloud{"Disconnect"}else{"Clear selection"},"disconnect",context.available,false,
+                        ||dispatch(json!({"type":"storage-disconnect"})))}else{Element::Empty},
+                ])}
+                Border{is_visible:directory&&remembered&&!context.connected,
+                    {panel_button("storage-change-folder","Choose another folder","files",context.available&&provider.available,false,
+                        ||dispatch(json!({"type":"storage-connect","chooseNew":true})))}}
+                Border{is_visible:cloud||directory&&!provider.available,
+                    {panel_button("storage-system-files","Use system Files","files",context.available,false,
+                        ||dispatch(json!({"type":"storage-connect","providerId":"icloud"})))}}
+                Border{is_visible:cloud,
+                    Expander{name:"storage-application-settings",header:"Application settings",is_expanded:false,
+                        horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                        StackPanel{spacing:design::ITEM_GAP,margin:(0.0,12.0),
+                            Border{is_visible:!provider.message.is_empty(),{caption(provider.message.clone())}}
+                            {caption(if provider.configured_by_deployment{"Sign-in is configured by this deployment."}else{"For app owners: configure a registered public application ID for this deployment."})}
                             {field("Public client ID","storage-client-id",inputs.client_id.get(),move |value|inputs.client_id.set_if_changed(value.to_string()))}
                             Border{is_visible:provider.id=="onedrive",{field("Microsoft tenant","storage-tenant",inputs.tenant.get(),move |value|inputs.tenant.set_if_changed(value.to_string()))}}
                             {panel_button("storage-configure","Save settings","settings",context.available&&!inputs.client_id.get().trim().is_empty(),false,move ||{
@@ -178,7 +217,7 @@ fn location(context: &Context<'_>, inputs: FileInputs) -> Element {
 fn transfer(context: &Context<'_>) -> Element {
     let storage = &context.state.storage;
     rsx! {StackPanel{name:"files-transfer",spacing:8.0,
-        is_visible:storage.busy||storage.error.is_some()||!storage.status.is_empty(),
+        is_visible:storage.busy||storage.error.is_some(),
         {caption(storage.error.clone().unwrap_or_else(||storage.status.clone()))}
         ProgressBar{is_visible:storage.busy,minimum:0.0,maximum:100.0,value:storage.progress*100.0,is_indeterminate:storage.progress<=0.0}
         Border{is_visible:storage.busy,
@@ -248,6 +287,37 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
             Element::Empty
         };
     };
+    let workspace = storage.active_provider == "workspace";
+    if workspace && storage.view == "trash" {
+        let restore = item.id.clone();
+        let delete = item.id.clone();
+        let confirm = item.id.clone();
+        let deleting = inputs.delete_id.get().as_deref() == Some(item.id.as_str());
+        return surface(
+            rsx! {StackPanel{name:"files-selection",spacing:design::ITEM_GAP,
+                {icon_heading("Trashed file","delete")}
+                TextBlock{text:item.name.clone(),text_wrapping:TextWrapping::Wrap,max_lines:3,
+                    text_trimming:<dyn TextTrimming>::character_ellipsis()}
+                {panel_action_rows([
+                    panel_button("storage-restore","Restore","restore",context.available,true,
+                        move ||dispatch(json!({"type":"storage-restore","id":restore}))),
+                    panel_button("storage-delete-request","Delete…","delete",context.available,false,
+                        move ||inputs.delete_id.set(Some(delete.clone()))),
+                ])}
+                StackPanel{is_visible:deleting,spacing:10.0,
+                    {heading("Delete permanently?")}
+                    {caption("The selected file and any files inside it will be removed from this browser.")}
+                    {panel_action_rows([
+                        panel_button("storage-delete-confirm","Delete file","delete",context.available,false,move ||{
+                            dispatch(json!({"type":"storage-purge","id":confirm}));inputs.delete_id.set(None);
+                        }),
+                        panel_button("storage-delete-cancel","Keep file","close",true,false,move ||inputs.delete_id.set(None)),
+                    ])}
+                }
+            }},
+            16.0,
+        );
+    }
     let open = item.id.clone();
     let move_id = item.id.clone();
     let rename_id = item.id.clone();
@@ -258,6 +328,8 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
     let delete_confirm = item.id.clone();
     let replace_confirm = item.id.clone();
     let replace_name = item.name.clone();
+    let favorite_id = item.id.clone();
+    let favorite = item.favorite;
     let project = item.name.to_lowercase().ends_with(".pdfstudio");
     surface(
         rsx! {StackPanel{name:"files-selection",spacing:design::ITEM_GAP,
@@ -266,9 +338,11 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
             {panel_button("storage-open-selected",if project{"Open project"}else{"Open document"},"open-project",context.available&&context.provider.is_some_and(|p|p.capabilities.read),true,
                 move ||dispatch(json!({"type":"storage-open","id":open})))}
             {panel_action_rows([
+                if workspace{panel_button("storage-favorite",if favorite{"Unfavorite"}else{"Favorite"},"favorite",context.available,false,
+                    move ||dispatch(json!({"type":"storage-favorite","id":favorite_id,"value":!favorite})))}else{Element::Empty},
                 panel_button("storage-start-move","Move…","move",context.available&&context.provider.is_some_and(|p|p.capabilities.r#move),false,
                     move ||{inputs.delete_id.set(None);inputs.replace_id.set(None);inputs.move_id.set(Some(move_id.clone()));}),
-                panel_button("storage-delete-request","Delete…","delete",context.available&&context.provider.is_some_and(|p|p.capabilities.delete),false,
+                panel_button("storage-delete-request",if workspace{"Move to Trash…"}else{"Delete…"},"delete",context.available&&context.provider.is_some_and(|p|p.capabilities.delete),false,
                     move ||{inputs.replace_id.set(None);inputs.delete_id.set(Some(delete_id.clone()));}),
                 panel_button("storage-replace-request","Replace file…","save-project",context.can_write&&!context.state.pages.is_empty()&&(item.name.to_lowercase().ends_with(".pdf")||project),false,
                     move ||{inputs.delete_id.set(None);inputs.replace_id.set(Some(replace_id.clone()));}),
@@ -284,11 +358,11 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
             }
             StackPanel{is_visible:deleting,spacing:10.0,
                 {rule()}
-                {heading("Delete this file?")}
-                {caption("The selected file will be removed from this storage location.")}
+                {heading(if workspace{"Move this file to Trash?"}else{"Delete this file?"})}
+                {caption(if workspace{"You can restore it later from Trash."}else{"The selected file will be removed from this storage location."})}
                 {panel_action_rows([
-                    panel_button("storage-delete-confirm","Delete file","delete",context.available,false,move ||{
-                        dispatch(json!({"type":"storage-delete","id":delete_confirm}));inputs.delete_id.set(None);
+                    panel_button("storage-delete-confirm",if workspace{"Move to Trash"}else{"Delete file"},"delete",context.available,false,move ||{
+                        dispatch(json!({"type":if workspace{"storage-trash"}else{"storage-delete"},"id":delete_confirm}));inputs.delete_id.set(None);
                     }),
                     panel_button("storage-delete-cancel","Keep file","close",true,false,move ||inputs.delete_id.set(None)),
                 ])}
@@ -321,6 +395,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         );
     }
     let moving = inputs.move_id.get();
+    let trash = storage.view == "trash";
     let crumbs = storage
         .breadcrumbs
         .iter()
@@ -352,7 +427,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
             .padding((12.0,10.0)).is_enabled(context.available&&(moving.is_none()||folder))
             .on_click(move |_|{
                 inputs.rename.set(name.clone());inputs.delete_id.set(None);inputs.replace_id.set(None);
-                dispatch(if folder{json!({"type":"storage-open","id":id})}else{json!({"type":"storage-select","id":id})});
+                dispatch(if folder&&!trash{json!({"type":"storage-open","id":id})}else{json!({"type":"storage-select","id":id})});
             })
             .child(rsx! {Grid{column_definitions:"24,*,Auto",column_spacing:10.0,
                 Border{vertical_alignment:VerticalAlignment::Center,{icons::icon(if folder{"files"}else{"document"},20.0)}}
@@ -384,20 +459,28 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         }
     }
     rsx! {StackPanel{name:"files-browser",spacing:design::ITEM_GAP,
+        Border{is_visible:storage.active_provider=="workspace",
+            {select_field("Browse workspace","storage-view",&[("folder","Folders"),("recent","Recent files"),("favorites","Favorites"),("projects","Project files"),("documents","Documents"),("trash","Trash")],&storage.view,move |value|{
+                if value!=crate::snapshot().storage.view{
+                    inputs.delete_id.set(None);inputs.replace_id.set(None);inputs.move_id.set(None);
+                    dispatch(json!({"type":"storage-view","value":value}));
+                }
+            })}
+        }
         Grid{column_definitions:"*,Auto",column_spacing:8.0,
             {icon_heading(if context.picker{"Chosen files"}else{"Browse files"},"document")}
             Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,
                 {caption(format!("{} {}",storage.items.len(),if storage.items.len()==1{"item"}else{"items"}))}
             }
         }
-        Grid{column_definitions:"44,*",column_spacing:8.0,is_visible:context.can_list&&storage.breadcrumbs.len()>1,
+        Grid{column_definitions:"44,*",column_spacing:8.0,is_visible:context.can_list&&storage.breadcrumbs.len()>1&&(storage.view.is_empty()||storage.view=="folder"),
             {compact_button("storage-up","Parent folder","up",context.available&&storage.breadcrumbs.len()>1,false,||dispatch(json!({"type":"storage-up"})))}
             WrapPanel{Grid.column:1,item_spacing:8.0,line_spacing:8.0,{crumbs}}
         }
         Grid{column_definitions:"*,44,44",column_spacing:8.0,is_visible:context.can_list,
             {text_box().name("storage-query").automation_properties_name(Some("Search files".into()))
                 .is_visible(context.provider.is_some_and(|p|p.capabilities.search))
-                .placeholder_text("Search this location").text(inputs.search.get()).min_height(design::CONTROL_MIN)
+                .placeholder_text("Search files").text(inputs.search.get()).min_height(design::CONTROL_MIN)
                 .on_changed(TextBox::text_property(),move |value|inputs.search.set_if_changed(value.clone().unwrap_or_default())).into_element()}
             Border{Grid.column:1,is_visible:context.provider.is_some_and(|p|p.capabilities.search),{compact_button("storage-search","Search files","search",context.available,false,
                 move ||dispatch(json!({"type":"storage-search","value":inputs.search.get()})))}}
@@ -406,7 +489,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         }
         {if compact&&moving.is_some(){selection(context,inputs,false)}else{Element::Empty}}
         Border{is_visible:storage.items.is_empty(),
-            {caption(if context.picker{"No files chosen yet."}else if storage.query.is_empty(){"This folder is empty."}else{"No files match your search."})}
+            {caption(if context.picker{"No files chosen yet."}else if !storage.query.is_empty(){"No files match your search."}else if trash{"Trash is empty."}else{"No files here yet."})}
         }
         StackPanel{spacing:8.0,{rows}}
         Border{is_visible:context.can_list&&storage.can_load_more,
@@ -414,7 +497,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         }
         Expander{name:"storage-new-folder",header:"New folder",is_expanded:false,
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
-            is_visible:context.can_list&&context.provider.is_some_and(|p|p.capabilities.create_folder),is_enabled:context.available,
+            is_visible:context.can_list&&(storage.view.is_empty()||storage.view=="folder")&&context.provider.is_some_and(|p|p.capabilities.create_folder),is_enabled:context.available,
             StackPanel{spacing:10.0,margin:(0.0,12.0),
                 {field("Folder name","storage-new-folder-name",inputs.folder.get(),move |value|inputs.folder.set_if_changed(value.to_string()))}
                 {panel_button("storage-create-folder","Create folder","files",!inputs.folder.get().trim().is_empty(),false,move ||{
@@ -425,37 +508,51 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
     }}
 }
 
-/// `available_width` is the page width after application navigation. Wide views
-/// have two bounded scrolling regions; narrow views mount one ordered workflow.
-/// Only one presentation is constructed, preventing duplicate native editors.
+/// The native view selector separates managed projects from provider files.
+/// Both destinations retain a single vertical scroll owner on compact screens.
 pub fn panel(state: &UiSnapshot, inputs: FileInputs, available_width: f64, phone: bool) -> Element {
-    let context = Context::new(state);
     let gutter = design::page_gutter(available_width);
     let content = design::page_content_width(available_width);
     let split = !phone && content >= 900.0;
+    let show_projects = inputs.show_projects.get();
+    rsx! {Grid{name:"files-page",margin:gutter,max_width:design::PAGE_MAX_WIDTH,
+        row_definitions:"Auto,Auto,*",row_spacing:design::SECTION_GAP,
+        {page_header("Files","Manage projects and connected storage.")}
+        Border{Grid.row:1,
+            {panel_action_rows([
+                panel_button("files-projects-tab","My projects","document",true,show_projects,
+                    move ||inputs.show_projects.set(true)),
+                panel_button("files-locations-tab","Locations","files",true,!show_projects,
+                    move ||inputs.show_projects.set(false)),
+            ])}
+        }
+        Border{Grid.row:2,
+            {if show_projects{projects::panel(state,inputs.project,split)}else{locations(state,inputs,split)}}
+        }
+    }}
+}
+
+fn locations(state: &UiSnapshot, inputs: FileInputs, split: bool) -> Element {
+    let context = Context::new(state);
     if split {
-        return rsx! {Grid{name:"files-page",margin:gutter,max_width:design::PAGE_MAX_WIDTH,row_definitions:"Auto,*",row_spacing:design::SECTION_GAP,
-            {page_header("Files","Open, organize and save your documents.")}
-            Grid{name:"files-columns",Grid.row:1,column_definitions:"*,320",column_spacing:design::SECTION_GAP,
-                ScrollViewer{name:"files-scroll",horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
-                    StackPanel{spacing:design::SECTION_GAP,
-                        {location(&context,inputs)}
-                        {transfer(&context)}
-                        {browse(&context,inputs,false)}
-                    }
+        return rsx! {Grid{name:"files-columns",column_definitions:"*,320",column_spacing:design::SECTION_GAP,
+            ScrollViewer{name:"files-scroll",horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
+                StackPanel{spacing:design::SECTION_GAP,
+                    {location(&context,inputs)}
+                    {transfer(&context)}
+                    {browse(&context,inputs,false)}
                 }
-                ScrollViewer{name:"files-details-scroll",Grid.column:1,horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
-                    StackPanel{spacing:design::SECTION_GAP,
-                        {document(&context,inputs)}
-                        {selection(&context,inputs,true)}
-                    }
+            }
+            ScrollViewer{name:"files-details-scroll",Grid.column:1,horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
+                StackPanel{spacing:design::SECTION_GAP,
+                    {document(&context,inputs)}
+                    {selection(&context,inputs,true)}
                 }
             }
         }};
     }
     rsx! {ScrollViewer{name:"files-scroll",horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
-        StackPanel{name:"files-page",spacing:design::SECTION_GAP,margin:gutter,max_width:design::PAGE_MAX_WIDTH,
-            {page_header("Files","Open or save a document.")}
+        StackPanel{spacing:design::SECTION_GAP,
             {location(&context,inputs)}
             {transfer(&context)}
             Expander{name:"storage-document-actions",header:"Save current document",is_expanded:false,

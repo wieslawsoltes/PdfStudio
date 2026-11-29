@@ -68,7 +68,11 @@ export class StorageManager {
       stored = JSON.parse(this.localStorage?.getItem(CONFIG_KEY) || '{}');
     } catch {}
     this.config = {};
-    for (const id of cloudIds) this.config[id] = cleanConfig(config[id] || stored[id] || {});
+    this.deploymentConfig = {};
+    for (const id of cloudIds) {
+      this.deploymentConfig[id] = cleanConfig(config[id] || {});
+      this.config[id] = cleanConfig(stored[id]?.clientId ? stored[id] : config[id] || {});
+    }
     this.auth =
       auth ||
       new OAuthBroker({ windowImpl, documentImpl, fetchImpl, onChange: () => this.publish() });
@@ -77,7 +81,7 @@ export class StorageManager {
       (
         providers || [
           new WorkspaceProvider({ indexedDBImpl }),
-          new LocalDirectoryProvider({ windowImpl }),
+          new LocalDirectoryProvider({ windowImpl, indexedDBImpl }),
           new GoogleDriveProvider(dependency),
           new DropboxProvider(dependency),
           new OneDriveProvider(dependency),
@@ -91,6 +95,7 @@ export class StorageManager {
     this.items = [];
     this.selectedId = null;
     this.query = '';
+    this.view = 'folder';
     this.cursor = null;
     this.busy = false;
     this.progress = 0;
@@ -108,6 +113,15 @@ export class StorageManager {
         mode: provider.mode === 'cloud' ? 'oauth' : provider.mode,
         configured: provider.mode !== 'cloud' || !!this.config[provider.id]?.clientId,
         connected: !!provider.connected,
+        available: provider.available !== false,
+        permission: provider.permission || '',
+        rememberedName: provider.rememberedName || '',
+        authStatus:
+          provider.mode === 'cloud' ? this.auth.status?.(provider.id)?.state || 'ready' : '',
+        configuredByDeployment:
+          !!this.deploymentConfig[provider.id]?.clientId &&
+          JSON.stringify(this.config[provider.id]) ===
+            JSON.stringify(this.deploymentConfig[provider.id]),
         capabilities: { ...provider.capabilities },
         message: provider.message || '',
         ...(provider.mode === 'cloud'
@@ -123,6 +137,7 @@ export class StorageManager {
       items: this.items.map((item) => itemMetadata(item)),
       selectedId: this.selectedId,
       query: this.query,
+      view: this.view,
       canLoadMore: !!this.cursor,
       busy: this.busy,
       progress: this.progress,
@@ -166,6 +181,8 @@ export class StorageManager {
     } else if (this.selectedId === item.id) this.selectedId = null;
   }
   async initialize() {
+    const local = this.providers.get('local');
+    const localReady = local?.initialize ? local.initialize().catch(() => {}) : Promise.resolve();
     try {
       await this.provider('workspace').connect();
       if (this.activeProvider === 'workspace') await this.refresh();
@@ -174,6 +191,12 @@ export class StorageManager {
       this.status = 'Browser workspace unavailable; choose another location';
       this.publish();
     }
+    await localReady;
+    if (this.activeProvider === 'local' && local?.connected && !this.busy) {
+      this.folder = local.root();
+      this.breadcrumbs = [this.folder];
+      await this.refresh();
+    } else this.publish();
     if (this.config['google-drive'].clientId)
       void this.auth
         .prepareGoogle()
@@ -188,10 +211,19 @@ export class StorageManager {
       throw new StorageError('invalid', 'This location does not require OAuth configuration.');
     if (this.busy)
       throw new StorageError('busy', 'Finish or cancel the current storage operation first.');
-    this.config[providerId] = cleanConfig(value);
+    const chosen = cleanConfig(value);
+    this.config[providerId] = chosen.clientId ? chosen : this.deploymentConfig[providerId];
     this.auth.disconnect(providerId);
     try {
-      this.localStorage?.setItem(CONFIG_KEY, JSON.stringify(this.config));
+      const overrides = Object.fromEntries(
+        cloudIds.map((id) => [
+          id,
+          JSON.stringify(this.config[id]) === JSON.stringify(this.deploymentConfig[id])
+            ? {}
+            : this.config[id],
+        ]),
+      );
+      this.localStorage?.setItem(CONFIG_KEY, JSON.stringify(overrides));
     } catch {}
     this.status = 'Public application settings saved';
     this.error = null;
@@ -216,12 +248,13 @@ export class StorageManager {
     this.selectedId = null;
     this.cursor = null;
     this.query = '';
+    this.view = 'folder';
     this.error = null;
-    this.status = provider.message || '';
+    this.status = `${provider.label} selected`;
     this.publish();
     return provider.connected ? this.refresh() : Promise.resolve();
   }
-  connect(id = this.activeProvider) {
+  connect(id = this.activeProvider, connection = {}) {
     if (id !== this.activeProvider) {
       if (this.busy) throw new StorageError('busy', 'Finish the current operation first.');
       this.activeProvider = id;
@@ -230,13 +263,15 @@ export class StorageManager {
       this.items = [];
       this.selectedId = null;
       this.query = '';
+      this.view = 'folder';
       this.cursor = null;
     }
     const provider = this.provider(id);
     return this.run(`Connecting to ${provider.label}…`, async (options) => {
       // The first call stays synchronous through to window.open / requestAccessToken / file picker.
-      if (provider.mode === 'cloud') await this.auth.connect(id, this.config[id], options);
-      else await provider.connect(options);
+      if (provider.mode === 'cloud')
+        await this.auth.connect(id, this.config[id], { ...options, prompt: connection.prompt });
+      else await provider.connect({ ...options, chooseNew: !!connection.chooseNew });
       checkSignal(options.signal);
       this.folder = provider.root();
       this.breadcrumbs = [this.folder];
@@ -244,11 +279,11 @@ export class StorageManager {
       this.status = `Connected to ${provider.label}`;
     });
   }
-  disconnect(id = this.activeProvider) {
+  async disconnect(id = this.activeProvider) {
     this.cancel();
     const provider = this.provider(id);
     if (provider.mode === 'cloud') this.auth.disconnect(id);
-    else provider.disconnect?.();
+    else await provider.disconnect?.();
     if (id === this.activeProvider) {
       this.items = [];
       this.selectedId = null;
@@ -258,6 +293,22 @@ export class StorageManager {
     }
     this.status = `Disconnected from ${provider.label}`;
     this.publish();
+  }
+  prepareAuthentication(id = this.activeProvider) {
+    if (id !== 'google-drive') return Promise.resolve();
+    return this.run('Preparing Google sign-in…', () => this.auth.prepareGoogle());
+  }
+  setView(value) {
+    if (!['folder', 'recent', 'favorites', 'projects', 'documents', 'trash'].includes(value))
+      throw new StorageError('invalid', 'Unknown workspace view.');
+    if (this.busy) throw new StorageError('busy', 'Finish the current operation first.');
+    if (value !== 'folder' && typeof this.provider().catalog !== 'function')
+      throw new StorageError('unsupported', 'This location does not have a local catalog.');
+    this.view = value;
+    this.query = '';
+    this.selectedId = null;
+    this.cursor = null;
+    return this.refresh();
   }
   refresh() {
     return this.run('Loading files…', (options) => this.load(options));
@@ -282,12 +333,33 @@ export class StorageManager {
             ? { ...provider.root(), kind: 'folder' }
             : this.items.find((item) => item.id === id) || (await provider.metadata(id, options));
       if (item.kind !== 'folder') throw new StorageError('invalid', 'Choose a folder.');
+      let ancestors = null;
+      if (this.view !== 'folder') {
+        ancestors = [provider.root()];
+        const parents = [],
+          visited = new Set([item.id]);
+        let parentId = item.parentId;
+        while (parentId && parentId !== ROOT) {
+          if (visited.has(parentId) || visited.size > 256)
+            throw new StorageError('invalid', 'The folder hierarchy is invalid or too deep.');
+          visited.add(parentId);
+          const parent = await provider.metadata(parentId, options);
+          if (parent.kind !== 'folder')
+            throw new StorageError('invalid', 'The parent is not a folder.');
+          parents.unshift({ id: parent.id, name: parent.name });
+          parentId = parent.parentId;
+        }
+        ancestors.push(...parents);
+        if (id !== ROOT) ancestors.push({ id: item.id, name: item.name });
+      }
       this.folder = { id: item.id, name: item.name };
+      this.view = 'folder';
       const previous = this.breadcrumbs.findIndex((crumb) => crumb.id === id);
       this.breadcrumbs =
-        previous >= 0
+        ancestors ||
+        (previous >= 0
           ? this.breadcrumbs.slice(0, previous + 1)
-          : [...this.breadcrumbs, this.folder];
+          : [...this.breadcrumbs, this.folder]);
       this.query = '';
       this.selectedId = null;
       await this.load(options);
@@ -311,8 +383,10 @@ export class StorageManager {
           ? 'Connect to this storage provider first.'
           : 'Choose this location first.',
       );
-    const page = await provider.list({
+    const catalog = this.view !== 'folder' && typeof provider.catalog === 'function';
+    const page = await provider[catalog ? 'catalog' : 'list']({
       parentId: this.folder.id,
+      view: this.view,
       query: this.query,
       cursor: append ? this.cursor : null,
       ...options,
@@ -321,7 +395,7 @@ export class StorageManager {
     // A direct folder listing proves parent identity, including Drive/Graph's
     // root alias and Dropbox's path metadata versus immutable folder IDs.
     const items = page.items.map((item) =>
-      this.rememberItem(item, this.query ? undefined : this.folder.id),
+      this.rememberItem(item, this.query || catalog ? undefined : this.folder.id),
     );
     this.items = append
       ? [
@@ -352,6 +426,13 @@ export class StorageManager {
           expectedRevision: item.revision || undefined,
         });
         checkSignal(transfer.signal);
+        if (provider.markOpened) {
+          try {
+            await provider.markOpened(id, transfer);
+          } catch {
+            checkSignal(transfer.signal);
+          }
+        }
         this.status = `Opened ${item.name}`;
         return { blob, item };
       },
@@ -368,6 +449,8 @@ export class StorageManager {
     );
   }
   write(blob, options = {}) {
+    if (this.view === 'trash')
+      throw new StorageError('invalid', 'Choose a folder before saving a file.');
     validateBlob(blob);
     validateName(options.name);
     requireReplacement(options);
@@ -391,7 +474,10 @@ export class StorageManager {
                 result,
                 options.existingId ? undefined : options.parentId || this.folder.id,
               );
-        if (item.delivery !== 'download') this.updateVisible(item);
+        if (item.delivery !== 'download') {
+          if (this.view === 'folder') this.updateVisible(item);
+          else await this.refreshCatalogAfterCommit(transfer);
+        }
         this.status =
           item.delivery === 'download'
             ? 'Download started. Choose a Files destination in your browser.'
@@ -402,6 +488,8 @@ export class StorageManager {
     );
   }
   createFolder(name) {
+    if (this.view !== 'folder')
+      throw new StorageError('invalid', 'Choose Folders before creating a folder.');
     return this.run('Creating folder…', async (options) => {
       const provider = this.provider();
       if (!provider.capabilities.createFolder)
@@ -424,6 +512,48 @@ export class StorageManager {
   delete(id) {
     return this.mutate('Deleting file…', 'delete', id, []);
   }
+  favorite(id, value) {
+    return this.catalogMutation('Updating favorites…', 'setFavorite', id, [!!value]);
+  }
+  trash(id) {
+    return this.catalogMutation('Moving file to Trash…', 'trash', id);
+  }
+  restore(id) {
+    return this.catalogMutation('Restoring file…', 'restore', id);
+  }
+  purge(id) {
+    return this.catalogMutation('Permanently deleting file…', 'purge', id);
+  }
+  catalogMutation(label, method, id, args = []) {
+    return this.run(label, async (options) => {
+      const provider = this.provider();
+      if (typeof provider[method] !== 'function')
+        throw new StorageError('unsupported', 'This location does not support this operation.');
+      const known = this.known.get(`${provider.id}:${id}`);
+      const result = await provider[method](id, ...args, {
+        ...options,
+        expectedRevision: known?.revision || undefined,
+      });
+      this.known.delete(`${provider.id}:${id}`);
+      this.items = this.items.filter((item) => item.id !== id);
+      await this.refreshCatalogAfterCommit(options);
+      return result;
+    });
+  }
+  async refreshCatalogAfterCommit(options) {
+    try {
+      await this.load(options);
+    } catch (error) {
+      checkSignal(options.signal);
+      this.error = `The change is saved. Refresh the file list: ${error.message}`;
+    }
+  }
+  requestPersistence() {
+    const provider = this.provider();
+    if (!provider.requestPersistence)
+      throw new StorageError('unsupported', 'Choose browser storage to request persistence.');
+    return this.run('Requesting persistent storage…', () => provider.requestPersistence());
+  }
   mutate(label, method, id, args) {
     return this.run(label, async (options) => {
       const provider = this.provider();
@@ -440,10 +570,12 @@ export class StorageManager {
         this.known.delete(`${this.activeProvider}:${id}`);
         if (this.selectedId === id) this.selectedId = null;
         this.status = `Deleted ${known?.name || 'item'}`;
+        if (this.view !== 'folder') await this.refreshCatalogAfterCommit(options);
         return result;
       }
       const item = this.rememberItem(result, method === 'move' ? args[0] : undefined);
-      this.updateVisible(item);
+      if (this.view === 'folder') this.updateVisible(item);
+      else await this.refreshCatalogAfterCommit(options);
       this.status = `${method === 'move' ? 'Moved' : 'Renamed'} ${item.name}`;
       return item;
     });

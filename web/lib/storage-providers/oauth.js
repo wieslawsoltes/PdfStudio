@@ -58,6 +58,9 @@ function publicConfig(provider, config, baseURI) {
 export class OAuthBroker {
   #sessions = new Map();
   #pending = new Map();
+  #expiry = new Map();
+  #grants = new Set();
+  #errors = new Map();
   constructor({
     windowImpl = globalThis.window,
     documentImpl = globalThis.document,
@@ -65,6 +68,8 @@ export class OAuthBroker {
     cryptoImpl = globalThis.crypto,
     now = () => Date.now(),
     onChange = () => {},
+    broadcastChannelImpl = windowImpl?.BroadcastChannel,
+    googleLoadTimeoutMs = 20000,
   } = {}) {
     this.window = windowImpl;
     this.document = documentImpl;
@@ -72,8 +77,33 @@ export class OAuthBroker {
     this.crypto = cryptoImpl;
     this.now = now;
     this.onChange = onChange;
+    this.BroadcastChannel = broadcastChannelImpl;
+    this.googleLoadTimeoutMs = googleLoadTimeoutMs;
     this.googleReady = false;
     this.googleLoading = null;
+  }
+  status(provider) {
+    const state = this.connected(provider)
+      ? 'connected'
+      : this.#pending.has(provider)
+        ? 'connecting'
+        : provider === 'google-drive' && this.googleLoading
+          ? 'loading'
+          : this.#errors.has(provider)
+            ? 'error'
+            : !this.window?.open || !this.crypto?.subtle
+              ? 'unavailable'
+              : provider === 'google-drive' && !this.googleReady
+                ? 'loading'
+                : 'ready';
+    return {
+      state,
+      ready:
+        state === 'ready' ||
+        state === 'connected' ||
+        (state === 'error' && (provider !== 'google-drive' || this.googleReady)),
+      error: this.#errors.get(provider) || null,
+    };
   }
   token(provider) {
     const session = this.#sessions.get(provider);
@@ -92,6 +122,9 @@ export class OAuthBroker {
   }
   disconnect(provider) {
     this.#sessions.delete(provider);
+    clearTimeout(this.#expiry.get(provider));
+    this.#expiry.delete(provider);
+    this.#errors.delete(provider);
     this.#pending.get(provider)?.cancel();
     this.onChange();
   }
@@ -112,72 +145,147 @@ export class OAuthBroker {
       token: data.access_token,
       expiresAt: this.now() + seconds * 1000,
     });
+    this.#grants.add(provider);
+    this.#errors.delete(provider);
+    clearTimeout(this.#expiry.get(provider));
+    const timer = setTimeout(
+      () => {
+        this.#sessions.delete(provider);
+        this.#expiry.delete(provider);
+        this.onChange();
+      },
+      Math.min(2147483647, Math.max(0, seconds * 1000 - 30000)),
+    );
+    timer.unref?.();
+    this.#expiry.set(provider, timer);
     this.onChange();
   }
   prepareGoogle() {
     if (this.window?.google?.accounts?.oauth2) {
       this.googleReady = true;
+      this.#errors.delete('google-drive');
       return Promise.resolve();
     }
     if (this.googleLoading) return this.googleLoading;
     if (!this.document?.createElement)
       return Promise.reject(new StorageError('unsupported', 'Google sign-in requires a browser.'));
+    this.#errors.delete('google-drive');
     this.googleLoading = new Promise((resolve, reject) => {
       const script = this.document.createElement('script');
+      let finished = false;
+      const finish = (error) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timeout);
+        script.onload = script.onerror = null;
+        if (error) {
+          this.googleReady = false;
+          this.#errors.set('google-drive', error.message);
+          script.remove?.();
+          reject(error);
+        } else resolve();
+      };
+      const timeout = setTimeout(
+        () =>
+          finish(
+            new StorageError(
+              'network',
+              'Google sign-in did not load. Check your connection, then choose Retry sign-in.',
+            ),
+          ),
+        this.googleLoadTimeoutMs,
+      );
+      timeout.unref?.();
       script.src = 'https://accounts.google.com/gsi/client';
       script.async = true;
       script.defer = true;
       script.referrerPolicy = 'no-referrer';
       script.onload = () => {
         this.googleReady = !!this.window?.google?.accounts?.oauth2;
-        if (this.googleReady) resolve();
-        else reject(new StorageError('auth_failed', 'Google sign-in could not initialize.'));
-      };
-      script.onerror = () => {
-        this.googleLoading = null;
-        reject(
-          new StorageError(
-            'network',
-            'Google sign-in could not be loaded. Check your connection and content blocker.',
-          ),
+        finish(
+          this.googleReady
+            ? null
+            : new StorageError(
+                'auth_failed',
+                'Google sign-in could not initialize. Choose Retry sign-in.',
+              ),
         );
       };
-      this.document.head.append(script);
+      script.onerror = () =>
+        finish(
+          new StorageError(
+            'network',
+            'Google sign-in could not be loaded. Check your connection and content blocker, then retry.',
+          ),
+        );
+      try {
+        this.document.head.append(script);
+      } catch {
+        finish(
+          new StorageError('network', 'Google sign-in could not be loaded. Choose Retry sign-in.'),
+        );
+      }
+    }).finally(() => {
+      this.googleLoading = null;
+      this.onChange();
     });
+    this.onChange();
     return this.googleLoading;
   }
-  connect(provider, config, { signal } = {}) {
+  connect(provider, config, { signal, prompt } = {}) {
     checkSignal(signal);
     if (this.#pending.has(provider))
       throw new StorageError('busy', 'A connection request is already open.');
-    if (provider === 'google-drive') return this.#google(config, signal);
+    this.#errors.delete(provider);
+    if (provider === 'google-drive') return this.#google(config, signal, prompt);
+    if (prompt != null && !['', 'select_account', 'consent'].includes(prompt))
+      throw new StorageError('invalid', 'Unsupported sign-in prompt.');
+    if (
+      !this.window?.open ||
+      !this.document?.baseURI ||
+      !this.crypto?.subtle ||
+      !this.crypto?.getRandomValues
+    )
+      throw new StorageError(
+        'unsupported',
+        'Web sign-in requires a secure browser. Use System Files to access your device’s signed-in storage providers.',
+      );
     const validated = publicConfig(provider, config, this.document.baseURI),
       endpoints = oauthEndpoints(provider, validated.tenant || 'common');
     // Keep this before the first digest/await for Safari's transient user activation.
-    const popup = this.window.open('about:blank', '_blank', 'popup,width=520,height=720');
+    let popup;
+    try {
+      popup = this.window.open('about:blank', '_blank', 'popup,width=520,height=720');
+    } catch {}
     if (!popup)
       throw new StorageError(
         'popup_blocked',
-        'Allow the sign-in popup, then choose Connect again.',
+        'Allow the sign-in popup and retry, or choose System Files to open files through your device’s signed-in storage providers.',
       );
     return new Promise((resolve, reject) => {
       let finished = false,
         verifier = '',
-        state = '',
+        state = base64url(this.crypto.getRandomValues(new Uint8Array(32))),
         timeout,
-        poll;
+        poll,
+        channel;
+      const exchangeController = new AbortController();
       const expiresAt = this.now() + 5 * 60 * 1000;
       const finish = (error) => {
         if (finished) return;
         finished = true;
         clearTimeout(timeout);
         clearInterval(poll);
+        channel?.close();
+        exchangeController.abort();
         this.window.removeEventListener('message', receive);
         signal?.removeEventListener('abort', abort);
         this.#pending.delete(provider);
         try {
           popup.close();
         } catch {}
+        if (error && error.kind !== 'cancelled') this.#errors.set(provider, error.message);
+        this.onChange();
         if (error) reject(error);
         else resolve();
       };
@@ -186,7 +294,7 @@ export class OAuthBroker {
         if (
           finished ||
           event.origin !== new URL(validated.redirectUri).origin ||
-          event.source !== popup ||
+          (!event.fromChannel && event.source !== popup) ||
           event.data?.type !== 'pdf-studio-storage-oauth' ||
           event.data.state !== state ||
           !state
@@ -197,6 +305,7 @@ export class OAuthBroker {
           finish(new StorageError('auth_failed', 'The sign-in request expired. Connect again.'));
           return;
         }
+        channel?.postMessage({ type: 'pdf-studio-storage-oauth-accepted', state });
         state = '';
         clearInterval(poll);
         if (event.data.error) {
@@ -220,7 +329,7 @@ export class OAuthBroker {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body,
-            signal,
+            signal: exchangeController.signal,
             credentials: 'omit',
             mode: 'cors',
             redirect: 'error',
@@ -240,21 +349,43 @@ export class OAuthBroker {
       };
       this.#pending.set(provider, { cancel: abort });
       this.window.addEventListener('message', receive);
+      if (typeof this.BroadcastChannel === 'function') {
+        try {
+          channel = new this.BroadcastChannel(`pdf-studio-storage-oauth:${state}`);
+          channel.onmessage = (event) => {
+            // BroadcastChannel is same-origin; the unguessable channel/state binds this request.
+            if (event.origin && event.origin !== new URL(validated.redirectUri).origin) return;
+            void receive({
+              ...event,
+              data: event.data,
+              origin: new URL(validated.redirectUri).origin,
+              fromChannel: true,
+            });
+          };
+        } catch {
+          channel = null;
+        }
+      }
+      this.onChange();
       signal?.addEventListener('abort', abort, { once: true });
       timeout = setTimeout(
         () =>
           finish(new StorageError('auth_failed', 'The sign-in request timed out. Connect again.')),
         5 * 60 * 1000,
       );
-      poll = setInterval(() => {
-        if (popup.closed) finish(cancelled());
-      }, 400);
+      // COOP can sever WindowProxy and report closed while the sign-in tab is still alive.
+      // With the same-origin channel available, explicit Cancel and timeout own cancellation.
+      if (!channel)
+        poll = setInterval(() => {
+          try {
+            if (popup.closed) finish(cancelled());
+          } catch {}
+        }, 400);
       void (async () => {
         try {
           const pkce = await createPkce(this.crypto);
           if (finished) return;
           verifier = pkce.verifier;
-          state = base64url(this.crypto.getRandomValues(new Uint8Array(32)));
           const url = new URL(endpoints.authorize);
           for (const [key, value] of Object.entries({
             client_id: validated.clientId,
@@ -269,6 +400,7 @@ export class OAuthBroker {
               : { response_mode: 'query' }),
           }))
             url.searchParams.set(key, value);
+          if (provider === 'onedrive' && prompt) url.searchParams.set('prompt', prompt);
           popup.location.href = url.href;
         } catch (error) {
           finish(error);
@@ -276,9 +408,11 @@ export class OAuthBroker {
       })();
     });
   }
-  #google(config, signal) {
-    if (!config?.clientId?.trim())
+  #google(config, signal, prompt) {
+    if (typeof config?.clientId !== 'string' || !config.clientId.trim())
       throw new StorageError('not_configured', 'Enter a Google OAuth web client ID first.');
+    if (prompt != null && !['', 'consent', 'select_account'].includes(prompt))
+      throw new StorageError('invalid', 'Unsupported Google sign-in prompt.');
     if (!this.googleReady) {
       void this.prepareGoogle().catch(() => {});
       throw new StorageError(
@@ -295,11 +429,14 @@ export class OAuthBroker {
         clearTimeout(timeout);
         signal?.removeEventListener('abort', abort);
         this.#pending.delete('google-drive');
+        if (error && error.kind !== 'cancelled') this.#errors.set('google-drive', error.message);
+        this.onChange();
         if (error) reject(error);
         else resolve();
       };
       const abort = () => finish(cancelled());
       this.#pending.set('google-drive', { cancel: abort });
+      this.onChange();
       signal?.addEventListener('abort', abort, { once: true });
       timeout = setTimeout(
         () =>
@@ -325,13 +462,21 @@ export class OAuthBroker {
           error_callback: (error) =>
             finish(
               new StorageError(
-                error.type === 'popup_failed_to_open' ? 'popup_blocked' : 'auth_denied',
-                'Google sign-in did not finish. Allow its popup and choose Connect again.',
+                error.type === 'popup_failed_to_open'
+                  ? 'popup_blocked'
+                  : error.type === 'popup_closed'
+                    ? 'cancelled'
+                    : 'auth_denied',
+                error.type === 'popup_closed'
+                  ? 'Storage operation cancelled.'
+                  : 'Google sign-in did not finish. Allow its popup and retry, or use System Files for device-managed storage access.',
               ),
             ),
         });
         // SDK readiness is checked before entering this direct user-gesture call.
-        client.requestAccessToken({ prompt: 'consent' });
+        client.requestAccessToken({
+          prompt: prompt ?? (this.#grants.has('google-drive') ? '' : 'select_account'),
+        });
       } catch (error) {
         finish(
           new StorageError('auth_failed', 'Google sign-in could not start. Choose Connect again.', {

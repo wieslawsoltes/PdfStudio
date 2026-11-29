@@ -41,12 +41,14 @@ import {
 } from './scan-workflow.js';
 import { exportXfdf, importXfdf, mergeXfdf } from './xfdf.js';
 import { PagePreviewScheduler } from './page-previews.js';
+import { ProjectLibrary } from './project-library.js';
 
 export class StudioController {
-  constructor(runtime) {
+  constructor(runtime, { storageConfig = globalThis.pdfStudioStorageConfig || {} } = {}) {
     this.runtime = runtime;
     this.history = new History(newDocument());
     this.assets = new AssetStore();
+    this.projectLibrary = new ProjectLibrary(this);
     this.processor = new Processor();
     this.selectedId = null;
     this.selection = new Set();
@@ -111,7 +113,7 @@ export class StudioController {
     this.readyState = false;
     this.lastEdit = null;
     this.storage = new StorageManager({
-      config: globalThis.pdfStudioStorageConfig || {},
+      config: storageConfig,
       onChange: () => this.publish(),
     });
     this.camera = new Camera(
@@ -148,6 +150,7 @@ export class StudioController {
       : [1000, 1000];
     return {
       title: this.document.title,
+      projectLibrary: this.projectLibrary?.snapshot(),
       status: this.status,
       busy: this.busy || !!storage?.busy,
       progress: this.progress * 100,
@@ -240,6 +243,10 @@ export class StudioController {
     this.readyState = true;
     this.publish();
     await this.assets.open();
+    await this.projectLibrary.initialize().catch((error) => {
+      this.projectLibrary.error = error.message;
+      this.publish();
+    });
     void this.storage.initialize().catch((error) => this.fail(error));
     try {
       await this.processor.ready();
@@ -251,6 +258,8 @@ export class StudioController {
       const saved = await this.assets.restore();
       if (saved && this.document === initial) {
         this.history.replace(saved);
+        this.projectLibrary.managed.add(saved.id);
+        this.projectLibrary.lastSavedDocument = this.document;
         this.ensureSelection();
         this.status = `Restored ${saved.pages.length} page${saved.pages.length === 1 ? '' : 's'} from this device`;
         this.publish();
@@ -314,7 +323,8 @@ export class StudioController {
         return;
       }
       try {
-        await this.assets.save(this.document);
+        if (this.projectLibrary) await this.projectLibrary.save(this.document);
+        else await this.assets.save(this.document);
       } catch (error) {
         this.status = 'Automatic recovery could not be saved. Use Save project to keep your work.';
         this.publish();
@@ -534,9 +544,19 @@ export class StudioController {
       );
   }
   async openProject(file) {
+    await this.projectLibrary?.flush();
     const document = await this.assets.unpack(file),
       first = document.pages[0];
     if (first) await this.processed(first, 300);
+    await this.activateDocument(document);
+    if (this.projectLibrary) await this.projectLibrary.save(this.document, { force: true });
+    else this.scheduleSave();
+  }
+  async activateDocument(document) {
+    clearTimeout(this.saveTimer);
+    clearTimeout(this.renderTimer);
+    this.camera?.stop();
+    this.cameraOpen = false;
     this.interactionEpoch++;
     this.previewEpoch++;
     this.lastEdit = null;
@@ -549,9 +569,11 @@ export class StudioController {
     this.draftCrop = null;
     this.compare = false;
     this.status = `Opened ${document.title}`;
-    this.scheduleSave();
     this.publish();
-    await this.renderPreview();
+    await this.renderPreview().catch((error) => {
+      this.error = `The project is open, but its preview could not be rendered: ${error.message}`;
+      this.publish();
+    });
     void this.refreshThumbnails();
   }
   async addBlank() {
