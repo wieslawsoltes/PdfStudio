@@ -51,38 +51,46 @@ pub fn panel(state: &UiSnapshot, inputs: FileInputs, phone: bool) -> Element {
         .find(|item| Some(&item.id) == storage.selected_id.as_ref());
     let moving = inputs.move_id.get();
     let active = storage.active_provider.clone();
-    let picker = combo_box()
-        .name("storage-provider")
-        .automation_properties_name(Some("Storage location".into()))
-        .min_height(44.0)
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .selected_index(
-            storage
-                .providers
-                .iter()
-                .position(|p| p.id == storage.active_provider)
-                .unwrap_or(0) as i32,
-        )
-        .on_changed(SelectingItemsControl::selected_index_property(), {
-            let providers = storage.providers.clone();
-            move |index| {
-                if let Some(p) = providers.get(*index as usize) {
-                    inputs.delete_id.set(None);
-                    inputs.replace_id.set(None);
-                    inputs.move_id.set(None);
-                    inputs.search.set(String::new());
-                    dispatch(json!({"type":"storage-select-provider","value":p.id}));
+    // Files is retained while hidden, including before the first host snapshot.
+    // Mount the picker with its items: native initialization defers selection
+    // until children exist. A retained empty picker would coerce index 0 to -1
+    // and an unchanged index would not be reapplied when its items arrive.
+    let picker = if storage.providers.is_empty() {
+        Element::Empty
+    } else {
+        combo_box()
+            .name("storage-provider")
+            .automation_properties_name(Some("Storage location".into()))
+            .min_height(44.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .selected_index(
+                storage
+                    .providers
+                    .iter()
+                    .position(|p| p.id == storage.active_provider)
+                    .map_or(-1, |index| index as i32),
+            )
+            .on_changed(SelectingItemsControl::selected_index_property(), {
+                let providers = storage.providers.clone();
+                move |index| {
+                    if let Some(p) = providers.get(*index as usize) {
+                        inputs.delete_id.set(None);
+                        inputs.replace_id.set(None);
+                        inputs.move_id.set(None);
+                        inputs.search.set(String::new());
+                        dispatch(json!({"type":"storage-select-provider","value":p.id}));
+                    }
                 }
-            }
-        })
-        .children(
-            storage
-                .providers
-                .iter()
-                .map(|p| combo_box_item().child(p.label.clone()).into_element())
-                .collect::<Vec<_>>(),
-        )
-        .into_element();
+            })
+            .children(
+                storage
+                    .providers
+                    .iter()
+                    .map(|p| combo_box_item().child(p.label.clone()).into_element())
+                    .collect::<Vec<_>>(),
+            )
+            .into_element()
+    };
     let connect = if let Some(p) = provider {
         let label = p.label.clone();
         rsx! {StackPanel{spacing:10.0,
