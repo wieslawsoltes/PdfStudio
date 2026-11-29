@@ -291,7 +291,7 @@ impl DocumentCanvas {
         let weak = this.downgrade();
         let enabled = Subscription::new(
             FerroObjectExtensions::get_observable(
-                this.upcast_ref::<ferroui_base::FerroObject>(),
+                &**this.upcast_ref::<ferroui_base::FerroObject>(),
                 ferroui_base::input::InputElement::is_effectively_enabled_property(),
             )
             .subscribe_fn(move |enabled| {

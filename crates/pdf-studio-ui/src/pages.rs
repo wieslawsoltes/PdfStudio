@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct PageItem {
     id: String,
     index: usize,
