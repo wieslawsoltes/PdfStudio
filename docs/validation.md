@@ -61,6 +61,11 @@ FerroUI's actual signal/owner runtime using native thread-local storage and an a
 owner. It verifies deduplication, disposal and replacement without compiling the renderer.
 Native mounting, layout and input are covered separately by the rendered browser workflows.
 
+Visibility regressions cover page captions touching a viewport with zero area, including
+floating-point drift after revealing a distant page. The rendered gate goes to page 397
+through the View drawer, waits for its viewport to settle, and verifies that Previous
+selects page 396. Page-edge hit testing remains inclusive.
+
 ## Engines and document correctness
 
 | Area | Evidence |

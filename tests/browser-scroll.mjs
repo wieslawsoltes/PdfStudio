@@ -531,17 +531,29 @@ try {
   );
   await checkReadingFooter();
   await scrollBeyondSelectedFirstPage();
-  await click('page-position');
-  await page.waitFor(
-    `${workspaceExpression}.panel==='view'&&${workspaceExpression}.panelVisible`,
-    15_000,
-  );
-  await scrollTo('view-page-number', 'inspector-scroll');
-  await click('view-page-number');
-  await page.press('a', ['ctrl']);
-  await page.type('1');
-  await scrollTo('view-go-page', 'inspector-scroll');
-  await click('view-go-page');
+  async function goToPage(number) {
+    const viewport = await canvas();
+    await click('page-position');
+    await page.waitFor(
+      `${workspaceExpression}.panel==='view'&&${workspaceExpression}.panelVisible`,
+      15_000,
+    );
+    await scrollTo('view-page-number', 'inspector-scroll');
+    await click('view-page-number');
+    await page.press('a', ['ctrl']);
+    await page.type(String(number));
+    await scrollTo('view-go-page', 'inspector-scroll');
+    await click('view-go-page');
+    // Closing a docked View pane changes page widths and reflows the canvas.
+    // Assert the reading range only after that real layout and host echo settle.
+    await page.waitFor(
+      `!${workspaceExpression}.panelVisible&&Math.abs(${canvasExpression}.viewportWidth-${viewport.viewportWidth})<=1&&Math.abs(${canvasExpression}.viewportHeight-${viewport.viewportHeight})<=1`,
+      15_000,
+    );
+    await settled(`s.selectedId===${JSON.stringify(document.pages[number - 1].id)}`);
+    await frames();
+  }
+  await goToPage(1);
   await page.waitFor(
     `!${workspaceExpression}.panelVisible&&${canvasExpression}.firstVisibleIndex===0`,
     15_000,
@@ -553,6 +565,21 @@ try {
   await checkReadingFooter();
   await documentUnchanged('visible-range footer and same-page navigation');
   await record('desktop: reading range and explicit same-page reveal');
+
+  // A previous page's caption touching the viewport boundary has no visible
+  // area. Counting it makes Previous skip a page after an explicit navigation.
+  await goToPage(397);
+  assert((await canvas()).firstVisibleIndex === 396, 'Go to page counted a clipped previous page');
+  await checkReadingFooter();
+  await click('previous-page');
+  await settled(`s.selectedId===${JSON.stringify(document.pages[395].id)}`);
+  assert((await canvas()).firstVisibleIndex === 395, 'Previous skipped the adjacent reading page');
+  await checkReadingFooter();
+  await documentUnchanged('precise reading-page boundaries');
+  await record('desktop: exact reading boundary and adjacent Previous');
+  await goToPage(1);
+  await page.waitFor(`${canvasExpression}.firstVisibleIndex===0`, 15_000);
+
   const zoomBefore = (await state()).zoom;
   const beforeZoomLayout = (await canvas()).layoutBuilds;
   await wheel(-120, 2);

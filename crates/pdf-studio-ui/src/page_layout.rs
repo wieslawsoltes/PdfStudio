@@ -282,6 +282,7 @@ impl PageLayout {
 
     pub fn visible(&self, viewport: PageRect) -> Vec<usize> {
         let first = self.rows.partition_point(|row| row.bottom < viewport.y);
+        let point_query = viewport.width == 0.0 && viewport.height == 0.0;
         let mut pages = Vec::new();
         for row in &self.rows[first..] {
             if row.top > viewport.y + viewport.height {
@@ -290,7 +291,18 @@ impl PageLayout {
             pages.extend((row.start..row.end).filter(|&index| {
                 let mut rect = self.pages[index];
                 rect.height += 24.0;
-                rect.intersects(viewport)
+                if point_query {
+                    rect.intersects(viewport)
+                } else {
+                    // A caption merely touching the viewport is not visible.
+                    // Allow for rounding in long-document coordinates without
+                    // changing the inclusive point queries used by hit().
+                    let width = (rect.x + rect.width).min(viewport.x + viewport.width)
+                        - rect.x.max(viewport.x);
+                    let height = (rect.y + rect.height).min(viewport.y + viewport.height)
+                        - rect.y.max(viewport.y);
+                    width > 1e-7 && height > 1e-7
+                }
             }));
         }
         pages
@@ -499,6 +511,85 @@ mod tests {
         let scroll = layout.reveal(19, (0.0, 0.0), VIEW);
         assert!(layout.pages[19].y >= scroll.1 && layout.pages[19].y < scroll.1 + VIEW.height);
         assert_eq!(layout.reveal(19, scroll, VIEW), scroll);
+    }
+
+    #[test]
+    fn revealed_page_does_not_count_a_caption_touching_the_viewport_edge() {
+        let viewport = PageSize {
+            width: 696.0,
+            height: 727.0,
+        };
+        let page = PageSize {
+            width: 400.0,
+            height: 566.0,
+        };
+        let layout = PageLayout::new(
+            &[page; 500],
+            viewport,
+            PageLayoutMode::Continuous,
+            1.0,
+            false,
+        );
+        let scroll = layout.reveal(396, (0.0, 0.0), viewport);
+        let view = PageRect {
+            x: scroll.0,
+            y: scroll.1,
+            width: viewport.width,
+            height: viewport.height,
+        };
+        let visible = layout.visible(view);
+        assert_eq!(visible, vec![396]);
+        let reading = ReadingPosition {
+            first: visible.first().copied(),
+            last: visible.last().copied(),
+            total: 500,
+        };
+        assert_eq!(reading.label(), "397 / 500");
+        assert_eq!(reading.previous(), Some(395));
+        assert_eq!(reading.next(), Some(397));
+
+        // Arithmetic drift at a shared edge must not invent a visible page,
+        // while a real caption sliver still participates in drawing/navigation.
+        assert_eq!(
+            layout.visible(PageRect {
+                y: view.y - 5e-8,
+                ..view
+            }),
+            vec![396]
+        );
+        assert_eq!(
+            layout.visible(PageRect {
+                y: view.y - 0.5,
+                ..view
+            }),
+            vec![395, 396]
+        );
+
+        let target = layout.pages[396];
+        let bottom_touch = PageRect {
+            y: target.y - view.height,
+            ..view
+        };
+        assert!(!layout.visible(bottom_touch).contains(&396));
+        let side_touch = PageRect {
+            x: target.x + target.width,
+            y: target.y,
+            width: 10.0,
+            height: 10.0,
+        };
+        assert!(layout.visible(side_touch).is_empty());
+
+        // Point hit testing keeps both page edges inclusive and excludes the
+        // caption even though caption area contributes to visible rows.
+        assert_eq!(layout.hit(target.x, target.y), Some(396));
+        assert_eq!(
+            layout.hit(target.x + target.width, target.y + target.height),
+            Some(396)
+        );
+        assert_eq!(
+            layout.hit(target.x + 1.0, target.y + target.height + 0.5),
+            None
+        );
     }
 
     #[test]
