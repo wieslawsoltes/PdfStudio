@@ -17,7 +17,7 @@ rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-
 rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
 /tmp/pdf-studio-workspace-tests
 cargo test --locked -p ferroui-base --lib scroll_inertia_ -- --test-threads=1
-cargo test --locked -p ferroui-controls --lib primitives::track_tests:: -- --test-threads=1
+cargo test --manifest-path FerroUI/Cargo.toml --locked --target-dir target -p ferroui-controls --lib primitives::track_tests:: -- --test-threads=1
 node scripts/verify-reading-footer.mjs
 npm ci
 scripts/build-web.sh
@@ -307,6 +307,34 @@ See [fluent-workspace.md](fluent-workspace.md) for the destination and workflow 
 [adaptive-workspace.md](adaptive-workspace.md) for exact presentation contracts, and
 the [workflow results](https://github.com/wieslawsoltes/PdfStudio/actions) for the
 production build and rendered acceptance outcome of each published revision.
+
+## Native scrolling acceptance — 2026-11-29
+
+The local rendered `tests/browser-scroll.mjs` run completed **17 recorded stages**
+without a failure, using the final native Track implementation. Evidence is recorded
+in `tmp/scroll-performance.json`; the gate checks native work counts, bounded resource
+occupancy and input behavior rather than elapsed-time thresholds.
+
+| Check | Observed result |
+| --- | --- |
+| Virtualized Pages list | The desktop checkpoint realized **15 of 500 rows** in a **681-pixel-high** native viewport. Far scrolling, recycling, separate batch checkboxes and targeted thumbnail refresh passed without replacing the item source or revealing the selected page again. |
+| Document geometry reuse | `layoutBuilds` remained **1** across wheel scrolling and cached backscroll. Returning to resident previews required no additional preview delivery. |
+| Readable-preview cache | Peak fixture occupancy was **12 pages / 10,867,200 raw pixel bytes**. The implementation enforces both the **12-page** and **64 MiB** limits; rendered checks assert both bounds. This small fixture does not independently exhaust the byte budget. |
+| Native scrollbar accuracy | The largest recorded middle-of-track error was **0.75 track pixels**, below the **2-pixel** acceptance threshold. Dragging to the minimum reached an exact zero offset in both phone sizes. |
+| Mobile Pages workflow | At **390 × 844** and **390 × 300**, touch scrolling preserved page and batch selection, checked controls retained **44 × 44 pixel** minimum targets, and Page actions retained the list source and scroll position on return. |
+
+At 390 × 844, native document inertia coasted and stopped naturally, a new contact
+cancelled momentum, and opening a sheet interrupted both held native dragging and
+drawing. Two-finger pinch navigation while a drawing tool was selected changed zoom
+without creating an annotation or leaving inertia active. These checks also preserved
+the underlying document contents.
+
+The fixture contains 500 pages sharing **one 400 × 566 source image**. These results
+establish bounded realized controls, cache occupancy and interaction behavior for
+that authored workload; they make no FPS, physical-device or PDF-decoding throughput
+claim. The separate native Controls regression command uses
+`--manifest-path FerroUI/Cargo.toml` so that FerroUI owns its development dependencies;
+this local browser result does not claim a successful CI execution of that native gate.
 
 ## Device and format coverage still required
 

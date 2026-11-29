@@ -173,7 +173,10 @@ try {
     const bottom = down.y - thumb.height / 2;
     const trackTravel = bottom - top;
     assert(trackTravel > 0, `${owner} scrollbar thumb has no usable travel`);
-    const target = top + trackTravel * requestedFraction;
+    // Endpoints exercise native clamping, not the rounded rendered thumb
+    // centre: a subpixel track error can represent a whole document row.
+    const endpointOvershoot = requestedFraction === 0 ? -8 : requestedFraction === 1 ? 8 : 0;
+    const target = top + trackTravel * requestedFraction + endpointOvershoot;
     await page.mouseMove(x, start);
     await page.mouseDown(x, start);
     for (let step = 1; step <= 8; step++) {
@@ -207,6 +210,7 @@ try {
       nativeViewport,
       trackTravel,
       errorInTrackPixels,
+      endpointOvershoot,
     };
     (report.scrollbarDrags ??= []).push(drag);
     // Pointer moves deliberately stay batched between native layouts. Track
@@ -215,6 +219,12 @@ try {
       errorInTrackPixels <= 2,
       `${owner} thumb missed its requested position by more than 2 track pixels: ${JSON.stringify(drag)}`,
     );
+    if (requestedFraction === 0 || requestedFraction === 1) {
+      assert(
+        Math.abs(nativeOffset - nativeRange * requestedFraction) <= 0.000001,
+        `${owner} did not clamp to the exact native endpoint: ${JSON.stringify(drag)}`,
+      );
+    }
   }
   async function focusCanvas() {
     const rect = await bounds('document-canvas');
@@ -850,6 +860,7 @@ try {
     await checkList(`${viewport.name} initial page list`);
     await dragScrollbar('pages-scroll', 0);
     await page.waitFor(`${pagesExpression}.firstRealizedIndex===0`, 15_000);
+    await scrollTo(`page-${document.pages[0].id}`, 'pages-scroll');
     await tap(`page-${document.pages[0].id}`);
     await settled(`s.selectedId===${JSON.stringify(document.pages[0].id)}`);
     await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
