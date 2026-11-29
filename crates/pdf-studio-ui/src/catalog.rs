@@ -103,7 +103,11 @@ fn matches(tool: &Tool, query: &str) -> bool {
 
 fn card(tool: &'static Tool, state: &UiSnapshot, open: Rc<dyn Fn(Pane)>) -> Element {
     let target = tool.target;
-    let enabled = !state.camera_open && (!matches!(target, Target::Command(_)) || !state.busy);
+    let enabled = !state.camera_open
+        && match target {
+            Target::Pane(_) => !state.pages.is_empty(),
+            Target::Command(_) => !state.busy,
+        };
     button()
         .key(tool.name)
         .name(tool.name)
