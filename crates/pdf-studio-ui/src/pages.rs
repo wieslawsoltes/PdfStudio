@@ -96,6 +96,3 @@ fn page_actions(state: &UiSnapshot) -> Element {
     }}
 }
 
-pub fn properties(state: &UiSnapshot) -> Element {
-    rsx! {StackPanel{spacing:9.0,{page_name(state)}{page_actions(state)}}}
-}

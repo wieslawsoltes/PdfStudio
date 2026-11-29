@@ -150,6 +150,7 @@ impl Workspace {
 
     /// Escape closes exactly one presentation level. The host handles the
     /// active document operation only when this returns false.
+    #[cfg(test)]
     pub fn dismiss(&mut self) -> bool {
         self.dismiss_visible(true)
     }
