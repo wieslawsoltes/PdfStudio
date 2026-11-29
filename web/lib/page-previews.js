@@ -1,7 +1,11 @@
+const MAX_VISIBLE_PAGES = 12;
+const MAX_SENT_RECORDS = MAX_VISIBLE_PAGES * 2;
+
 /**
- * Sequential, latest-viewport-wins preview scheduling. Only visible page IDs
- * cross the native bridge; neither PDFs nor undo state are modified. There is
- * no second RGBA cache in JavaScript: the retained view owns bounded bitmaps.
+ * Sequential, latest-viewport-wins preview scheduling. The immutable document
+ * is indexed once per revision; each viewport request examines at most 12 IDs.
+ * Native cache inventory allows backscroll reuse without keeping another RGBA
+ * cache in JavaScript. Only bounded resolution metadata is retained here.
  */
 export class PagePreviewScheduler {
   constructor({ state, render, deliver, onError = console.warn }) {
@@ -10,35 +14,61 @@ export class PagePreviewScheduler {
     this.deliver = deliver;
     this.onError = onError;
     this.wanted = [];
+    this.wantedById = new Map();
+    this.resident = new Set();
     this.sent = new Map();
     this.failed = new Set();
+    this.pageIndex = new Map();
+    this.indexDocument = null;
+    this.indexPages = null;
+    this.indexRevision = null;
     this.running = null;
     this.generation = 0;
+    this.contentEpoch = 0;
   }
 
-  request({ revision, pages = [] } = {}) {
+  request({ revision, pages = [], cached } = {}) {
     const current = this.state();
     if (!Number.isSafeInteger(revision) || revision !== current.revision) return;
-    const byId = new Map(current.document.pages.map((page) => [page.id, page]));
+    if (
+      this.indexDocument !== current.document ||
+      this.indexPages !== current.document.pages ||
+      this.indexRevision !== revision
+    ) {
+      this.invalidate();
+      this.indexDocument = current.document;
+      this.indexPages = current.document.pages;
+      this.indexRevision = revision;
+      for (const page of this.indexPages) this.pageIndex.set(page.id, page);
+    }
     const seen = new Set();
-    this.wanted = (Array.isArray(pages) ? pages : []).slice(0, 12).flatMap((entry) => {
-      if (!entry || !byId.has(entry.id) || seen.has(entry.id)) return [];
-      seen.add(entry.id);
-      const requested = Number(entry.maxSide);
-      return [
-        {
-          id: entry.id,
-          revision,
-          maxSide: Number.isFinite(requested)
-            ? Math.round(Math.max(256, Math.min(1200, requested)))
-            : 900,
-        },
-      ];
-    });
+    this.wanted = (Array.isArray(pages) ? pages : [])
+      .slice(0, MAX_VISIBLE_PAGES)
+      .flatMap((entry) => {
+        if (!entry || !this.pageIndex.has(entry.id) || seen.has(entry.id)) return [];
+        seen.add(entry.id);
+        const requested = Number(entry.maxSide);
+        return [
+          {
+            id: entry.id,
+            revision,
+            maxSide: Number.isFinite(requested)
+              ? Math.round(Math.max(256, Math.min(1200, requested)))
+              : 900,
+          },
+        ];
+      });
+    this.wantedById = new Map(this.wanted.map((item) => [item.id, item]));
     this.generation++;
     this.failed.clear();
+    // A supplied inventory is authoritative, even for a currently wanted ID:
+    // native eviction must invalidate an old "sent" marker. Older native
+    // hosts omit it and retain the previous viewport-only behavior.
+    this.resident = Array.isArray(cached)
+      ? new Set(cached.slice(0, MAX_VISIBLE_PAGES).filter((id) => this.pageIndex.has(id)))
+      : seen;
     for (const [id, item] of this.sent) {
-      if (!seen.has(id) || item.revision !== revision) this.sent.delete(id);
+      if (!this.resident.has(id) || item.revision !== revision) this.sent.delete(id);
     }
     return this.start();
   }
@@ -53,12 +83,16 @@ export class PagePreviewScheduler {
     return this.running;
   }
 
-  next() {
-    const current = this.state();
+  next(current = this.state()) {
+    if (
+      this.indexDocument !== current.document ||
+      this.indexPages !== current.document.pages ||
+      this.indexRevision !== current.revision
+    )
+      return;
     return this.wanted.find((item) => {
       const sent = this.sent.get(item.id);
       return (
-        item.revision === current.revision &&
         !this.failed.has(item.id) &&
         (!sent || sent.revision !== item.revision || sent.maxSide < item.maxSide)
       );
@@ -67,32 +101,53 @@ export class PagePreviewScheduler {
 
   invalidate() {
     this.generation++;
+    this.contentEpoch++;
     this.wanted = [];
+    this.wantedById.clear();
+    this.resident.clear();
     this.sent.clear();
     this.failed.clear();
+    this.pageIndex.clear();
+    this.indexDocument = null;
+    this.indexPages = null;
+    this.indexRevision = null;
   }
 
   async drain() {
     for (;;) {
       const current = this.state();
-      const next = this.next();
+      const next = this.next(current);
       if (!next) return;
-      const page = current.document.pages.find((item) => item.id === next.id);
+      const page = this.pageIndex.get(next.id);
       if (!page) {
         this.failed.add(next.id);
         continue;
       }
       const generation = this.generation;
+      const contentEpoch = this.contentEpoch;
       try {
         const image = await this.render(page, next.maxSide);
         const live = this.state();
-        const wanted = this.wanted.find(
-          (item) => item.id === next.id && item.revision === next.revision,
-        );
-        if (current.document !== live.document || next.revision !== live.revision || !wanted)
+        const wanted = this.wantedById.get(next.id);
+        if (
+          contentEpoch !== this.contentEpoch ||
+          current.document !== live.document ||
+          next.revision !== live.revision ||
+          !wanted
+        )
           continue;
         await this.deliver(next.id, next.revision, image);
+        // The bridge is normally synchronous. An asynchronous embedding host
+        // must not let a late acknowledgement repopulate invalidated metadata.
+        if (
+          contentEpoch !== this.contentEpoch ||
+          (!this.wantedById.has(next.id) && !this.resident.has(next.id))
+        )
+          continue;
+        this.sent.delete(next.id);
         this.sent.set(next.id, { revision: next.revision, maxSide: next.maxSide });
+        // At most 12 resident records plus 12 subsequent viewport deliveries.
+        while (this.sent.size > MAX_SENT_RECORDS) this.sent.delete(this.sent.keys().next().value);
       } catch (error) {
         if (generation === this.generation) this.failed.add(next.id);
         this.onError('Page preview could not be made', next.id, error);

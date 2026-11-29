@@ -123,3 +123,157 @@ test('an already-cached viewport finishing in the same turn pumps the new viewpo
   );
   assert.equal(f.scheduler.running, null);
 });
+
+test('500-page documents are indexed once across viewport requests and drain lookups', async () => {
+  let idReads = 0;
+  const pages = Array.from({ length: 500 }, (_, index) => ({
+    index,
+    get id() {
+      idReads++;
+      return String(index);
+    },
+  }));
+  const f = fixture(async (page) => ({ index: page.index }));
+  f.state = { document: { pages }, revision: 1 };
+  await f.scheduler.request({ revision: 2, pages: [{ id: '0' }] });
+  assert.equal(idReads, 0, 'An obsolete viewport must not build an index');
+  for (let start = 0; start < 200; start += 4) {
+    await f.scheduler.request({
+      revision: 1,
+      pages: Array.from({ length: 4 }, (_, index) => ({ id: String(start + index) })),
+    });
+  }
+  assert.equal(f.delivered.length, 200);
+  assert.equal(idReads, 500, 'Scrolling or draining rescanned the document');
+
+  f.state = { document: { pages }, revision: 2 };
+  await f.scheduler.request({ revision: 2, pages: [{ id: '400' }] });
+  assert.equal(idReads, 1000, 'A new immutable document must rebuild its page index once');
+  await f.scheduler.request({ revision: 2, pages: [{ id: '401' }] });
+  assert.equal(idReads, 1000);
+});
+
+test('native cache inventory reuses offscreen previews and their requested resolution', async () => {
+  const f = fixture();
+  await f.scheduler.request({ revision: 1, pages: [{ id: '0', maxSide: 1200 }], cached: [] });
+  await f.scheduler.request({ revision: 1, pages: [{ id: '8' }], cached: ['0'] });
+  await f.scheduler.request({
+    revision: 1,
+    pages: [{ id: '0', maxSide: 1200 }],
+    cached: ['0', '8'],
+  });
+  assert.deepEqual(
+    f.delivered.map((entry) => entry[0]),
+    ['0', '8'],
+  );
+  assert.equal(f.scheduler.sent.get('0').maxSide, 1200);
+
+  // The native cache has evicted 0. Its old sent marker must not suppress this
+  // request merely because the page is visible again.
+  await f.scheduler.request({ revision: 1, pages: [{ id: '0' }], cached: ['8'] });
+  assert.deepEqual(
+    f.delivered.map((entry) => entry[0]),
+    ['0', '8', '0'],
+  );
+});
+
+test('native cache inventory retains bounded metadata without retaining RGBA images', async () => {
+  const f = fixture();
+  const first = Array.from({ length: 12 }, (_, index) => ({ id: String(index) }));
+  const second = Array.from({ length: 12 }, (_, index) => ({ id: String(index + 12) }));
+  await f.scheduler.request({ revision: 1, pages: first, cached: [] });
+  await f.scheduler.request({ revision: 1, pages: second, cached: first.map((page) => page.id) });
+  assert.equal(f.scheduler.sent.size, 24);
+  for (const entry of f.scheduler.sent.values())
+    assert.deepEqual(Object.keys(entry).sort(), ['maxSide', 'revision']);
+  await f.scheduler.request({
+    revision: 1,
+    pages: [{ id: '24' }, { id: '25' }],
+    cached: second.map((page) => page.id),
+  });
+  assert.equal(f.scheduler.sent.size, 14);
+  assert(!f.scheduler.sent.has('0'));
+  f.scheduler.invalidate();
+  assert.equal(f.scheduler.sent.size, 0);
+  assert.equal(f.scheduler.pageIndex.size, 0);
+});
+
+test('a higher-resolution viewport upgrades an in-flight page sequentially', async () => {
+  const jobs = [];
+  const f = fixture((page, maxSide) => new Promise((resolve) => jobs.push({ maxSide, resolve })));
+  const pending = f.scheduler.request({
+    revision: 1,
+    pages: [{ id: '0', maxSide: 256 }],
+    cached: [],
+  });
+  f.scheduler.request({ revision: 1, pages: [{ id: '0', maxSide: 1200 }], cached: [] });
+  assert.equal(jobs.length, 1, 'A viewport update started overlapping renders');
+  jobs[0].resolve({ maxSide: 256 });
+  await tick();
+  assert.deepEqual(
+    jobs.map((job) => job.maxSide),
+    [256, 1200],
+  );
+  jobs[1].resolve({ maxSide: 1200 });
+  await pending;
+  assert.equal(f.scheduler.sent.get('0').maxSide, 1200);
+  assert.deepEqual(
+    f.delivered.map((entry) => entry[2].maxSide),
+    [256, 1200],
+  );
+});
+
+test('rapid scroll requests keep only the latest queued viewport', async () => {
+  const jobs = [];
+  const f = fixture((page) => new Promise((resolve) => jobs.push({ id: page.id, resolve })));
+  const pending = f.scheduler.request({ revision: 1, pages: [{ id: '0' }], cached: [] });
+  for (let index = 1; index < 25; index++)
+    f.scheduler.request({ revision: 1, pages: [{ id: String(index) }], cached: [] });
+  assert.equal(jobs.length, 1);
+  jobs[0].resolve({});
+  await tick();
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ['0', '24'],
+  );
+  jobs[1].resolve({});
+  await pending;
+  assert.deepEqual(
+    f.delivered.map((entry) => entry[0]),
+    ['24'],
+  );
+});
+
+test('invalidation discards an old render even when document and revision are reused', async () => {
+  const jobs = [];
+  const f = fixture(() => new Promise((resolve) => jobs.push(resolve)));
+  const pending = f.scheduler.request({ revision: 1, pages: [{ id: '0' }] });
+  f.scheduler.invalidate();
+  f.scheduler.request({ revision: 1, pages: [{ id: '0' }] });
+  jobs[0]({ version: 'old' });
+  await tick();
+  assert.equal(f.delivered.length, 0);
+  assert.equal(jobs.length, 2);
+  jobs[1]({ version: 'current' });
+  await pending;
+  assert.equal(f.delivered[0][2].version, 'current');
+});
+
+test('late asynchronous delivery acknowledgement cannot repopulate an invalidated cache', async () => {
+  let acknowledge;
+  const f = fixture();
+  f.scheduler.deliver = (...args) => {
+    f.delivered.push(args);
+    return new Promise((resolve) => {
+      acknowledge = resolve;
+    });
+  };
+  const pending = f.scheduler.request({ revision: 1, pages: [{ id: '0' }] });
+  await tick();
+  assert.equal(f.delivered.length, 1);
+  f.scheduler.invalidate();
+  acknowledge();
+  await pending;
+  assert.equal(f.scheduler.sent.size, 0);
+  assert.equal(f.scheduler.running, null);
+});

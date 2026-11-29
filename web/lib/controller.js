@@ -10,7 +10,14 @@ import {
   validQuad,
 } from './model.js';
 import { AssetStore, download, safeFilename } from './storage.js';
-import { decodeImage, makeCanvas, canvasBlob, thumbnail, imageDataCanvas } from './images.js';
+import {
+  decodeImage,
+  makeCanvas,
+  canvasBlob,
+  thumbnail,
+  imageDataCanvas,
+  pixelBytes,
+} from './images.js';
 import { Processor } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
@@ -57,7 +64,7 @@ export class StudioController {
         this.runtime.studioSetPagePreview?.(
           id,
           revision,
-          new Uint8Array(image.pixels),
+          pixelBytes(image.pixels),
           image.width,
           image.height,
         ),
@@ -225,7 +232,7 @@ export class StudioController {
     });
   }
   setPreview(image) {
-    this.runtime.studioSetPreview(new Uint8Array(image.pixels), image.width, image.height);
+    this.runtime.studioSetPreview(pixelBytes(image.pixels), image.width, image.height);
   }
   async ready() {
     if (this.readyState) return;
@@ -365,29 +372,33 @@ export class StudioController {
     this.setPreview(image);
     if (!raw) {
       const small = thumbnail(image);
-      this.runtime.studioSetThumbnail(
-        page.id,
-        new Uint8Array(small.pixels),
-        small.width,
-        small.height,
-      );
+      this.runtime.studioSetThumbnail(page.id, pixelBytes(small.pixels), small.width, small.height);
     }
   }
   async refreshThumbnails(pages = this.document.pages) {
     const documentId = this.document.id;
+    let indexedDocument;
+    let pageIndex;
+    const currentPage = (id) => {
+      const current = this.document;
+      if (current !== indexedDocument) {
+        indexedDocument = current;
+        pageIndex = new Map(current.pages.map((page) => [page.id, page]));
+      }
+      return pageIndex.get(id);
+    };
     for (const page of pages) {
       if (this.document.id !== documentId) return;
-      if (!this.document.pages.some((p) => p.id === page.id)) continue;
+      if (!currentPage(page.id)) continue;
       const revision = JSON.stringify(page);
       try {
         const processed = paintAnnotations(await this.processed(page, 300), page.annotations);
         if (this.document.id !== documentId) return;
-        if (JSON.stringify(this.document.pages.find((p) => p.id === page.id)) !== revision)
-          continue;
+        if (JSON.stringify(currentPage(page.id)) !== revision) continue;
         const image = thumbnail(processed);
         this.runtime.studioSetThumbnail(
           page.id,
-          new Uint8Array(image.pixels),
+          pixelBytes(image.pixels),
           image.width,
           image.height,
         );

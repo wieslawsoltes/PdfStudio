@@ -449,6 +449,42 @@ test('obsolete previews and thumbnails cannot overwrite newer page state', async
   assert.equal(events.thumbnail, 0);
 });
 
+test('a 500-page thumbnail batch keeps page membership checks linear', async () => {
+  const { studio, events } = editor(500);
+  let idReads = 0;
+  for (const page of studio.document.pages) {
+    const id = page.id;
+    Object.defineProperty(page, 'id', {
+      enumerable: true,
+      get() {
+        idReads++;
+        return id;
+      },
+    });
+  }
+  studio.processed = async () => pixels(1, 1);
+  await StudioController.prototype.refreshThumbnails.call(studio);
+  assert.equal(events.thumbnail, 500);
+  assert(idReads <= 500 * 6, `Thumbnail generation repeatedly scanned page IDs: ${idReads}`);
+});
+
+test('thumbnail indexing follows document changes while keeping valid partial results', async () => {
+  const { studio } = editor(2);
+  const firstId = studio.document.pages[0].id;
+  const pending = deferred();
+  let calls = 0;
+  const delivered = [];
+  studio.processed = () => (++calls === 1 ? pending.promise : Promise.resolve(pixels()));
+  studio.runtime.studioSetThumbnail = (id) => delivered.push(id);
+  const thumbnails = StudioController.prototype.refreshThumbnails.call(studio);
+  studio.history.change('Edit another page', (doc) => {
+    doc.pages[1].adjustments.brightness = 20;
+  });
+  pending.resolve(pixels());
+  await thumbnails;
+  assert.deepEqual(delivered, [firstId]);
+});
+
 test('export commands and restored projects share strict enum and numeric bounds', () => {
   const { studio, dispatch, events } = editor();
   dispatch({ type: 'export-option', key: 'dpi', value: 2000 });

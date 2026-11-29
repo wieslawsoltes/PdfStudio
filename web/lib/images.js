@@ -1,5 +1,14 @@
 import { browserPixelBudget } from './processing-geometry.js';
 export { MAX_IMAGE_PIXELS } from './processing-geometry.js';
+
+/** View RGBA bytes without copying or detaching an existing image buffer. */
+export function pixelBytes(pixels) {
+  if (pixels instanceof Uint8Array) return pixels;
+  if (ArrayBuffer.isView(pixels))
+    return new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  return new Uint8Array(pixels);
+}
+
 export function makeCanvas(width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -8,10 +17,15 @@ export function makeCanvas(width, height) {
 }
 export function imageDataCanvas(image) {
   const canvas = makeCanvas(image.width, image.height);
+  const pixels = pixelBytes(image.pixels);
   canvas
     .getContext('2d')
     .putImageData(
-      new ImageData(new Uint8ClampedArray(image.pixels), image.width, image.height),
+      new ImageData(
+        new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+        image.width,
+        image.height,
+      ),
       0,
       0,
     );
@@ -82,10 +96,16 @@ export async function decodeImage(blob, maxSide = 0, maxPixels = browserPixelBud
   }
 }
 export function thumbnail(image, width = 130) {
+  if (!Number.isFinite(width) || width <= 0) throw new Error('Invalid thumbnail size.');
+  const maxWidth = Math.max(1, Math.round(width));
+  const maxHeight = Math.max(1, Math.round(width * 1.5));
+  const scale = Math.min(maxWidth / image.width, maxHeight / image.height);
+  const targetWidth = Math.max(1, Math.min(maxWidth, Math.round(image.width * scale)));
+  const targetHeight = Math.max(1, Math.min(maxHeight, Math.round(image.height * scale)));
   const canvas = imageDataCanvas(image);
   let out;
   try {
-    out = makeCanvas(width, Math.max(1, Math.round((image.height * width) / image.width)));
+    out = makeCanvas(targetWidth, targetHeight);
     const ctx = out.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(canvas, 0, 0, out.width, out.height);
