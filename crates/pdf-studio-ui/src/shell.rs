@@ -5,6 +5,7 @@
 use crate::canvas::DocumentCanvas;
 use crate::workspace::{AdaptiveLayout, Destination, Pane, Workspace as WorkspaceState};
 use crate::{catalog, files, home, icons, inspector, pages, review, toolbars, widgets::*};
+use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::TextTrimming;
 use ferroui_base::{BoxedValue, Ref};
@@ -12,7 +13,7 @@ use ferroui_controls::automation::AutomationProperties;
 use ferroui_controls::primitives::ScrollBarVisibility;
 use ferroui_controls::{
     Border, Control, ItemsSource, NavigationView, NavigationViewBackButtonVisible,
-    NavigationViewItem, NavigationViewItemSeparator, NavigationViewPaneDisplayMode,
+    NavigationViewItem, NavigationViewItemSeparator, NavigationViewPaneDisplayMode, TextBox,
 };
 use ferroui_view::prelude::*;
 use serde_json::json;
@@ -345,6 +346,13 @@ pub fn Workspace() -> Element {
         .into_element();
 
     rsx! {Border{
+        on_key_down:|event| {
+            if event.key==Key::Escape && !event.handled()
+                && !event.source().is_some_and(|source|source.cast::<TextBox>().is_some())
+                && crate::handle_escape() {
+                event.set_handled(true);
+            }
+        },
         dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush"),
         Grid{row_definitions:format!("{},{},*,{},{}",layout.header_height,layout.command_height,layout.taskbar_height,layout.status_height),
             Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace)}}

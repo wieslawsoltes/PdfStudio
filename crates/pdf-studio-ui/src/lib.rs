@@ -147,6 +147,28 @@ pub fn dismiss() -> bool {
     handler.is_some_and(|handler| handler())
 }
 
+/// Native key routing runs after focused controls have had the opportunity to
+/// consume Escape. Keep this separate from browser default-prevention, which
+/// the framework also uses for keys it did not handle.
+pub(crate) fn handle_escape() -> bool {
+    if dismiss() {
+        return true;
+    }
+    let state = snapshot();
+    if state.camera_open {
+        command("camera-close");
+    } else if state.tool == "crop" {
+        command("crop-cancel");
+    } else if matches!(state.tool.as_str(), "polygon" | "polyline") {
+        cancel_annotation();
+    } else if state.selected_annotation_id.is_some() {
+        dispatch(serde_json::json!({"type":"annotation-select","id":null}));
+    } else {
+        return false;
+    }
+    true
+}
+
 /// Read-only diagnostics for embedding and real-input acceptance tests.
 pub fn workspace_state() -> Value {
     WORKSPACE_STATE.with(|slot| slot.borrow().clone())
@@ -223,6 +245,7 @@ pub(crate) fn finish_annotation() {
             canvas.finish_drawing();
         }
     });
+    dispatch(serde_json::json!({"type":"tool","tool":"select"}));
 }
 
 pub(crate) fn cancel_annotation() {
@@ -231,4 +254,5 @@ pub(crate) fn cancel_annotation() {
             canvas.cancel_drawing();
         }
     });
+    dispatch(serde_json::json!({"type":"tool","tool":"select"}));
 }

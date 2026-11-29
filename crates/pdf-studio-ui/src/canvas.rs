@@ -1263,6 +1263,10 @@ impl InputElementImpl for DocumentCanvas {
         event.set_handled(true);
     }
     fn on_key_down(this: &Self, event: &KeyEventArgs) {
+        if event.key == Key::Escape && crate::handle_escape() {
+            event.set_handled(true);
+            return;
+        }
         let tool = this.tool.borrow().clone();
         if tool == "crop" {
             let index = this.active_handle.get();
