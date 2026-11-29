@@ -2,13 +2,15 @@
 
 **Scan, refine, organize, and create PDFs on your device.**
 
-[Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Architecture](docs/architecture.md)
+[Open Pdf Studio](https://wieslawsoltes.github.io/PdfStudio/) · [Build status](https://github.com/wieslawsoltes/PdfStudio/actions) · [User guide](docs/user-guide.md) · [Adaptive workspace](docs/adaptive-workspace.md) · [Architecture](docs/architecture.md)
 
 Pdf Studio is a document creation and review workspace built with **FerroUI**, its **WinUI theme**, and reusable **Rust imaging, document, review, and storage APIs**. The actual editor is rendered by FerroUI; browser adapters provide files, camera capture, persistence, cloud connections, PDF import, and OCR. Image processing and PDF assembly run on the device. Files transfer to cloud storage when you choose a connected provider.
 
 ## A guided start and an advanced workspace
 
-The Home screen offers photo/PDF import, camera scanning, project restoration, cloud files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode exposes them. A native FerroUI NavigationView connects Home, scanning, annotations, comments, export, and Files. The editor uses a page pane, contextual toolbar, document canvas, and grouped properties, with compact phone navigation and touch-sized actions.
+The Home screen offers photo/PDF import, camera scanning, project restoration, Files, a sample document, and a blank page. Guided mode keeps advanced corrections collapsed; Advanced mode expands the additional scan controls. One native FerroUI NavigationView connects **Home, All tools, Files, and Document**, with task entries for scanning, annotation, OCR, pages, comments, and export. All tools has a searchable catalog of real actions.
+
+The editor keeps its document canvas while navigation and panels adapt to the available width and height. Desktop layouts show one supporting panel at a time: scan/annotation/OCR tools on the left, or pages/comments/export on the right. Phones use **Scan, Annotate, Pages, Comments, and Tools** in a labeled bottom task bar, with bounded bottom or side sheets and 44-pixel command targets. Focus mode hides supporting chrome and restores the previous panel when closed. See the [adaptive workspace](docs/adaptive-workspace.md) for implemented layout rules and validation status.
 
 ## Create and capture
 
@@ -43,7 +45,7 @@ The Home screen offers photo/PDF import, camera scanning, project restoration, c
 - Save a `.pdfstudio` project with original sources and editable recipes; reopen it on another device.
 - Automatic recovery through IndexedDB, with an explicit warning if local storage is unavailable or full.
 
-The page workspace adapts to smaller screens with collapsible page and inspector panes. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts.
+Closing a supporting panel returns its space to the document. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts. Escape respects the focused native control before closing one workspace layer or canceling an active operation.
 
 ## Files and cloud storage
 
@@ -57,14 +59,14 @@ Cloud connections require your own public OAuth application client IDs and provi
 
 ## Reusable crates
 
-| Package | Responsibility |
-| --- | --- |
-| `pdf-studio-imaging` | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency. |
+| Package               | Responsibility                                                                                                                                                                            |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pdf-studio-imaging`  | Validated RGBA processing, document detection, homography, deskew, filters, radial correction, and manual mesh warping. No UI dependency.                                                 |
 | `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency. |
-| `pdf-studio-storage` | Provider-neutral metadata, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency. |
-| `pdf-studio-wasm` | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution. |
-| `pdf-studio-ui` | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state. |
-| `pdf-studio` | Browser application entry point and native capability bridge. |
+| `pdf-studio-storage`  | Provider-neutral metadata, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency.                 |
+| `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                            |
+| `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                |
+| `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                             |
 
 See [scanning algorithms and research](docs/scanning.md), [PDF engine design](docs/pdf-engine.md), [review and XFDF](docs/annotations.md), [storage APIs](docs/storage.md), and the [browser host contract](apps/pdf-studio/HOST-CONTRACT.md).
 

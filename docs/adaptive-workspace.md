@@ -129,11 +129,26 @@ Focus mode remembers the current panel, hides supporting chrome, and retains an 
 action in the compact header. Exiting focus restores that panel. Navigating to another
 destination clears the temporary focus restoration state.
 
-Escape outside text editing closes one visible native presentation level: navigation
-first, then a visible document panel, then focus mode. A pane retained as intent but hidden
-by an operation does not consume Escape. If nothing native consumes it, the host handles
-camera close, crop cancellation, or annotation deselection. Text editing controls retain
-their own Escape behavior.
+Entering a supporting panel or comment thread moves keyboard focus to its native Close
+control. Closing a panel or entering canvas focus mode restores focus to the retained
+DocumentCanvas. The focus effect follows presentation/thread transitions, not viewport
+measurements or text-field updates, so a keyboard resize does not steal an active
+TextBox's focus.
+
+Escape follows native routed key handling. Focused controls get the first opportunity to
+consume it: TextBox retains its editing behavior, and an open ComboBox closes its dropdown
+before a workspace layer is dismissed. DocumentCanvas and the shell root then handle an
+unconsumed Escape outside text editing. They close navigation, a visible document panel,
+or focus mode one level at a time; when no such layer remains, they cancel the camera,
+crop, or shape operation, or clear the annotation selection. A pane retained as intent
+but hidden by an operation does not consume Escape.
+
+The browser key listener returns immediately when `event.defaultPrevented` is true, so a
+native action is not repeated by the host. This matters because FerroUI can prevent browser
+defaults even for keys not consumed by a particular control; workspace dismissal therefore
+has a native route rather than depending only on the browser listener. For an unprevented
+Escape outside editing, the browser fallback still calls `studioDismiss()` before its
+existing camera/crop/annotation handling.
 
 ## Home, tools, and property organization
 
