@@ -305,7 +305,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
     );
     let mount_metrics = metrics.clone();
     let list = list_box()
-        .name("pages-list")
+        .name("pages-scroll")
         .automation_properties_name(Some("Document pages".into()))
         .grid_row(1)
         .min_height(0.0)
@@ -322,14 +322,6 @@ fn PagesPane(state: UiSnapshot) -> Element {
         .items_panel(items_panel)
         .item_template(item_template)
         .node_ref(list_ref)
-        .on_changed(ListBox::scroll_property(), |scroll| {
-            if let Some(scroll) = scroll
-                .as_ref()
-                .and_then(|scroll| scroll.cast::<ScrollViewer>())
-            {
-                scroll.set_name(Some("pages-scroll".into()));
-            }
-        })
         .on_changed(
             SelectingItemsControl::selected_index_property(),
             move |index| {

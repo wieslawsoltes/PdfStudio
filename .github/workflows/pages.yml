@@ -57,6 +57,9 @@ jobs:
           /tmp/pdf-studio-workspace-tests
       - name: Verify native scroll inertia
         run: cargo test --locked -p ferroui-base --lib scroll_inertia_ -- --test-threads=1
+      - name: Verify native scrollbar dragging
+        run: |
+          cargo test --locked -p ferroui-controls --lib primitives::track_tests:: -- --test-threads=1
       - name: Verify reading-footer signal lifecycle
         run: node scripts/verify-reading-footer.mjs
       - run: npm ci

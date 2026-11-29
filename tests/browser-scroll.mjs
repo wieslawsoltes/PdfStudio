@@ -99,9 +99,10 @@ try {
     const rect = await bounds(name);
     await page.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
   }
-  async function touch(type, points) {
+  async function touch(type, points, timestamp) {
     const result = await page.send('Input.dispatchTouchEvent', {
       type,
+      ...(timestamp === undefined ? {} : { timestamp: timestamp / 1000 }),
       touchPoints: points.map((point, index) => ({
         id: index + 1,
         radiusX: 2,
@@ -120,18 +121,30 @@ try {
     await sleep(100);
   }
   async function scrollTo(name, owner) {
+    let previous;
+    let pixelsPerWheelPixel = 1;
+    let maxStep = 300;
     for (let attempt = 0; attempt < 20; attempt++) {
       const result = await page.evaluate(
-        `(()=>{const all=${layoutExpression},view=all.find(x=>x.name===${JSON.stringify(owner)}),item=all.find(x=>x.name===${JSON.stringify(name)});if(!view||!item)return null;const top=Math.max(0,view.y),bottom=Math.min(innerHeight,view.y+view.height);return {ready:item.y>=top&&item.y+item.height<=bottom,x:view.x+view.width/2,y:(top+bottom)/2,delta:item.y<top?item.y-top:item.y+item.height-bottom};})()`,
+        `(()=>{const all=${layoutExpression},view=all.find(x=>x.name===${JSON.stringify(owner)}),item=all.find(x=>x.name===${JSON.stringify(name)});if(!view||!item)return null;const top=Math.max(0,view.y),bottom=Math.min(innerHeight,view.y+view.height);return {ready:item.y>=top&&item.y+item.height<=bottom,fits:item.height<=bottom-top,x:view.x+view.width/2,y:(top+bottom)/2,itemY:item.y,delta:item.y+item.height/2-(top+bottom)/2};})()`,
       );
       assert(result, `Missing ${name} in ${owner}`);
+      assert(result.fits, `${name} cannot fit in ${owner}`);
       if (result.ready) return bounds(name);
-      await page.wheel(
-        result.x,
-        result.y,
-        0,
-        Math.sign(result.delta) * Math.max(50, Math.min(Math.abs(result.delta) + 8, 300)),
-      );
+      // Align the target using measured native motion. A fixed minimum wheel
+      // step can bounce a 96px row forever in a 113px phone viewport.
+      if (previous) {
+        const motion = previous.itemY - result.itemY;
+        if (motion * previous.wheel > 0) {
+          pixelsPerWheelPixel = Math.max(0.05, Math.min(20, motion / previous.wheel));
+        }
+        if (previous.delta * result.delta < 0) maxStep = Math.max(1, maxStep / 2);
+      }
+      const wheelDelta =
+        Math.sign(result.delta) *
+        Math.min(maxStep, Math.max(0.5, Math.abs(result.delta) / pixelsPerWheelPixel));
+      previous = { itemY: result.itemY, delta: result.delta, wheel: wheelDelta };
+      await page.wheel(result.x, result.y, 0, wheelDelta);
     }
     throw new Error(`${name} could not be reached in ${owner}`);
   }
@@ -141,6 +154,11 @@ try {
     );
   }
   async function dragScrollbar(owner, fraction) {
+    assert(
+      owner === 'document-scroll' || owner === 'pages-scroll',
+      `No native scroll metrics for ${owner}`,
+    );
+    const requestedFraction = Math.max(0, Math.min(1, fraction));
     const bar = await part(owner, 'PART_VerticalScrollBar');
     assert(bar, `${owner} has no actual vertical native scrollbar`);
     await page.mouseMove(bar.x + bar.width / 2, bar.y + bar.height / 2);
@@ -153,7 +171,9 @@ try {
     const start = thumb.y + thumb.height / 2;
     const top = up.y + up.height + thumb.height / 2;
     const bottom = down.y - thumb.height / 2;
-    const target = top + (bottom - top) * fraction;
+    const trackTravel = bottom - top;
+    assert(trackTravel > 0, `${owner} scrollbar thumb has no usable travel`);
+    const target = top + trackTravel * requestedFraction;
     await page.mouseMove(x, start);
     await page.mouseDown(x, start);
     for (let step = 1; step <= 8; step++) {
@@ -168,6 +188,33 @@ try {
     }
     await page.mouseUp(x, target);
     await frames();
+    const native = await (owner === 'document-scroll' ? canvas() : pages());
+    const nativeOffset = owner === 'document-scroll' ? native.scrollY : native.offset.y;
+    const nativeExtent = owner === 'document-scroll' ? native.extentHeight : native.extent.height;
+    const nativeViewport =
+      owner === 'document-scroll' ? native.viewportHeight : native.viewport.height;
+    const nativeRange = nativeExtent - nativeViewport;
+    assert(nativeRange > 0, `${owner} native scroll range is empty`);
+    const actualFraction = nativeOffset / nativeRange;
+    const errorInTrackPixels = Math.abs(actualFraction - requestedFraction) * trackTravel;
+    const drag = {
+      owner,
+      requestedFraction,
+      actualFraction,
+      nativeOffset,
+      nativeRange,
+      nativeExtent,
+      nativeViewport,
+      trackTravel,
+      errorInTrackPixels,
+    };
+    (report.scrollbarDrags ??= []).push(drag);
+    // Pointer moves deliberately stay batched between native layouts. Track
+    // must use each move once even before its thumb has been arranged again.
+    assert(
+      errorInTrackPixels <= 2,
+      `${owner} thumb missed its requested position by more than 2 track pixels: ${JSON.stringify(drag)}`,
+    );
   }
   async function focusCanvas() {
     const rect = await bounds('document-canvas');
@@ -195,7 +242,11 @@ try {
       `${workspaceExpression}.panel==='pages'&&${workspaceExpression}.panelVisible&&${pagesExpression}?.visible`,
       15_000,
     );
-    await frames();
+    await bounds('pages-scroll');
+    await page.waitFor(
+      `${pagesExpression}?.virtualizing&&${pagesExpression}.viewport.height>0&&${pagesExpression}.realizedCount>0`,
+      15_000,
+    );
   }
   async function closePages(touchInput = false) {
     await (touchInput ? tap('close-inspector') : click('close-inspector'));
@@ -269,7 +320,7 @@ try {
       15_000,
     );
     await page.waitFor(
-      `(()=>{const all=${layoutExpression},button=all.find(x=>x.name==='page-position');return button&&all.some(x=>x.type==='TextBlock'&&x.text===${JSON.stringify(text)}&&x.x>=button.x-1&&x.y>=button.y-1&&x.x+x.width<=button.x+button.width+1&&x.y+x.height<=button.y+button.height+1);})()`,
+      `(()=>{const all=${layoutExpression},button=all.find(x=>x.name==='page-position');return button&&all.some(x=>['TextBlock','AccessText'].includes(x.type)&&x.text===${JSON.stringify(text)}&&x.x>=button.x-1&&x.y>=button.y-1&&x.x+x.width<=button.x+button.width+1&&x.y+x.height<=button.y+button.height+1);})()`,
       15_000,
     );
   }
@@ -638,12 +689,25 @@ try {
     const x = rect.x + rect.width * 0.55;
     const start = rect.y + rect.height * 0.78;
     const end = rect.y + rect.height * 0.28;
-    await touch('touchStart', [{ x, y: start }]);
+    const trace = { owner, x, start, end, startedAt: Date.now(), samplePeriodMs: 16, samples: [] };
+    (report.flicks ??= []).push(trace);
+    // Timestamp real CDP input at the touch screen's sampling cadence. Awaiting
+    // each browser acknowledgement can otherwise insert >40ms gaps, which the
+    // native velocity tracker correctly interprets as a stopped finger. Keep
+    // each event behind wall time, as in FerroUI's rendered swipe regression.
+    let timestamp = trace.startedAt;
+    await touch('touchStart', [{ x, y: start }], timestamp);
     for (let step = 1; step <= 8; step++) {
       await sleep(16);
-      await touch('touchMove', [{ x, y: start + ((end - start) * step) / 8 }]);
+      timestamp += trace.samplePeriodMs;
+      await touch('touchMove', [{ x, y: start + ((end - start) * step) / 8 }], timestamp);
+      trace.samples.push(Date.now() - trace.startedAt);
     }
-    await touch('touchEnd', []);
+    await sleep(trace.samplePeriodMs);
+    timestamp += trace.samplePeriodMs;
+    await touch('touchEnd', [], timestamp);
+    trace.eventDurationMs = timestamp - trace.startedAt;
+    trace.releasedAfter = Date.now() - trace.startedAt;
   }
   async function exerciseInertia(label) {
     const before = await canvas();
@@ -673,6 +737,7 @@ try {
       (await state()).selectedId === selected,
       `${label}: a touch scroll activated another page`,
     );
+    report.stages.push({ label: `${label}: natural inertia`, before, released, coasting, ended });
 
     await flick();
     await page.waitFor(`${canvasExpression}.inertiaActive`, 3000);
@@ -901,6 +966,8 @@ try {
   if (page) {
     await page.screenshot('tmp/scroll-failure.png').catch(() => {});
     report.failure = String(error?.stack || error);
+    report.browserErrors = [...page.errors];
+    report.resourceFailures = [...failures];
     report.failureState = await page
       .evaluate(
         `({state:${stateExpression},canvas:${canvasExpression},pages:${pagesExpression},workspace:${workspaceExpression},layout:${layoutExpression}})`,

@@ -17,6 +17,7 @@ rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-
 rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
 /tmp/pdf-studio-workspace-tests
 cargo test --locked -p ferroui-base --lib scroll_inertia_ -- --test-threads=1
+cargo test --locked -p ferroui-controls --lib primitives::track_tests:: -- --test-threads=1
 node scripts/verify-reading-footer.mjs
 npm ci
 scripts/build-web.sh

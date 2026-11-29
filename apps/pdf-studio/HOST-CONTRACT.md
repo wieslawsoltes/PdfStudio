@@ -214,10 +214,11 @@ performance guarantees. Reading diagnostics does not force layout, preview deliv
 
 ### Virtualized Pages list
 
-`pages-list` is a native ListBox with a finite viewport, a VirtualizingStackPanel, and a
+`pages-scroll` is a native ListBox with a finite viewport, a VirtualizingStackPanel, and a
 recycling data template. Its cache extends half a viewport above and below visible rows
-(`cacheLength: 0.5`). The native internal ScrollViewer is named `pages-scroll`; do not wrap the
-list in another unbounded scroll surface. Row controls are created when realized, retaining
+(`cacheLength: 0.5`). Its internal ScrollViewer retains the standard theme's
+`PART_ScrollViewer` name; `pages-scroll` identifies the finite ListBox for viewport-scoped
+interaction. Do not wrap the list in another unbounded scroll surface. Row controls are created when realized, retaining
 `page-{id}` for page selection and `select-{id}` for the separate batch checkbox.
 
 The fixed header contains `select-all` and `page-options`. The latter toggles a compact

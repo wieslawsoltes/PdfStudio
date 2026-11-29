@@ -141,7 +141,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
         .unwrap_or_default();
     rsx! {StackPanel{spacing:10.0,
         {heading("Edit existing text")}
-        {caption(if runs.is_empty(){"No editable text was found on this page. For a scan, use Recognize text to extract its words.".to_string()}else{format!("{} text segments on this page",runs.len())})}
+        {caption(if runs.is_empty(){"No editable text was found on this page. For a scan, use Recognize text to extract its words.".to_string()}else{format!("{} text {} on this page",runs.len(),if runs.len()==1{"segment"}else{"segments"})})}
         Border{is_visible:!runs.is_empty(),
             {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-text-run").automation_properties_name(Some("Text segment to edit".into()))
                 .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
@@ -498,7 +498,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
         Border{is_visible:loaded,
             StackPanel{spacing:14.0,
                 {heading("Fill form fields")}
-                {caption(if fields.is_empty(){"This PDF has no interactive form fields. Create a field below to make the page fillable.".to_string()}else{format!("{} fields in this document · * required",fields.len())})}
+                {caption(if fields.is_empty(){"This PDF has no interactive form fields. Create a field below to make the page fillable.".to_string()}else{format!("{} {} in this document · * required",fields.len(),if fields.len()==1{"field"}else{"fields"})})}
                 Border{is_visible:flag(&editing["info"],"has_xfa"),{caption("This document includes an XFA form. Fields that need the original XFA form engine are shown as read-only.")}}
                 Border{is_visible:!fields.is_empty(),
                     {if choices.is_empty() { Element::Empty } else { combo_box().name("pdf-form-field").automation_properties_name(Some("Form field to fill".into()))

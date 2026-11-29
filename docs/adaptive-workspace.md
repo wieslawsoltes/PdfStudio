@@ -137,9 +137,9 @@ use up to 380 pixels. Normal sheet height is 78% of the workspace body, clamped 
 and bounded by available height; short-height sheets use the available body. Native ScrollViewers
 own content scrolling. There is one visible inspector and one close/expand header.
 
-Most task content uses the drawer's `inspector-scroll`. Pages owns its bounded `pages-list`
+Most task content uses the drawer's `inspector-scroll`. Pages owns its bounded `pages-scroll`
 ListBox instead of nesting that list inside another ScrollViewer. The standard native template
-supplies `pages-scroll`, with a VirtualizingStackPanel, recycling data template, half-viewport
+keeps its internal `PART_ScrollViewer` name. The list uses a VirtualizingStackPanel, recycling data template, half-viewport
 cache on each side, inertia enabled and scroll chaining disabled. Only realized rows have
 controls and thumbnail subscriptions. Metadata changes reuse the item source; page identity or
 order changes replace it. The alternate `page-actions-scroll` shares the same bounded body and

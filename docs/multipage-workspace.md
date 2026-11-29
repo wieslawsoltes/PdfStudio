@@ -133,7 +133,8 @@ Native callbacks and diagnostics:
   viewport/extent/offset, selected index, cache length, inertia/chaining and source/reveal/render
   counters. It returns `null` before the Pages list is mounted.
 
-The list is named `pages-list`; its native internal ScrollViewer is named `pages-scroll`.
+The finite ListBox is named `pages-scroll`; its native internal ScrollViewer retains the
+standard theme's `PART_ScrollViewer` name.
 The fixed header's `select-all` and `page-options` actions are outside that scroll area.
 Organization actions use `page-actions-scroll` while the action view is open. Row automation
 names remain `page-{id}` and `select-{id}` when the corresponding row is realized; offscreen
