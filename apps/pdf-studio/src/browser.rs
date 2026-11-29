@@ -152,6 +152,30 @@ pub fn set_thumbnail(id: &str, rgba: &[u8], width: u32, height: u32) -> Result<(
     pdf_studio_ui::set_thumbnail(id, rgba, width, height).map_err(|e| JsValue::from_str(&e))
 }
 
+#[wasm_bindgen(js_name = studioSetPagePreview)]
+pub fn set_page_preview(
+    id: &str,
+    revision: f64,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(), JsValue> {
+    if !revision.is_finite()
+        || revision < 0.0
+        || revision.fract() != 0.0
+        || revision > 9_007_199_254_740_991.0
+    {
+        return Err(JsValue::from_str("Invalid page preview revision"));
+    }
+    pdf_studio_ui::set_page_preview(id, revision as u64, rgba, width, height)
+        .map_err(|e| JsValue::from_str(&e))
+}
+
+#[wasm_bindgen(js_name = studioPageView)]
+pub fn page_view() -> String {
+    pdf_studio_ui::page_view_state().to_string()
+}
+
 #[wasm_bindgen(js_name = studioResize)]
 pub fn resize(width: f64) {
     pdf_studio_ui::resize(width);

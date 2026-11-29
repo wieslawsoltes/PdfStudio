@@ -12,6 +12,14 @@ The Home screen offers photo/PDF import, camera scanning, project restoration, F
 
 The editor keeps its document canvas while navigation and panels adapt to the available width and height. Desktop layouts show one supporting panel at a time: scan/annotation/OCR tools on the left, or pages/comments/export on the right. Phones use **Scan, Annotate, Pages, Comments, and Tools** in a labeled bottom task bar, with bounded bottom or side sheets and 44-pixel command targets. Focus mode hides supporting chrome and restores the previous panel when closed. See the [adaptive workspace](docs/adaptive-workspace.md) for implemented layout rules and validation status.
 
+## Document views and contextual drawers
+
+Switch between **Single page**, **Continuous**, **Facing pages**, and **Page grid** from the View button beside the page counter. Facing mode can show the cover separately. Previous/next, Go to page, fit-page/fit-width, wheel scrolling, touch panning and page-anchored pinch zoom share the retained document canvas. Selecting a different page first changes the editing target; annotation manipulation applies to the active page. Double-clicking a grid page returns to single-page editing, while crop, camera and original comparison use a focused single-page surface.
+
+Supporting panels have an **Expand drawer** control for forms, signing and review work. Expanded desktop drawers retain usable document space; compact layouts use bounded sheets. The workspace keeps one supporting panel visible at a time. Light, dark and system appearance use WinUI resources while PDF paper colors stay unchanged.
+
+The renderer requests visible-page previews and retains at most twelve additional bitmaps, each limited to 1200 pixels per side. Display choices do not change undo history, PDF contents or save behavior. See [multipage workspace](docs/multipage-workspace.md) for the reusable layout API, cache limits and validation coverage.
+
 ## Create and capture
 
 - Import multiple JPEG, PNG, WebP, and other images supported by your browser, or existing PDFs.

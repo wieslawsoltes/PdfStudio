@@ -47,6 +47,9 @@ export function installCommands(studio, pickers) {
       if (!command || typeof command !== 'object' || typeof command.type !== 'string')
         throw new Error('Invalid editor command.');
       const { type, value, key } = command;
+      if (type === 'view-pages') {
+        return studio.pagePreviews?.request(command);
+      }
       if (type === 'appearance') {
         studio.appearance?.setPreference(value);
         return;
@@ -73,6 +76,21 @@ export function installCommands(studio, pickers) {
       if (type === 'annotate' || type.startsWith('annotation-'))
         return dispatchAnnotation(studio, command);
       switch (type) {
+        case 'page-layout':
+          if (!['single', 'continuous', 'facing', 'grid'].includes(value)) return;
+          studio.pageLayout = value;
+          try {
+            localStorage.setItem('pdf-studio-page-layout', value);
+          } catch {}
+          studio.publish();
+          return;
+        case 'view-cover':
+          studio.showCover = !!value;
+          try {
+            localStorage.setItem('pdf-studio-show-cover', String(studio.showCover));
+          } catch {}
+          studio.publish();
+          return;
         case 'ui-mode':
           if (!['guided', 'advanced'].includes(value)) return;
           studio.workspaceMode = value;
@@ -185,7 +203,7 @@ export function installCommands(studio, pickers) {
           studio.selection = new Set([command.id]);
           studio.tool = 'select';
           studio.compare = false;
-          studio.zoom = 1;
+          // Keep magnification while moving through a document.
           studio.publish();
           studio.scheduleRender();
           return;

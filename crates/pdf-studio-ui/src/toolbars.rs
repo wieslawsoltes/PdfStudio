@@ -294,6 +294,58 @@ pub fn utility(
     }}
 }
 
+pub fn page_navigation(
+    state: &UiSnapshot,
+    layout: AdaptiveLayout,
+    workspace: Signal<Workspace>,
+) -> Element {
+    let index = state
+        .pages
+        .iter()
+        .position(|p| Some(&p.id) == state.selected_id.as_ref())
+        .unwrap_or(0);
+    let previous = state.pages.get(index.wrapping_sub(1)).map(|p| p.id.clone());
+    let next = state.pages.get(index + 1).map(|p| p.id.clone());
+    let enabled = !state.busy && !state.pages.is_empty();
+    let zoom = state.zoom;
+    let current = workspace.get();
+    let canvas_width = layout.width
+        - layout.navigation_width
+        - layout.utility_width
+        - if layout.docked && current.pane.is_some() {
+            layout.panel_width
+        } else {
+            0.0
+        };
+    let wide = canvas_width >= 680.0;
+    let label = match state.page_layout.as_str() {
+        "continuous" => "Continuous",
+        "facing" => "Facing pages",
+        "grid" => "Page grid",
+        _ => "Single page",
+    };
+    rsx! {Grid{name:"page-navigation",height:44.0,column_definitions:"44,*,44,Auto,Auto",margin:(6.0,0.0),
+        {compact_button("previous-page","Previous page","back",enabled&&previous.is_some(),false,move ||{if let Some(id)=&previous{dispatch(json!({"type":"select-page","id":id}));}})}
+        Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,horizontal_alignment:HorizontalAlignment::Center,
+            {button().name("page-position").automation_properties_name(Some("Page navigation and layout".into())).min_height(44.0).min_width(0.0).padding((6.0,2.0))
+                .on_click(move |_|workspace.update(|w|w.open(Pane::View)))
+                .child(format!("{} / {}",if state.pages.is_empty(){0}else{index+1},state.pages.len())).into_element()}
+        }
+        Border{Grid.column:2,{compact_button("next-page","Next page","forward",enabled&&next.is_some(),false,move ||{if let Some(id)=&next{dispatch(json!({"type":"select-page","id":id}));}})}}
+        Border{Grid.column:3,
+            {if wide {named_button("document-view",label,"view",true,current.pane==Some(Pane::View),move ||workspace.update(|w|w.toggle(Pane::View)))}
+            else {compact_button("document-view",format!("View settings: {label}"),"view",true,current.pane==Some(Pane::View),move ||workspace.update(|w|w.toggle(Pane::View)))}}
+        }
+        Border{Grid.column:4,is_visible:wide,
+            Grid{column_definitions:"44,Auto,44",
+                {compact_button("page-zoom-out","Zoom out","zoom-out",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom/1.25).max(0.25)})))}
+                Border{Grid.column:1,{named_button("page-zoom-fit",format!("{:.0}%",zoom*100.0),"fit",enabled,false,||crate::fit_document(false))}}
+                Border{Grid.column:2,{compact_button("page-zoom-in","Zoom in","zoom-in",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom*1.25).min(8.0)})))}}
+            }
+        }
+    }}
+}
+
 pub fn document_actions(
     state: &UiSnapshot,
     _layout: AdaptiveLayout,
@@ -324,17 +376,60 @@ pub fn view_settings(
     layout: AdaptiveLayout,
     workspace: Signal<Workspace>,
 ) -> Element {
+    rsx! {ViewSettingsPane{state:state.clone(),layout,workspace}}
+}
+
+#[component(rerender)]
+fn ViewSettingsPane(
+    state: UiSnapshot,
+    layout: AdaptiveLayout,
+    workspace: Signal<Workspace>,
+) -> Element {
     let enabled = state.selected_id.is_some() && !state.busy;
     let zoom = state.zoom;
     let compare = !state.compare_original;
     let current = workspace.get();
+    let cover = !state.show_cover;
+    let layout_modes=[("single","Single page","page-single"),("continuous","Continuous","page-continuous"),("facing","Facing pages","page-facing"),("grid","Page grid","page-grid")]
+        .into_iter().enumerate().map(|(index,(value,label,icon))| rsx! {Border{Grid.row:(index/2) as i32,Grid.column:(index%2) as i32,margin:2.0,
+            {button().name(format!("view-layout-{value}")).automation_properties_name(Some(label.into())).class(if state.page_layout==value{"accent"}else{""})
+                .is_enabled(enabled).min_height(64.0).min_width(0.0).horizontal_alignment(HorizontalAlignment::Stretch)
+                .on_click(move |_|dispatch(json!({"type":"page-layout","value":value})))
+                .child(rsx! {StackPanel{spacing:4.0,horizontal_alignment:HorizontalAlignment::Center,
+                    Border{horizontal_alignment:HorizontalAlignment::Center,{icons::icon(icon,18.0)}}
+                    TextBlock{text:label,font_size:12.0,horizontal_alignment:HorizontalAlignment::Center}
+                }}).into_element()}}
+        }).collect::<Vec<_>>();
+    let page_input = use_signal(String::new);
     rsx! {StackPanel{spacing:14.0,
+        {heading("Page display")}
+        Grid{column_definitions:"*,*",row_definitions:"Auto,Auto",{layout_modes}}
+        {named_button("view-cover","Show cover separately","page-facing",enabled&&state.page_layout=="facing",state.show_cover,move ||dispatch(json!({"type":"view-cover","value":cover})))}
+        {caption("Continuous and facing views scroll through the document. Select a page to edit its annotations. Double-click a grid page to open it.")}
+        {rule()}
+        {heading("Go to page")}
+        Grid{column_definitions:"*,Auto",
+            {text_box().name("view-page-number").automation_properties_name(Some("Go to page number".into())).text(page_input.get()).placeholder_text("Page number").min_height(44.0)
+                .on_changed(TextBox::text_property(),move |value|{page_input.set_if_changed(value.clone().unwrap_or_default());}).into_element()}
+            Border{Grid.column:1,margin:(6.0,0.0,0.0,0.0),
+                {named_button("view-go-page","Go","forward",enabled,false,move ||{
+                    if let Ok(number)=page_input.get().trim().parse::<usize>() {
+                        if let Some(page)=crate::snapshot().pages.get(number.saturating_sub(1)).filter(|_|number>0) {
+                            dispatch(json!({"type":"select-page","id":page.id}));
+                            workspace.update(|w|w.pane=None);
+                        }
+                    }
+                })}
+            }
+        }
+        {rule()}
         {heading(format!("Zoom · {:.0}%",zoom*100.0))}
         Grid{column_definitions:"44,*,44",
             {compact_button("zoom-out","Zoom out","zoom-out",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom/1.25).max(0.25)})))}
-            Border{Grid.column:1,margin:(6.0,0.0),{named_button("zoom-fit","Fit page","fit",enabled,false,||dispatch(json!({"type":"zoom","value":1.0})))}}
+            Border{Grid.column:1,margin:(6.0,0.0),{named_button("zoom-fit","Fit page","fit",enabled,false,||crate::fit_document(false))}}
             Border{Grid.column:2,{compact_button("zoom-in","Zoom in","zoom-in",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom*1.25).min(8.0)})))}}
         }
+        {named_button("zoom-fit-width","Fit width","fit",enabled,false,||crate::fit_document(true))}
         {named_button("view-pan","Pan document","pan",enabled,state.tool=="pan",||dispatch(json!({"type":"tool","tool":"pan"})))}
         {named_button("view-compare","Compare original","compare",enabled,state.compare_original,move ||{
             workspace.update(|w|w.show_document(layout.temporary_panes()));

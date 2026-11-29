@@ -88,7 +88,9 @@ pub fn Workspace() -> Element {
         && intent.pane.is_some()
         && !(layout.phone && operation);
     let pane = if pane_visible { intent.pane } else { None };
-    let layout = layout.with_panel(pane_visible);
+    let layout = layout
+        .with_panel(pane_visible)
+        .expanded(intent.expanded_panel);
     // Moving between a transient sheet, its thread detail, and the canvas must
     // leave keyboard focus on a visible control. Otherwise hiding the invoking
     // button makes raw keys fall back to the top level rather than this view.
@@ -154,7 +156,8 @@ pub fn Workspace() -> Element {
             "destination":destination.key(),"task":intent.task.key(),
             "panel":intent.pane.map(Pane::key),"panelVisible":pane_visible,
             "panelPresentation":layout.presentation(pane),
-            "navigationOpen":intent.navigation_open,"focus":intent.focus,
+            "navigationOpen":intent.navigation_open,"focus":intent.focus,"expandedPanel":intent.expanded_panel,
+            "pageLayout":state.page_layout,"showCover":state.show_cover,
         })
     });
 
@@ -237,6 +240,8 @@ pub fn Workspace() -> Element {
     let open: Rc<dyn Fn(Pane)> = Rc::new(move |pane| workspace.update(|w| w.open(pane)));
     let panel_width = if layout.docked {
         layout.panel_width
+    } else if intent.expanded_panel && !layout.phone {
+        640.0_f64.min((layout.width - layout.navigation_width).max(1.0))
     } else {
         layout.sheet_width()
     };
@@ -301,16 +306,20 @@ pub fn Workspace() -> Element {
         .is_visible(pane_visible).width(panel_width)
         .max_width(if surface_size.get().0>0.0 {surface_size.get().0} else {f64::INFINITY})
         .max_height(if surface_size.get().1>0.0 {surface_size.get().1} else {f64::INFINITY})
-        .height(if layout.docked {f64::NAN} else {layout.sheet_height()})
+        .height(if layout.docked {f64::NAN} else if intent.expanded_panel {layout.body_height()} else {layout.sheet_height()})
         .vertical_alignment(if layout.docked {VerticalAlignment::Stretch} else {VerticalAlignment::Bottom})
         .horizontal_alignment(if layout.docked {HorizontalAlignment::Stretch} else {HorizontalAlignment::Right})
         .padding(12.0).border_thickness(1.0).corner_radius(if temporary {12.0} else {0.0})
         .dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush")
         .dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush")
         .child(rsx! {Grid{row_definitions:"44,*",
-            Grid{column_definitions:"*,44",
-                Border{vertical_alignment:VerticalAlignment::Center,{heading(selected_panel.title())}}
+            Grid{column_definitions:"*,44,44",
+                TextBlock{text:selected_panel.title(),font_size:14.0,text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
                 Border{Grid.column:1,
+                    {compact_button("expand-inspector",if intent.expanded_panel{"Restore drawer size"}else{"Expand drawer"},"fit",true,intent.expanded_panel,
+                        move || workspace.update(|w|w.expanded_panel=!w.expanded_panel))}
+                }
+                Border{Grid.column:2,
                     {button().name("close-inspector").node_ref(close_ref)
                         .automation_properties_name(Some("Close panel".into())).width(44.0).height(44.0)
                         .on_click(move |_|workspace.update(|w|w.pane=None))
@@ -335,11 +344,12 @@ pub fn Workspace() -> Element {
     let body = rsx! {Grid{name:"workspace-surface",
         on_size_changed:move |event|surface_size.set_if_changed((event.new_size().width,event.new_size().height)),
         Grid{is_visible:editor,column_definitions:format!("{left_width},*,{right_width},{}",layout.utility_width),
-            Grid{Grid.column:1,row_definitions:format!("{},*,{}",if operation||intent.focus{0}else{48},if operation{56}else{0}),
+            Grid{Grid.column:1,row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0}else{44},if operation{56}else{0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
                 {El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref).grid_row(1)
                     .is_enabled(!state.busy&&!intent.navigation_open&&!(temporary&&pane_visible)).into_element()}
-                Border{Grid.row:2,is_visible:operation,{toolbars::operation(&state,layout)}}
+                Border{Grid.row:2,is_visible:!operation,{toolbars::page_navigation(&state,layout,workspace)}}
+                Border{Grid.row:3,is_visible:operation,{toolbars::operation(&state,layout)}}
             }
             Border{Grid.column:3,is_visible:layout.utility_width>0.0,
                 border_thickness:(1.0,0.0,0.0,0.0),

@@ -49,6 +49,8 @@ jobs:
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
           /tmp/pdf-studio-interaction-tests
+          rustc --edition 2021 --test crates/pdf-studio-ui/src/page_layout.rs -o /tmp/pdf-studio-page-layout-tests
+          /tmp/pdf-studio-page-layout-tests
       - name: Verify adaptive workspace presentation
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests

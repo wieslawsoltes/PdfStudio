@@ -13,20 +13,22 @@ viewport lifecycle, and validation scope.
 
 ## Exports
 
-| Export                                        | Purpose                                                                                                                                                                                                                           |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runMain(query)`                              | Initialize the WinUI theme and browser lifetime in `#out`.                                                                                                                                                                        |
-| `studioSetState(json)`                        | Apply the camelCase `UiSnapshot` from `crates/pdf-studio-ui/src/state.rs`. Missing fields take defaults.                                                                                                                          |
-| `studioSetPreview(rgba, width, height)`       | Set the currently visible image, maximum 8192 × 8192; RGBA length must match.                                                                                                                                                     |
-| `studioClearPreview()`                        | Release the current preview.                                                                                                                                                                                                      |
-| `studioSetThumbnail(id, rgba, width, height)` | Update one gallery preview.                                                                                                                                                                                                       |
-| `studioSetViewport(width, height)`            | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                               |
-| `studioResize(width)`                         | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                        |
-| `studioDismiss()`                             | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                    |
-| `studioWorkspaceState()`                      | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationOpen`, and `focus`.                          |
-| `studioState()`                               | Read the current native UI snapshot as a JSON string.                                                                                                                                                                             |
-| `studioLayout()`                              | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`. |
-| `studioImageBounds()`                         | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                              |
+| Export                                                    | Purpose                                                                                                                                                                                                                                              |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runMain(query)`                                          | Initialize the WinUI theme and browser lifetime in `#out`.                                                                                                                                                                                           |
+| `studioSetState(json)`                                    | Apply the camelCase `UiSnapshot` from `crates/pdf-studio-ui/src/state.rs`. Missing fields take defaults.                                                                                                                                             |
+| `studioSetPreview(rgba, width, height)`                   | Set the currently visible image, maximum 8192 × 8192; RGBA length must match.                                                                                                                                                                        |
+| `studioClearPreview()`                                    | Release the current preview.                                                                                                                                                                                                                         |
+| `studioSetThumbnail(id, rgba, width, height)`             | Update one gallery preview.                                                                                                                                                                                                                          |
+| `studioSetPagePreview(id, revision, rgba, width, height)` | Supply one visible-page preview, at most 1200 pixels per side. RGBA length must match. Results for an old revision or removed page are ignored.                                                                                                      |
+| `studioPageView()`                                        | Read page-view diagnostics as a JSON string: effective mode, visible page IDs/indices/bounds, extent, scroll offsets, preview revision and cache count. Single mode reports its mode, revision and cache count.                                      |
+| `studioSetViewport(width, height)`                        | Set the usable `#out.clientWidth` and `#out.clientHeight` in CSS pixels, after safe-area insets. This is the preferred adaptive-layout entry point.                                                                                                  |
+| `studioResize(width)`                                     | Legacy width-only update that retains the current height; it does not infer a new height from the browser.                                                                                                                                           |
+| `studioDismiss()`                                         | Return whether one visible presentation level consumed dismissal: navigation, supporting panel, or focus mode. It does not itself cancel a document operation.                                                                                       |
+| `studioWorkspaceState()`                                  | Read workspace diagnostics as a JSON string: `width`, `height`, `sizeClass`, `phone`, `shortHeight`, `destination`, `task`, `panel`, `panelVisible`, `panelPresentation`, `navigationOpen`, `focus`, `expandedPanel`, `pageLayout`, and `showCover`. |
+| `studioState()`                                           | Read the current native UI snapshot as a JSON string.                                                                                                                                                                                                |
+| `studioLayout()`                                          | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`.                    |
+| `studioImageBounds()`                                     | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                                                 |
 
 The runtime is available as `globalThis.pdfStudio`. Parse the JSON-returning exports with
 `JSON.parse`. Diagnostic reads do not change document selection, content, or view state.
@@ -51,6 +53,42 @@ Safe-area padding and visual viewport offsets make this translation necessary ev
 the stage fills the usable browser area. Do not multiply viewport dimensions or diagnostic
 rectangles by `devicePixelRatio`; FerroUI owns device-pixel rendering. A control record's
 bounds do not establish that it is inside its scroll clip or unobscured by another control.
+
+### Multipage view and preview ownership
+
+The snapshot's `pageLayout` is `single`, `continuous`, `facing` or `grid`; `showCover`
+positions the cover on a separate right-hand page in facing mode. `pages[].width` and
+`pages[].height` describe processed display geometry, including rotation and crop. They
+are independent of saved PDF page objects. Layout, cover choice and zoom remain view
+preferences, outside document history.
+
+`previewRevision` is a monotonically increasing JavaScript-safe integer. Increment it when
+the document object changes, including undo/redo and opening another project; keep it stable
+for selection, scrolling and view changes. The native canvas emits `view-pages` with the
+current revision and at most twelve `{id, maxSide}` requests. The host processes those pages
+sequentially, prioritizes the most recently requested viewport, and delivers RGBA through
+`studioSetPagePreview`. The reference `PagePreviewScheduler` discards late results from old
+documents. Gallery thumbnails remain the immediate fallback while readable previews load.
+
+Native multipage storage holds at most twelve additional bitmaps, with at most 1200 × 1200
+RGBA pixels each: a worst-case raw pixel budget of 69,120,000 bytes (about 65.9 MiB), excluding
+the existing active preview, thumbnails and renderer overhead. The setter enforces the
+1200-pixel edge limit. The active-page host preview is separately bounded to 1500 pixels per
+side by the reference controller; `studioSetPreview` retains its existing 8192-pixel API limit.
+
+`studioPageView().visible` bounds use local **DocumentCanvas** coordinates, while
+`studioLayout()` and `studioImageBounds()` use the `#out` coordinate system. Add the canvas
+origin from `studioLayout()` when translating a multipage rectangle to the stage. Continuous
+scrolling may place the selected page outside the viewport. `studioImageBounds()` still
+returns that selected page's rectangle; it does not imply the page is currently visible.
+
+Clicking another page selects it before an annotation can be created or moved there. The
+active page remains the annotation-editing target in all layouts. Grid double-click opens
+single-page editing. Crop, camera and original comparison temporarily force single mode
+without overwriting `pageLayout`. The drawer expansion control updates presentation only;
+expanded docked drawers preserve at least 360 logical pixels for the document.
+
+See [multipage workspace](../../docs/multipage-workspace.md) for layout and input details.
 
 ### Keyboard dismissal
 
@@ -83,6 +121,9 @@ All commands carry `type`. These have no additional fields: `new-document`, `imp
 | `tool`                                      | `tool`: `select`, `pan`, `crop`, or an annotation kind listed below                                                                                                                                                                                                       |
 | `ui-mode`                                   | `value`: `guided` or `advanced`                                                                                                                                                                                                                                           |
 | `zoom`                                      | `value`: fit-relative factor, 0.25–8                                                                                                                                                                                                                                      |
+| `page-layout`                               | `value`: `single`, `continuous`, `facing`, or `grid`; persisted separately from document history.                                                                                                                                                                         |
+| `view-cover`                                | `value`: boolean; show the first page separately in facing mode.                                                                                                                                                                                                          |
+| `view-pages`                                | `revision`: current safe integer; `pages`: up to twelve `{id, maxSide}` requests generated by the native visible-page canvas.                                                                                                                                             |
 | `compare`                                   | `value`: show unprocessed original                                                                                                                                                                                                                                        |
 | `crop-change`, `apply-crop`                 | `points`: four normalized clockwise points, TL/TR/BR/BL                                                                                                                                                                                                                   |
 | `crop-aspect`                               | `value`: auto, a4, a4-landscape, letter, or letter-landscape                                                                                                                                                                                                              |

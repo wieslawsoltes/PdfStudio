@@ -33,6 +33,7 @@ import {
   reliableSkew,
 } from './scan-workflow.js';
 import { exportXfdf, importXfdf, mergeXfdf } from './xfdf.js';
+import { PagePreviewScheduler } from './page-previews.js';
 
 export class StudioController {
   constructor(runtime) {
@@ -44,6 +45,28 @@ export class StudioController {
     this.selection = new Set();
     this.tool = 'select';
     this.zoom = 1;
+    this.pageLayout = 'single';
+    this.showCover = false;
+    this.pagePreviewRevision = 0;
+    this.pagePreviewDocument = null;
+    this.pagePreviews = new PagePreviewScheduler({
+      state: () => ({ document: this.document, revision: this.pagePreviewRevision }),
+      render: async (page, maxSide) =>
+        paintAnnotations(await this.processed(page, maxSide), page.annotations),
+      deliver: (id, revision, image) =>
+        this.runtime.studioSetPagePreview?.(
+          id,
+          revision,
+          new Uint8Array(image.pixels),
+          image.width,
+          image.height,
+        ),
+    });
+    try {
+      const layout = localStorage.getItem('pdf-studio-page-layout');
+      if (['single', 'continuous', 'facing', 'grid'].includes(layout)) this.pageLayout = layout;
+      this.showCover = localStorage.getItem('pdf-studio-show-cover') === 'true';
+    } catch {}
     this.draftCrop = null;
     this.compare = false;
     this.busy = false;
@@ -106,6 +129,11 @@ export class StudioController {
     return this.document.pages.find((p) => p.id === this.selectedId) || null;
   }
   snapshot() {
+    if (this.pagePreviewDocument !== this.document) {
+      this.pagePreviewDocument = this.document;
+      this.pagePreviewRevision = (this.pagePreviewRevision || 0) + 1;
+      this.pagePreviews?.invalidate();
+    }
     const storage = this.storage?.snapshot();
     const page = this.page;
     const dimensions = page
@@ -120,16 +148,22 @@ export class StudioController {
       pdfEditing: this.pdfEditing?.snapshot() || null,
       signing: this.signing?.snapshot() || null,
       canPasteAnnotation: !!this.annotationClipboard,
-      pages: this.document.pages.map((p) => ({
-        id: p.id,
-        name: p.name,
-        width: p.width,
-        height: p.height,
-        selected: this.selection.has(p.id),
-      })),
+      pages: this.document.pages.map((p) => {
+        const [width, height] = pipelinePlan(p, p.width, p.height).logicalSize;
+        return {
+          id: p.id,
+          name: p.name,
+          width: Math.round(width),
+          height: Math.round(height),
+          selected: this.selection.has(p.id),
+        };
+      }),
       selectedId: this.selectedId,
       tool: this.tool,
       zoom: this.zoom,
+      pageLayout: this.pageLayout,
+      showCover: this.showCover,
+      previewRevision: this.pagePreviewRevision,
       crop: this.tool === 'crop' ? this.draftCrop : null,
       cropAspect: this.page?.cropAspect || 'auto',
       adjustments: this.page?.adjustments || { ...DEFAULT_ADJUSTMENTS },

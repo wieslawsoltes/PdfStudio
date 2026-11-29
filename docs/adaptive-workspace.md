@@ -294,3 +294,17 @@ page and comment panes, catalog search, focus, Home/Files routes, retained docum
 touch targets, and host overflow. They produce screenshots and `tmp/responsive-layout.json`
 for review. Short-height emulation and policy tests are not physical iOS/Android keyboard
 validation.
+
+## Multipage document space and expanded drawers
+
+The retained document surface now supports single-page, continuous, facing-page and grid
+layouts. Its bounded page bar keeps navigation and the View drawer reachable without opening
+the full task catalog. View preferences and book-cover presentation persist separately from
+the document, and page navigation retains magnification. Crop, camera and original comparison
+use a focused single-page view while they are active.
+
+The panel header includes **Expand drawer**. On docked layouts the larger panel remains
+bounded by a 360-pixel document allowance; compact sheets can use the available body height.
+The same close and Escape behavior applies to both panel sizes. The default size is restored
+by activating the same control again. See [multipage workspace](multipage-workspace.md) for
+layout geometry, preview caching, touch behavior and the host contract.

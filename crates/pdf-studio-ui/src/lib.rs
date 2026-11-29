@@ -9,6 +9,7 @@ mod home;
 mod icons;
 mod inspector;
 mod interaction_geometry;
+pub mod page_layout;
 mod pages;
 mod review;
 mod shell;
@@ -89,7 +90,7 @@ pub fn image_bounds(root: &Visual) -> Option<Rect> {
         if !canvas.is_effectively_visible() {
             return None;
         }
-        let rect = canvas.image_rect()?;
+        let rect = canvas.read_only_image_rect()?;
         let origin = canvas.translate_point(Point::new(rect.x, rect.y), root)?;
         Some(Rect::new(origin.x, origin.y, rect.width, rect.height))
     })
@@ -218,12 +219,61 @@ pub fn set_thumbnail(id: &str, pixels: &[u8], width: u32, height: u32) -> Result
     THUMBNAILS.with(|slot| {
         slot.borrow_mut().insert(id.to_string(), bitmap);
     });
+    CANVAS.with(|slot| {
+        if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
+            canvas.invalidate_visual();
+        }
+    });
     REVISION.with(|slot| {
         if let Some(signal) = slot.get() {
             signal.update(|value| *value += 1);
         }
     });
     Ok(())
+}
+
+/// Supply a visible-page preview. A stale document revision is discarded by
+/// the canvas, which retains at most twelve non-active page bitmaps.
+pub fn set_page_preview(
+    id: &str,
+    revision: u64,
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    if width > 1200 || height > 1200 {
+        return Err("Multipage previews must not exceed 1200 pixels on either side".into());
+    }
+    let current = SNAPSHOT.with(|slot| {
+        let state = slot.borrow();
+        state.preview_revision == revision && state.pages.iter().any(|page| page.id == id)
+    });
+    if !current {
+        return Ok(());
+    }
+    let image = Rc::new(bitmap(pixels, width, height)?);
+    CANVAS.with(|slot| {
+        if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
+            canvas.set_page_image(id, revision, image);
+        }
+    });
+    Ok(())
+}
+
+pub(crate) fn fit_document(width: bool) {
+    let canvas = CANVAS.with(|slot| slot.borrow().as_ref().and_then(WeakRef::upgrade));
+    if let Some(canvas) = canvas {
+        canvas.fit_document(width);
+    }
+}
+
+pub fn page_view_state() -> Value {
+    CANVAS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(WeakRef::upgrade)
+            .map_or(Value::Null, |canvas| canvas.page_view_state())
+    })
 }
 
 pub(crate) fn thumbnail(id: &str) -> Option<Rc<dyn IImage>> {

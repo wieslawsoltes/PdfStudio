@@ -629,3 +629,44 @@ test('annotation layer changes are reversible and locked cut never changes the c
   assert.equal(studio.annotationClipboard.id, ids[1]);
   assert.equal(studio.page.annotations.length, 3);
 });
+
+test('page display settings and navigation preserve content, zoom and undo history', () => {
+  const { studio, events, dispatch } = editor(2);
+  const original = structuredClone(studio.document);
+  studio.zoom = 2;
+  for (const value of ['continuous', 'facing', 'grid', 'single']) {
+    dispatch({ type: 'page-layout', value });
+    assert.equal(studio.pageLayout, value);
+  }
+  dispatch({ type: 'page-layout', value: 'invalid' });
+  assert.equal(studio.pageLayout, 'single');
+  dispatch({ type: 'view-cover', value: true });
+  assert.equal(studio.showCover, true);
+  dispatch({ type: 'select-page', id: studio.document.pages[1].id });
+  assert.equal(studio.zoom, 2);
+  assert.deepEqual(studio.document, original);
+  assert.equal(studio.history.undoStack.length, 0);
+  assert.equal(events.save, 0);
+  assert.deepEqual(events.errors, []);
+});
+
+test('multipage snapshots use processed aspect and invalidate cached previews only on document revision', () => {
+  const { studio, dispatch } = editor(2);
+  let invalidations = 0;
+  studio.pagePreviews = {
+    invalidate() {
+      invalidations++;
+    },
+  };
+  let first = studio.snapshot();
+  assert.equal(first.previewRevision, 1);
+  assert.deepEqual([first.pages[0].width, first.pages[0].height], [600, 800]);
+  assert.equal(studio.snapshot().previewRevision, 1);
+  studio.zoom = 3;
+  assert.equal(studio.snapshot().previewRevision, 1);
+  dispatch({ type: 'rotate' });
+  const rotated = studio.snapshot();
+  assert.equal(rotated.previewRevision, 2);
+  assert.deepEqual([rotated.pages[0].width, rotated.pages[0].height], [800, 600]);
+  assert.equal(invalidations, 2);
+});

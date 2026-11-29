@@ -547,6 +547,96 @@ try {
   );
   console.log('ok  opening the same saved project returns from Files to its unchanged document');
 
+  // Multipage layouts reuse the retained editable canvas. Exercise the actual
+  // controls, page hit testing, bounded preview bridge and reversible drawers.
+  const multipageDocument = documentIdentity(await state());
+  const originalSelection = (await state()).selectedId;
+  const pageViewExpression = 'JSON.parse(globalThis.pdfStudio.studioPageView())';
+  async function choosePageLayout(mode) {
+    await closePanel();
+    await click('document-view');
+    await expectPanel('view');
+    await scrollInspectorTo(`view-layout-${mode}`);
+    await click(`view-layout-${mode}`);
+    await settled(`s.pageLayout===${JSON.stringify(mode)}`);
+    await closePanel();
+    await page.waitFor(`${pageViewExpression}.mode===${JSON.stringify(mode)}`, 15_000);
+  }
+  await closePanel();
+  await click('document-view');
+  await expectPanel('view');
+  const ordinaryDrawer = await controlBounds('inspector-pane');
+  await click('expand-inspector');
+  await page.waitFor(`${workspaceExpression}.expandedPanel`, 15_000);
+  const expandedDrawer = await controlBounds('inspector-pane');
+  assert(expandedDrawer.width > ordinaryDrawer.width, 'Expanded drawer did not gain usable space');
+  assert(
+    (await controlBounds('document-canvas')).width >= 359,
+    'Expanded drawer crowded out the document',
+  );
+  await page.screenshot('tmp/expanded-view-drawer-editor.png');
+  await click('expand-inspector');
+  await page.waitFor(`!${workspaceExpression}.expandedPanel`, 15_000);
+  await closePanel();
+  if ((await state()).selectedId !== (await state()).pages[0].id) await click('previous-page');
+  await choosePageLayout('grid');
+  await page.waitFor(
+    `${pageViewExpression}.visible.length===2 && ${pageViewExpression}.cachedPages>=1`,
+    60_000,
+  );
+  let pageView = await page.evaluate(pageViewExpression);
+  assert(pageView.cachedPages <= 12, 'Multipage canvas exceeded its bitmap bound');
+  const gridCanvas = await controlBounds('document-canvas');
+  const secondTile = pageView.visible.find((item) => item.index === 1);
+  await page.click(
+    gridCanvas.x + secondTile.x + secondTile.width / 2,
+    gridCanvas.y + secondTile.y + secondTile.height / 2,
+  );
+  await settled('s.selectedId===s.pages[1].id');
+  await page.screenshot('tmp/multipage-grid-editor.png');
+  await click('previous-page');
+  await settled('s.selectedId===s.pages[0].id');
+  await choosePageLayout('facing');
+  pageView = await page.evaluate(pageViewExpression);
+  assert(
+    pageView.visible.length === 2 && pageView.visible[0].y === pageView.visible[1].y,
+    'Facing pages did not form one spread',
+  );
+  const spreadHeight = pageView.extentHeight;
+  await click('document-view');
+  await scrollInspectorTo('view-cover');
+  await click('view-cover');
+  await settled('s.showCover');
+  await closePanel();
+  await page.waitFor(`${pageViewExpression}.extentHeight>${spreadHeight}`, 15_000);
+  await page.screenshot('tmp/multipage-facing-cover-editor.png');
+  await click('document-view');
+  await scrollInspectorTo('view-cover');
+  await click('view-cover');
+  await settled('!s.showCover');
+  await choosePageLayout('continuous');
+  const continuousCanvas = await controlBounds('document-canvas');
+  await page.wheel(
+    continuousCanvas.x + continuousCanvas.width / 2,
+    continuousCanvas.y + continuousCanvas.height / 2,
+    0,
+    520,
+  );
+  await page.waitFor(`${pageViewExpression}.scrollY>0`, 15_000);
+  await click('next-page');
+  await settled('s.selectedId===s.pages[1].id');
+  await page.waitFor(`${pageViewExpression}.visible.some(item=>item.index===1)`, 15_000);
+  await page.screenshot('tmp/multipage-continuous-editor.png');
+  if ((await state()).selectedId !== originalSelection) await click('previous-page');
+  await choosePageLayout('single');
+  assert(
+    documentIdentity(await state()) === multipageDocument,
+    'View changes modified pages, annotations or document identity',
+  );
+  console.log(
+    'ok  continuous, facing, cover and grid views, page hit testing, bounded previews and expanded drawers',
+  );
+
   // Preserve the exported/reopened document while exercising the actual shell at
   // each width and height. Short height is an explicit viewport case, not a claim
   // that desktop Chromium reproduces a particular phone's virtual keyboard.

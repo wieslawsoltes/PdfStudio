@@ -110,6 +110,7 @@ pub struct Workspace {
     pub pane: Option<Pane>,
     pub navigation_open: bool,
     pub focus: bool,
+    pub expanded_panel: bool,
     restore_pane: Option<Pane>,
 }
 
@@ -121,6 +122,7 @@ impl Default for Workspace {
             pane: Some(Pane::Scan),
             navigation_open: false,
             focus: false,
+            expanded_panel: false,
             restore_pane: None,
         }
     }
@@ -209,7 +211,9 @@ impl Workspace {
                     self.pane = Some(self.task);
                 }
             }
-            "tool" | "auto-crop" => self.show_document(temporary_panes),
+            "tool" | "auto-crop" | "page-layout" | "view-cover" => {
+                self.show_document(temporary_panes)
+            }
             "select-page" if temporary_panes && self.pane == Some(Pane::Pages) => {
                 self.pane = None;
             }
@@ -299,6 +303,18 @@ impl AdaptiveLayout {
         self
     }
 
+    /// Larger drawers give complex editing and signing forms room while
+    /// retaining at least 360 logical pixels for the document when docked.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        if expanded && self.docked {
+            let available = self.width - self.navigation_width - self.utility_width;
+            self.panel_width = (available * 0.54)
+                .clamp(360.0, 680.0)
+                .min((available - 360.0).max(292.0));
+        }
+        self
+    }
+
     pub fn body_height(self) -> f64 {
         (self.height
             - self.header_height
@@ -375,6 +391,25 @@ mod tests {
             }
             assert!(l.body_height() > 0.0);
         }
+    }
+
+    #[test]
+    fn expanded_drawers_preserve_document_room_and_close_restores_intent() {
+        for width in [760.0, 1024.0, 1280.0, 1920.0] {
+            let layout = AdaptiveLayout::new(width, 900.0, false, true, false).expanded(true);
+            assert!(
+                width - layout.navigation_width - layout.utility_width - layout.panel_width
+                    >= 360.0
+            );
+        }
+        let mut workspace = Workspace::default();
+        workspace.open(Pane::View);
+        workspace.expanded_panel = true;
+        workspace.before_command("page-layout", true);
+        assert_eq!(workspace.pane, None);
+        assert!(workspace.expanded_panel);
+        workspace.open(Pane::Comments);
+        assert_eq!(workspace.pane, Some(Pane::Comments));
     }
 
     #[test]
