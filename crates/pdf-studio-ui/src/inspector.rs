@@ -138,7 +138,7 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {choice("Paper proportions","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
                     {caption("Choose a known paper size to control perspective proportions. Drag the page boundary on the document.")}
-                    WrapPanel{
+                    WrapPanel{item_spacing:8.0,line_spacing:8.0,
                         {named_button("crop-expand","Expand 2%","add",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":0.02})))}
                         {named_button("crop-inset","Inset 2%","zoom-out",state.tool=="crop",false,||dispatch(json!({"type":"crop-margin","value":-0.02})))}
                     }
@@ -230,13 +230,13 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
             {caption(format!("{} pages · {}",state.pages.len(),if state.export.paper=="original"{"Original page sizes".to_string()}else{format!("{} · {} DPI",state.export.paper,state.export.dpi as u32)}))}
             Button { name: "export-panel", class: "accent", min_height:44.0,is_enabled: has_pages && available,
                 on_click: |_| command("export"), {button_content("Export PDF","export")} }
-            WrapPanel{
+            WrapPanel{item_spacing:8.0,line_spacing:8.0,
                 {action("Selected pages", "export-selected", state.selection_count > 0 && available)}
                 {action("Page as PNG", "export-png", state.selected_id.is_some() && available)}
             }
             {rule()}
             {section_header("Editable project","Keep original sources, page order, adjustments and annotations so you can continue later.")}
-            WrapPanel{
+            WrapPanel{item_spacing:8.0,line_spacing:8.0,
                 {action("Save project", "save-project", has_pages && available)}
                 {action("Open project", "open-project", available)}
             }

@@ -2,13 +2,13 @@
 //! crop handles, selection adorners and transient geometry during input gestures.
 
 use crate::interaction_geometry::{self as geometry, Bounds, Quad};
-use crate::page_layout::{PageLayout, PageLayoutMode, PageRect, PageSize};
+use crate::page_layout::{PageLayout, PageLayoutMode, PageRect, PageSize, SinglePageLayout};
 use crate::state::{Annotation, PageSummary, UiSnapshot};
 use ferroui_base::controls::ResourceKey;
 use ferroui_base::input::{
-    InputElementImpl, Key, KeyEventArgs, KeyModifiers, PointerCaptureLostEventArgs,
-    PointerEventArgs, PointerPressedEventArgs, PointerReleasedEventArgs, PointerType,
-    PointerWheelEventArgs,
+    IPointer, IScrollable, InputElementImpl, Key, KeyEventArgs, KeyModifiers, NavigationDirection,
+    Pointer, PointerCaptureLostEventArgs, PointerEventArgs, PointerPressedEventArgs,
+    PointerReleasedEventArgs, PointerType, PointerWheelEventArgs,
 };
 use ferroui_base::interactivity::InteractiveImpl;
 use ferroui_base::layout::LayoutableImpl;
@@ -19,13 +19,15 @@ use ferroui_base::media::{
 };
 use ferroui_base::metadata::from_markup_value;
 use ferroui_base::platform::IGeometryContext;
-use ferroui_base::reactive::Subscription;
+use ferroui_base::reactive::{Disposable, IDisposable, ObservableExt, Subscription};
 use ferroui_base::threading::{Dispatcher, DispatcherPriority};
-use ferroui_base::utilities::Locale;
+use ferroui_base::utilities::{HandlerList, Locale};
 use ferroui_base::{
-    ferro_class, ferro_class_info, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Rect,
-    Ref, StyledElementImpl, Visual, VisualImpl,
+    ferro_class, ferro_class_info, ferro_impl_classes, instantiate, FerroObjectExtensions,
+    FerroObjectImpl, Point, Rect, Ref, Size, StyledElementImpl, Vector, Visual, VisualImpl,
+    VisualImplExt, VisualTreeAttachmentEventArgs,
 };
+use ferroui_controls::primitives::{register_logical_scrollable, ILogicalScrollable};
 use ferroui_controls::{Control, ControlImpl};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -34,6 +36,8 @@ use std::rc::Rc;
 
 #[path = "canvas_pages.rs"]
 mod page_view;
+#[path = "canvas_scroll.rs"]
+mod scroll;
 
 const FULL_CROP: Quad = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
@@ -55,15 +59,18 @@ enum Gesture {
         start: Point,
         original: Point,
     },
+    /// A pending touch belongs to the native scroll recognizer until an
+    /// annotation/crop gesture or a second finger deliberately takes it.
+    NativeScroll,
     PageTap {
         id: String,
         start: Point,
-        original: Point,
         moved: bool,
     },
     Pinch {
         distance: f64,
         zoom: f64,
+        original_pan: Point,
         anchor: [f64; 2],
         page: Option<usize>,
     },
@@ -93,6 +100,18 @@ enum Gesture {
 struct CachedPage {
     image: Rc<Bitmap>,
     used: u64,
+    bytes: usize,
+}
+
+struct TouchContact {
+    pointer: Rc<dyn IPointer>,
+    point: Point,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct PreviewKey {
+    revision: u64,
+    pages: Vec<(usize, u32)>,
 }
 
 type LayoutKey = (f64, f64, f64, PageLayoutMode, bool);
@@ -122,13 +141,15 @@ pub struct DocumentCanvas {
     base: Control,
     image: RefCell<Option<Rc<Bitmap>>>,
     pages: RefCell<Vec<PageSummary>>,
+    page_indices: RefCell<HashMap<String, usize>>,
+    selected_index: Cell<Option<usize>>,
     page_mode: Cell<PageLayoutMode>,
     show_cover: Cell<bool>,
     preview_revision: Cell<u64>,
     page_images: RefCell<HashMap<String, CachedPage>>,
     page_use: Cell<u64>,
     page_geometry: RefCell<Option<(LayoutKey, Rc<PageLayout>)>>,
-    preview_request: RefCell<String>,
+    preview_request: RefCell<Option<PreviewKey>>,
     request_queued: Cell<bool>,
     preserve_scroll: Cell<bool>,
     crop: Cell<Quad>,
@@ -136,13 +157,30 @@ pub struct DocumentCanvas {
     tool: RefCell<String>,
     zoom: Cell<f64>,
     pan: Cell<Point>,
+    scroll_viewport: Cell<Size>,
+    scroll_metrics: Cell<scroll::ScrollMetrics>,
+    scroll_syncing: Cell<bool>,
+    horizontal_scroll: Cell<bool>,
+    vertical_scroll: Cell<bool>,
+    scroll_invalidated: Rc<HandlerList<dyn Fn()>>,
+    layout_builds: Cell<u64>,
+    preview_requests: Cell<u64>,
+    preview_deliveries: Cell<u64>,
+    thumbnail_invalidations: Cell<u64>,
+    scroll_updates: Cell<u64>,
+    rendered_pages: Cell<usize>,
+    native_gesture_active: Cell<bool>,
+    native_inertia_active: Cell<bool>,
+    native_gestures_ended: Cell<u64>,
+    stop_native_gesture: Cell<bool>,
+    scroll_host_subscription: RefCell<Option<Subscription>>,
     gesture: RefCell<Gesture>,
     polygon: RefCell<Option<PolygonDraft>>,
     selected: RefCell<Option<String>>,
     active_handle: Cell<usize>,
     annotations: RefCell<Vec<Annotation>>,
     selected_annotation: RefCell<Option<String>>,
-    contacts: RefCell<BTreeMap<i32, Point>>,
+    contacts: RefCell<BTreeMap<i32, TouchContact>>,
     releasing: Cell<bool>,
     space_pan: Cell<bool>,
     touch_input: Cell<bool>,
@@ -159,7 +197,7 @@ ferro_class!(DocumentCanvas:Control);
 ferro_class_info!(DocumentCanvas {
     new: DocumentCanvas::new
 });
-ferro_impl_classes!(DocumentCanvas:FerroObjectImpl,StyledElementImpl,LayoutableImpl,InteractiveImpl,ControlImpl);
+ferro_impl_classes!(DocumentCanvas:FerroObjectImpl,StyledElementImpl,InteractiveImpl,ControlImpl);
 impl ferroui_view::ViewClass for DocumentCanvas {
     fn create() -> Ref<Self> {
         Self::new()
@@ -169,19 +207,22 @@ impl ferroui_view::ViewClass for DocumentCanvas {
 impl DocumentCanvas {
     fn static_constructor() {
         Visual::affects_render::<Self>(&[Visual::bounds_property().as_property()]);
+        register_logical_scrollable::<Self>();
     }
     pub fn new() -> Ref<Self> {
         let this = instantiate(Self {
             base: Control::construct(),
             image: RefCell::new(None),
             pages: RefCell::new(Vec::new()),
+            page_indices: RefCell::new(HashMap::new()),
+            selected_index: Cell::new(None),
             page_mode: Cell::new(PageLayoutMode::Single),
             show_cover: Cell::new(false),
             preview_revision: Cell::new(0),
             page_images: RefCell::new(HashMap::new()),
             page_use: Cell::new(0),
             page_geometry: RefCell::new(None),
-            preview_request: RefCell::new(String::new()),
+            preview_request: RefCell::new(None),
             request_queued: Cell::new(false),
             preserve_scroll: Cell::new(false),
             crop: Cell::new(FULL_CROP),
@@ -189,6 +230,23 @@ impl DocumentCanvas {
             tool: RefCell::new("select".into()),
             zoom: Cell::new(1.0),
             pan: Cell::new(Point::default()),
+            scroll_viewport: Cell::new(Size::default()),
+            scroll_metrics: Cell::new(scroll::ScrollMetrics::default()),
+            scroll_syncing: Cell::new(false),
+            horizontal_scroll: Cell::new(true),
+            vertical_scroll: Cell::new(true),
+            scroll_invalidated: Rc::new(HandlerList::new()),
+            layout_builds: Cell::new(0),
+            preview_requests: Cell::new(0),
+            preview_deliveries: Cell::new(0),
+            thumbnail_invalidations: Cell::new(0),
+            scroll_updates: Cell::new(0),
+            rendered_pages: Cell::new(0),
+            native_gesture_active: Cell::new(false),
+            native_inertia_active: Cell::new(false),
+            native_gestures_ended: Cell::new(0),
+            stop_native_gesture: Cell::new(false),
+            scroll_host_subscription: RefCell::new(None),
             gesture: RefCell::new(Gesture::None),
             polygon: RefCell::new(None),
             selected: RefCell::new(None),
@@ -221,7 +279,33 @@ impl DocumentCanvas {
                 canvas.invalidate_visual();
             }
         });
-        *this.appearance_subscriptions.borrow_mut() = vec![theme, resources];
+        let weak = this.downgrade();
+        let visibility = this.is_effectively_visible_changed(move || {
+            if let Some(canvas) = weak.upgrade() {
+                if !canvas.is_effectively_visible() {
+                    canvas.cancel_transient_gesture();
+                }
+                canvas.queue_visible_previews();
+            }
+        });
+        let weak = this.downgrade();
+        let enabled = Subscription::new(
+            FerroObjectExtensions::get_observable(
+                this.upcast_ref::<ferroui_base::FerroObject>(),
+                ferroui_base::input::InputElement::is_effectively_enabled_property(),
+            )
+            .subscribe_fn(move |enabled| {
+                if !enabled {
+                    if let Some(canvas) = weak.upgrade() {
+                        // Closing the modal must not resume a finger that began
+                        // scrolling before it opened. A native Ended event or a
+                        // deliberate new touch resets this cancellation latch.
+                        canvas.cancel_transient_gesture();
+                    }
+                }
+            }),
+        );
+        *this.appearance_subscriptions.borrow_mut() = vec![theme, resources, visibility, enabled];
         crate::CANVAS.with(|slot| *slot.borrow_mut() = Some(this.downgrade()));
         this.set_scene(&crate::snapshot());
         this
@@ -255,19 +339,38 @@ impl DocumentCanvas {
                     .zip(&state.pages)
                     .any(|(a, b)| a.id != b.id || a.width != b.width || a.height != b.height)
         };
-        *self.pages.borrow_mut() = state.pages.clone();
+        if geometry_changed {
+            *self.pages.borrow_mut() = state.pages.clone();
+            *self.page_indices.borrow_mut() = state
+                .pages
+                .iter()
+                .enumerate()
+                .map(|(index, page)| (page.id.clone(), index))
+                .collect();
+        }
+        self.selected_index.set(
+            state
+                .selected_id
+                .as_ref()
+                .and_then(|id| self.page_indices.borrow().get(id).copied()),
+        );
         if geometry_changed || mode_changed {
             self.page_geometry.borrow_mut().take();
         }
         if self.preview_revision.replace(state.preview_revision) != state.preview_revision {
             self.page_images.borrow_mut().clear();
-            self.preview_request.borrow_mut().clear();
+            self.preview_request.borrow_mut().take();
         }
         if mode_changed {
             self.pan.set(Point::default());
-            self.preview_request.borrow_mut().clear();
+            self.preview_request.borrow_mut().take();
         }
         let selection_changed = *self.selected.borrow() != state.selected_id;
+        if (mode_changed || geometry_changed || selection_changed)
+            && self.native_gesture_active.get()
+        {
+            self.stop_native_gesture.set(true);
+        }
         let can_edit = state.selected_id.is_some()
             && !state.busy
             && !state.camera_open
@@ -294,6 +397,9 @@ impl DocumentCanvas {
             state.tool.clone()
         };
         if *self.tool.borrow() != tool {
+            if self.native_gesture_active.get() {
+                self.stop_native_gesture.set(true);
+            }
             *self.gesture.borrow_mut() = Gesture::None;
             self.polygon.borrow_mut().take();
             self.contacts.borrow_mut().clear();
@@ -317,6 +423,7 @@ impl DocumentCanvas {
             | Gesture::Drawing { .. } => can_edit,
             Gesture::None
             | Gesture::Pan { .. }
+            | Gesture::NativeScroll
             | Gesture::PageTap { .. }
             | Gesture::Pinch { .. } => true,
         };
@@ -348,8 +455,9 @@ impl DocumentCanvas {
                 1.0
             };
             if (zoom - self.zoom.get()).abs() > 1e-9 {
-                if mode != PageLayoutMode::Single {
-                    let center = Point::new(self.bounds().width / 2.0, self.bounds().height / 2.0);
+                {
+                    let viewport = self.viewport_size();
+                    let center = Point::new(viewport.width / 2.0, viewport.height / 2.0);
                     if let Some((rect, page)) = self.zoom_anchor(center) {
                         self.zoom_at(
                             zoom,
@@ -362,11 +470,6 @@ impl DocumentCanvas {
                         );
                     } else {
                         self.zoom.set(zoom);
-                    }
-                } else {
-                    self.zoom.set(zoom);
-                    if zoom == 1.0 {
-                        self.pan.set(Point::default());
                     }
                 }
             }
@@ -389,14 +492,19 @@ impl DocumentCanvas {
         {
             self.reveal_selected();
         }
+        self.refresh_scroll_metrics();
+        self.queue_visible_previews();
         self.invalidate_visual();
     }
     pub fn set_image(&self, bitmap: Rc<Bitmap>) {
         *self.image.borrow_mut() = Some(bitmap);
+        self.refresh_scroll_metrics();
+        self.queue_visible_previews();
         self.invalidate_visual();
     }
     pub fn clear_image(&self) {
         self.image.borrow_mut().take();
+        self.refresh_scroll_metrics();
         self.invalidate_visual();
     }
     pub fn crop(&self) -> Quad {
@@ -418,14 +526,39 @@ impl DocumentCanvas {
         self.invalidate_visual();
     }
 
+    /// A modal surface or hidden destination interrupts the current capture.
+    /// These edits have not reached the host yet, so cancel locally and retain
+    /// the separate multi-click polygon draft and document history.
+    fn cancel_transient_gesture(&self) {
+        let live_contact = self.contacts.borrow().values().any(|contact| {
+            contact.pointer.captured().is_some() || Self::native_owns_pointer(&contact.pointer)
+        });
+        if self.native_gesture_active.get() || live_contact {
+            self.stop_native_gesture.set(true);
+        }
+        let gesture = std::mem::take(&mut *self.gesture.borrow_mut());
+        match gesture {
+            Gesture::Corner(_) | Gesture::Edge { .. } | Gesture::CropMove { .. } => {
+                self.crop.set(self.crop_before.get());
+            }
+            Gesture::Pinch {
+                zoom, original_pan, ..
+            } => {
+                self.zoom.set(zoom);
+                self.pan.set(original_pan);
+                self.refresh_scroll_metrics();
+                self.queue_visible_previews();
+            }
+            _ => {}
+        }
+        self.contacts.borrow_mut().clear();
+        self.space_pan.set(false);
+        self.invalidate_visual();
+    }
+
     pub(crate) fn image_rect(&self) -> Option<Rect> {
         if self.page_mode.get() != PageLayoutMode::Single {
-            let selected = self.selected.borrow();
-            let index = self
-                .pages
-                .borrow()
-                .iter()
-                .position(|p| Some(&p.id) == selected.as_ref())?;
+            let index = self.selected_index.get()?;
             let layout = self.multipage_layout();
             let rect = *layout.pages.get(index)?;
             let pan = self.pan.get();
@@ -436,18 +569,14 @@ impl DocumentCanvas {
                 rect.height,
             ));
         }
-        let size = self.image.borrow().as_ref()?.size();
-        let bounds = self.bounds();
-        let fit = ((bounds.width - 48.0).max(1.0) / size.width)
-            .min((bounds.height - 48.0).max(1.0) / size.height);
-        let width = size.width * fit * self.zoom.get();
-        let height = size.height * fit * self.zoom.get();
+        let geometry = self.single_page_layout()?;
+        let viewport = self.viewport_size();
         let pan = self.pan.get();
         Some(Rect::new(
-            (bounds.width - width) / 2.0 + pan.x,
-            (bounds.height - height) / 2.0 + pan.y,
-            width,
-            height,
+            (viewport.width - geometry.page.width) / 2.0 + pan.x,
+            (viewport.height - geometry.page.height) / 2.0 + pan.y,
+            geometry.page.width,
+            geometry.page.height,
         ))
     }
     fn normalized(&self, point: Point) -> Option<[f64; 2]> {
@@ -480,11 +609,10 @@ impl DocumentCanvas {
             );
             return Point::new(-x, -y);
         }
-        let Some(rect) = self.image_rect() else {
+        let Some(layout) = self.single_page_layout() else {
             return Point::default();
         };
-        let x = ((rect.width - self.bounds().width) / 2.0 + 48.0).max(0.0);
-        let y = ((rect.height - self.bounds().height) / 2.0 + 48.0).max(0.0);
+        let (x, y) = layout.centered_scroll(self.viewport_size());
         Point::new(pan.x.clamp(-x, x), pan.y.clamp(-y, y))
     }
     fn zoom_anchor(&self, point: Point) -> Option<(Rect, Option<usize>)> {
@@ -493,20 +621,7 @@ impl DocumentCanvas {
         }
         let layout = self.multipage_layout();
         let pan = self.pan.get();
-        let index = layout.hit(point.x - pan.x, point.y - pan.y).or_else(|| {
-            layout
-                .pages
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    let distance = |r: &PageRect| {
-                        (r.x + r.width / 2.0 + pan.x - point.x)
-                            .hypot(r.y + r.height / 2.0 + pan.y - point.y)
-                    };
-                    distance(a).total_cmp(&distance(b))
-                })
-                .map(|(i, _)| i)
-        })?;
+        let index = layout.nearest(point.x - pan.x, point.y - pan.y)?;
         let rect = layout.pages[index];
         Some((
             Rect::new(rect.x + pan.x, rect.y + pan.y, rect.width, rect.height),
@@ -532,12 +647,14 @@ impl DocumentCanvas {
                 center.y - anchor[1] * rect.height - rect.y + pan.y,
             )));
         }
+        self.refresh_scroll_metrics();
+        self.queue_visible_previews();
         self.invalidate_visual();
     }
     fn contact_pair(&self) -> Option<(Point, Point)> {
         let contacts = self.contacts.borrow();
         let mut values = contacts.values();
-        Some((*values.next()?, *values.next()?))
+        Some((values.next()?.point, values.next()?.point))
     }
     fn begin_pinch(&self) {
         let Some((a, b)) = self.contact_pair() else {
@@ -556,6 +673,7 @@ impl DocumentCanvas {
         *self.gesture.borrow_mut() = Gesture::Pinch {
             distance: (a.x - b.x).hypot(a.y - b.y).max(1.0),
             zoom: self.zoom.get(),
+            original_pan: self.pan.get(),
             page,
             anchor: [
                 (center.x - rect.x) / rect.width,
@@ -977,6 +1095,16 @@ impl DocumentCanvas {
 }
 
 impl VisualImpl for DocumentCanvas {
+    fn on_attached_to_visual_tree(this: &Self, event: &VisualTreeAttachmentEventArgs) {
+        Self::parent_on_attached_to_visual_tree(this, event);
+        this.attach_scroll_host();
+    }
+
+    fn on_detached_from_visual_tree(this: &Self, event: &VisualTreeAttachmentEventArgs) {
+        this.detach_scroll_host();
+        Self::parent_on_detached_from_visual_tree(this, event);
+    }
+
     fn render(this: &Self, context: &mut DrawingContext) {
         let dark = crate::appearance::snapshot().effective == crate::appearance::ColorScheme::Dark;
         let background = this.theme_brush(
@@ -997,6 +1125,9 @@ impl VisualImpl for DocumentCanvas {
             this.draw_pages(context, dark);
         }
         let Some(rect) = this.image_rect() else {
+            if !multipage {
+                this.rendered_pages.set(0);
+            }
             let text = FormattedText::new(
                 "Preparing page preview…",
                 Locale::UNKNOWN,
@@ -1015,7 +1146,16 @@ impl VisualImpl for DocumentCanvas {
             context.draw_text(&text, Point::new(24.0, 24.0));
             return;
         };
+        if multipage
+            && (rect.right() < 0.0
+                || rect.bottom() < 0.0
+                || rect.x > this.bounds().width
+                || rect.y > this.bounds().height)
+        {
+            return;
+        }
         if !multipage {
+            this.rendered_pages.set(1);
             context.fill_rectangle(
                 &if dark {
                     SHADOW_DARK.with(Rc::clone)
@@ -1070,6 +1210,10 @@ impl VisualImpl for DocumentCanvas {
 }
 
 impl InputElementImpl for DocumentCanvas {
+    fn as_scrollable(this: &Self) -> Option<&dyn IScrollable> {
+        Some(this)
+    }
+
     fn on_pointer_pressed(this: &Self, event: &PointerPressedEventArgs) {
         let touch = event.pointer().type_() == PointerType::Touch;
         let properties = event.get_current_point(Some(this)).properties;
@@ -1083,12 +1227,25 @@ impl InputElementImpl for DocumentCanvas {
         let rect = this.image_rect().unwrap();
         this.touch_input.set(touch);
         if touch {
-            this.contacts
-                .borrow_mut()
-                .insert(event.pointer().id(), point);
+            this.stop_native_gesture.set(false);
+            // Native scrolling receives its pointer release directly. Remove
+            // finished contacts here without discarding one still held by its
+            // recognizer, which can be upgraded to a two-finger pinch.
+            let mut contacts = this.contacts.borrow_mut();
+            contacts.retain(|_, contact| {
+                contact.pointer.captured().is_some() || Self::native_owns_pointer(&contact.pointer)
+            });
+            contacts.insert(
+                event.pointer().id(),
+                TouchContact {
+                    pointer: event.pointer().clone(),
+                    point,
+                },
+            );
+            drop(contacts);
             if this.contacts.borrow().len() >= 2 {
+                this.capture_contacts();
                 this.begin_pinch();
-                event.pointer().capture(Some(&this.to_ref().upcast()));
                 event.prevent_gesture_recognition();
                 event.set_handled(true);
                 return;
@@ -1110,12 +1267,9 @@ impl InputElementImpl for DocumentCanvas {
                         *this.gesture.borrow_mut() = Gesture::PageTap {
                             id: page.id,
                             start: point,
-                            original: this.pan.get(),
                             moved: false,
                         };
                         this.focus();
-                        event.pointer().capture(Some(&this.to_ref().upcast()));
-                        event.prevent_gesture_recognition();
                     } else {
                         this.preserve_scroll.set(true);
                         crate::dispatch(json!({"type":"select-page","id":page.id}));
@@ -1270,10 +1424,17 @@ impl InputElementImpl for DocumentCanvas {
             } else {
                 pan()
             };
-        *this.gesture.borrow_mut() = gesture;
+        let native_scroll = touch && matches!(gesture, Gesture::Pan { .. });
+        *this.gesture.borrow_mut() = if native_scroll {
+            Gesture::NativeScroll
+        } else {
+            gesture
+        };
         this.focus();
-        event.pointer().capture(Some(&this.to_ref().upcast()));
-        event.prevent_gesture_recognition();
+        if !native_scroll {
+            event.pointer().capture(Some(&this.to_ref().upcast()));
+            event.prevent_gesture_recognition();
+        }
         event.set_handled(true);
         if let Some(id) = select {
             crate::dispatch(json!({"type":"annotation-select","id":id}));
@@ -1290,7 +1451,7 @@ impl InputElementImpl for DocumentCanvas {
         if event.pointer().type_() == PointerType::Touch {
             let mut contacts = this.contacts.borrow_mut();
             if let Some(value) = contacts.get_mut(&event.pointer().id()) {
-                *value = point;
+                value.point = point;
             }
         }
         if let Some(draft) = this.polygon.borrow_mut().as_mut() {
@@ -1325,31 +1486,23 @@ impl InputElementImpl for DocumentCanvas {
                 &[0, 1, 2, 3],
                 [normal[0] - start[0], normal[1] - start[1]],
             )),
-            Gesture::Pan { start, original } => this.pan.set(this.bounded_pan(Point::new(
+            Gesture::Pan { start, original } => this.move_pan(Point::new(
                 original.x + point.x - start.x,
                 original.y + point.y - start.y,
-            ))),
-            Gesture::PageTap {
-                start,
-                original,
-                moved,
-                ..
-            } => {
+            )),
+            Gesture::PageTap { start, moved, .. } => {
                 if (point.x - start.x).hypot(point.y - start.y) > 6.0 {
                     *moved = true;
                 }
-                if *moved {
-                    this.pan.set(this.bounded_pan(Point::new(
-                        original.x + point.x - start.x,
-                        original.y + point.y - start.y,
-                    )));
-                }
+                // The parent recognizer takes over a drag and cancels this
+                // pending tap through capture-lost. It alone supplies inertia.
             }
             Gesture::Pinch {
                 distance,
                 zoom,
                 anchor,
                 page,
+                ..
             } => {
                 if let Some((a, b)) = this.contact_pair() {
                     this.zoom_at(
@@ -1417,7 +1570,7 @@ impl InputElementImpl for DocumentCanvas {
                 let bounds = geometry::resize_bounds(original.bounds, *handle, normal);
                 *current = Self::transformed(original, bounds);
             }
-            Gesture::None => {}
+            Gesture::None | Gesture::NativeScroll => {}
         }
         event.set_handled(true);
         this.invalidate_visual();
@@ -1434,7 +1587,12 @@ impl InputElementImpl for DocumentCanvas {
                 crate::dispatch(json!({"type":"crop-change","points":this.crop.get()}))
             }
             Gesture::Pinch { .. } => {
-                let remaining = this.contacts.borrow().values().next().copied();
+                let remaining = this
+                    .contacts
+                    .borrow()
+                    .values()
+                    .next()
+                    .map(|contact| contact.point);
                 if let Some(start) = remaining {
                     *this.gesture.borrow_mut() = Gesture::Pan {
                         start,
@@ -1497,7 +1655,10 @@ impl InputElementImpl for DocumentCanvas {
                     );
                 }
             }
-            Gesture::None | Gesture::Pan { .. } => {}
+            Gesture::None | Gesture::Pan { .. } | Gesture::NativeScroll => {}
+        }
+        if !this.native_gesture_active.get() && this.contacts.borrow().is_empty() {
+            this.stop_native_gesture.set(false);
         }
         event.set_handled(true);
         this.invalidate_visual();
@@ -1506,7 +1667,9 @@ impl InputElementImpl for DocumentCanvas {
         if this.releasing.get() {
             return;
         }
-        this.contacts.borrow_mut().remove(&event.pointer().id());
+        if !Self::native_owns_pointer(event.pointer()) {
+            this.contacts.borrow_mut().remove(&event.pointer().id());
+        }
         let canceled = std::mem::take(&mut *this.gesture.borrow_mut());
         this.space_pan.set(false);
         if matches!(
@@ -1517,10 +1680,16 @@ impl InputElementImpl for DocumentCanvas {
             this.crop.set(crop);
             crate::dispatch(json!({"type":"crop-change","points":crop}));
         }
+        if !this.native_gesture_active.get() && this.contacts.borrow().is_empty() {
+            this.stop_native_gesture.set(false);
+        }
         this.invalidate_visual();
     }
     fn on_pointer_wheel_changed(this: &Self, event: &PointerWheelEventArgs) {
-        if event.key_modifiers().contains(KeyModifiers::CONTROL) {
+        if event
+            .key_modifiers()
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::META)
+        {
             let point = event.get_position(Some(this));
             if let Some((rect, page)) = this.zoom_anchor(point) {
                 let anchor = [
@@ -1531,15 +1700,10 @@ impl InputElementImpl for DocumentCanvas {
                 this.zoom_at(zoom, anchor, point, page);
                 crate::dispatch(json!({"type":"zoom","value":zoom}));
             }
-        } else {
-            let pan = this.pan.get();
-            this.pan.set(this.bounded_pan(Point::new(
-                pan.x + event.delta().x * 32.0,
-                pan.y + event.delta().y * 32.0,
-            )));
-            this.invalidate_visual();
+            event.set_handled(true);
         }
-        event.set_handled(true);
+        // Ordinary wheel/trackpad input and Shift-wheel bubble to the native
+        // ScrollContentPresenter, sharing its real offset and scrollbars.
     }
     fn on_key_down(this: &Self, event: &KeyEventArgs) {
         if event.key == Key::Escape && crate::handle_escape() {
@@ -1614,12 +1778,28 @@ impl InputElementImpl for DocumentCanvas {
             event.key,
             Key::PageDown | Key::PageUp | Key::Home | Key::End
         ) {
+            if this.page_mode.get() != PageLayoutMode::Single {
+                // Reading position is independent of the selected editing
+                // page. Let the native viewer page through its current
+                // viewport instead of jumping from a stale page selection.
+                // Its descendant key handler covers PageUp/PageDown; use its
+                // existing native operations for Home/End.
+                if matches!(event.key, Key::Home | Key::End) {
+                    if let Some(viewer) =
+                        this.find_ancestor_of_type::<ferroui_controls::ScrollViewer>(false)
+                    {
+                        if event.key == Key::Home {
+                            viewer.scroll_to_home();
+                        } else {
+                            viewer.scroll_to_end();
+                        }
+                        event.set_handled(true);
+                    }
+                }
+                return;
+            }
             let pages = this.pages.borrow();
-            let selected = this.selected.borrow();
-            let current = pages
-                .iter()
-                .position(|p| Some(&p.id) == selected.as_ref())
-                .unwrap_or(0);
+            let current = this.selected_index.get().unwrap_or(0);
             let index = match event.key {
                 Key::PageDown => (current + 1).min(pages.len().saturating_sub(1)),
                 Key::PageUp => current.saturating_sub(1),
@@ -1627,7 +1807,6 @@ impl InputElementImpl for DocumentCanvas {
                 _ => 0,
             };
             let id = pages.get(index).map(|p| p.id.clone());
-            drop(selected);
             drop(pages);
             if let Some(id) = id {
                 crate::dispatch(json!({"type":"select-page","id":id}));

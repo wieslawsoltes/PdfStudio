@@ -30,6 +30,63 @@ pub struct PageSize {
     pub height: f64,
 }
 
+/// Small presentation value for the reading footer. It deliberately contains
+/// neither page IDs nor a document snapshot, so changes can update one local
+/// view without cloning a large document or changing its editing selection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadingPosition {
+    pub first: Option<usize>,
+    pub last: Option<usize>,
+    pub total: usize,
+}
+
+impl ReadingPosition {
+    pub fn selected(index: Option<usize>, total: usize) -> Self {
+        let index = index.filter(|&index| index < total);
+        Self {
+            first: index,
+            last: index,
+            total,
+        }
+    }
+
+    pub fn previous(self) -> Option<usize> {
+        self.first?.checked_sub(1)
+    }
+
+    pub fn next(self) -> Option<usize> {
+        let index = self.last?.checked_add(1)?;
+        (index < self.total).then_some(index)
+    }
+
+    pub fn label(self) -> String {
+        match (self.first, self.last) {
+            (Some(first), Some(last)) if first != last => {
+                format!("{}–{} / {}", first + 1, last + 1, self.total)
+            }
+            (Some(first), _) => format!("{} / {}", first + 1, self.total),
+            _ => format!("0 / {}", self.total),
+        }
+    }
+
+    pub fn accessible_label(self) -> String {
+        match (self.first, self.last) {
+            (Some(first), Some(last)) if first != last => format!(
+                "Viewing pages {} through {} of {}. Open page navigation and layout",
+                first + 1,
+                last + 1,
+                self.total
+            ),
+            (Some(first), _) => format!(
+                "Viewing page {} of {}. Open page navigation and layout",
+                first + 1,
+                self.total
+            ),
+            _ => "No pages. Open page navigation and layout".into(),
+        }
+    }
+}
+
 impl PageSize {
     fn valid(self) -> Self {
         if self.width.is_finite()
@@ -67,6 +124,51 @@ impl PageRect {
             && self.y + self.height >= other.y
             && self.x <= other.x + other.width
             && self.y <= other.y + other.height
+    }
+}
+
+/// A single fitted page uses the same nonnegative scroll coordinates as a
+/// multipage document. At fit the extent is exactly the viewport; at higher
+/// zoom the page remains centred until the user scrolls towards an edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SinglePageLayout {
+    pub page: PageRect,
+    pub extent: PageSize,
+}
+
+impl SinglePageLayout {
+    pub fn new(size: PageSize, viewport: PageSize, zoom: f64) -> Self {
+        let size = size.valid();
+        let viewport = viewport.valid();
+        let zoom = if zoom.is_finite() {
+            zoom.clamp(0.25, 8.0)
+        } else {
+            1.0
+        };
+        let fit = ((viewport.width - 48.0).max(1.0) / size.width)
+            .min((viewport.height - 48.0).max(1.0) / size.height);
+        let width = size.width * fit * zoom;
+        let height = size.height * fit * zoom;
+        let extent = PageSize {
+            width: (width + 48.0).max(viewport.width),
+            height: (height + 48.0).max(viewport.height),
+        };
+        Self {
+            page: PageRect {
+                x: (extent.width - width) / 2.0,
+                y: (extent.height - height) / 2.0,
+                width,
+                height,
+            },
+            extent,
+        }
+    }
+
+    pub fn centered_scroll(self, viewport: PageSize) -> (f64, f64) {
+        (
+            (self.extent.width - viewport.width).max(0.0) / 2.0,
+            (self.extent.height - viewport.height).max(0.0) / 2.0,
+        )
     }
 }
 
@@ -205,6 +307,75 @@ impl PageLayout {
         .find(|&index| self.pages[index].contains(x, y))
     }
 
+    /// Find the page nearest a viewport anchor using the row interval index.
+    /// Stop in each direction once vertical distance alone exceeds the best
+    /// candidate, including mixed page sizes and short final grid rows.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<usize> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let row = self
+            .rows
+            .partition_point(|row| row.bottom < y)
+            .min(self.rows.len() - 1);
+        let visit = |row: &Row, best: &mut Option<(usize, f64)>| {
+            for index in row.start..row.end {
+                let rect = self.pages[index];
+                let dx = (rect.x - x).max(0.0).max(x - rect.x - rect.width);
+                let dy = (rect.y - y).max(0.0).max(y - rect.y - rect.height);
+                let distance = dx * dx + dy * dy;
+                if best.is_none_or(|(candidate, previous)| {
+                    distance < previous || (distance == previous && index < candidate)
+                }) {
+                    *best = Some((index, distance));
+                }
+            }
+        };
+        let mut best = None;
+        visit(&self.rows[row], &mut best);
+        for before in self.rows[..row].iter().rev() {
+            if (y - before.bottom).max(0.0).powi(2) > best.unwrap().1 {
+                break;
+            }
+            visit(before, &mut best);
+        }
+        for after in &self.rows[row + 1..] {
+            if (after.top - y).max(0.0).powi(2) > best.unwrap().1 {
+                break;
+            }
+            visit(after, &mut best);
+        }
+        best.map(|(index, _)| index)
+    }
+
+    /// Preserve the document point at the viewport centre through a resize.
+    /// This is presentation state, independent of the selected editing page.
+    pub fn reflow_scroll(
+        &self,
+        next: &Self,
+        scroll: (f64, f64),
+        old_viewport: PageSize,
+        new_viewport: PageSize,
+    ) -> (f64, f64) {
+        let point = (
+            scroll.0 + old_viewport.width / 2.0,
+            scroll.1 + old_viewport.height / 2.0,
+        );
+        let Some(index) = self.nearest(point.0, point.1) else {
+            return next.clamp_scroll(scroll.0, scroll.1, new_viewport);
+        };
+        let Some(after) = next.pages.get(index) else {
+            return next.clamp_scroll(scroll.0, scroll.1, new_viewport);
+        };
+        let before = self.pages[index];
+        next.clamp_scroll(
+            after.x + (point.0 - before.x) / before.width * after.width - new_viewport.width / 2.0,
+            after.y + (point.1 - before.y) / before.height * after.height
+                - new_viewport.height / 2.0,
+            new_viewport,
+        )
+    }
+
     /// Scroll offsets are nonnegative. The renderer translates by their negative.
     pub fn clamp_scroll(&self, x: f64, y: f64, viewport: PageSize) -> (f64, f64) {
         let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
@@ -328,5 +499,135 @@ mod tests {
         let scroll = layout.reveal(19, (0.0, 0.0), VIEW);
         assert!(layout.pages[19].y >= scroll.1 && layout.pages[19].y < scroll.1 + VIEW.height);
         assert_eq!(layout.reveal(19, scroll, VIEW), scroll);
+    }
+
+    #[test]
+    fn single_page_native_extent_is_fitted_then_grows_with_zoom() {
+        for size in [
+            A4,
+            PageSize {
+                width: 1600.0,
+                height: 900.0,
+            },
+        ] {
+            for viewport in [
+                VIEW,
+                PageSize {
+                    width: 320.0,
+                    height: 480.0,
+                },
+            ] {
+                for zoom in [0.25, 1.0] {
+                    let layout = SinglePageLayout::new(size, viewport, zoom);
+                    assert_eq!(layout.extent, viewport);
+                    assert_eq!(layout.centered_scroll(viewport), (0.0, 0.0));
+                    assert!(layout.page.x >= 24.0 && layout.page.y >= 24.0);
+                }
+                let layout = SinglePageLayout::new(size, viewport, 4.0);
+                let centre = layout.centered_scroll(viewport);
+                assert!(centre.0 > 0.0 || centre.1 > 0.0);
+                assert!(
+                    (layout.page.x - centre.0 + layout.page.width / 2.0 - viewport.width / 2.0)
+                        .abs()
+                        < 1e-8
+                );
+                assert!(
+                    (layout.page.y - centre.1 + layout.page.height / 2.0 - viewport.height / 2.0)
+                        .abs()
+                        < 1e-8
+                );
+                assert!(layout.extent.width >= layout.page.width + 48.0);
+                assert!(layout.extent.height >= layout.page.height + 48.0);
+            }
+        }
+    }
+
+    #[test]
+    fn drawer_resize_preserves_document_anchor_far_from_selected_page() {
+        let sizes = vec![A4; 500];
+        let before = PageLayout::new(&sizes, VIEW, PageLayoutMode::Continuous, 1.0, false);
+        let narrow = PageSize {
+            width: 360.0,
+            height: 540.0,
+        };
+        let after = PageLayout::new(&sizes, narrow, PageLayoutMode::Continuous, 1.0, false);
+        let page = before.pages[320];
+        let scroll = (0.0, page.y + page.height * 0.6 - VIEW.height / 2.0);
+        let next = before.reflow_scroll(&after, scroll, VIEW, narrow);
+        let centre = (next.0 + narrow.width / 2.0, next.1 + narrow.height / 2.0);
+        assert_eq!(after.hit(centre.0, centre.1), Some(320));
+        assert!(((centre.1 - after.pages[320].y) / after.pages[320].height - 0.6).abs() < 1e-8);
+    }
+
+    #[test]
+    fn long_documents_keep_visible_work_bounded_and_nearest_lookup_correct() {
+        let sizes: Vec<_> = (0..10_000)
+            .map(|index| {
+                if index % 7 == 0 {
+                    PageSize {
+                        width: 1600.0,
+                        height: 400.0,
+                    }
+                } else {
+                    A4
+                }
+            })
+            .collect();
+        for mode in [
+            PageLayoutMode::Continuous,
+            PageLayoutMode::Facing,
+            PageLayoutMode::Grid,
+        ] {
+            let layout = PageLayout::new(&sizes, VIEW, mode, 1.0, true);
+            for index in [0, 120, 5_000, 9_999] {
+                let page = layout.pages[index];
+                let visible = layout.visible(PageRect {
+                    x: 0.0,
+                    y: page.y,
+                    width: VIEW.width,
+                    height: VIEW.height,
+                });
+                assert!(visible.len() <= 16, "visible work grew in {mode:?}");
+                for (x, y) in [
+                    (page.x + 5.0, page.y + 5.0),
+                    (0.0, page.y - 10.0),
+                    (899.0, page.y + page.height + 10.0),
+                ] {
+                    let distance = |r: PageRect| {
+                        let dx = (r.x - x).max(0.0).max(x - r.x - r.width);
+                        let dy = (r.y - y).max(0.0).max(y - r.y - r.height);
+                        dx * dx + dy * dy
+                    };
+                    let expected = layout
+                        .pages
+                        .iter()
+                        .enumerate()
+                        .min_by(|(ai, a), (bi, b)| {
+                            distance(**a).total_cmp(&distance(**b)).then(ai.cmp(bi))
+                        })
+                        .map(|(index, _)| index);
+                    assert_eq!(layout.nearest(x, y), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reading_navigation_follows_visible_range_and_document_boundaries() {
+        let position = ReadingPosition {
+            first: Some(99),
+            last: Some(100),
+            total: 500,
+        };
+        assert_eq!(position.label(), "100–101 / 500");
+        assert_eq!(position.previous(), Some(98));
+        assert_eq!(position.next(), Some(101));
+        assert!(position
+            .accessible_label()
+            .contains("100 through 101 of 500"));
+        assert_eq!(ReadingPosition::selected(Some(0), 500).previous(), None);
+        assert_eq!(ReadingPosition::selected(Some(499), 500).next(), None);
+        assert_eq!(ReadingPosition::selected(Some(500), 500).first, None);
+        assert_eq!(ReadingPosition::default().next(), None);
     }
 }

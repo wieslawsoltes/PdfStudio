@@ -29,7 +29,7 @@ use ferroui_controls::Control;
 use ferroui_view::{ComponentHost, Signal};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub use state::UiSnapshot;
@@ -52,6 +52,7 @@ ferroui_base::ferro_thread_local! {
     static WORKSPACE_STATE: RefCell<Value> = const { RefCell::new(Value::Null) };
     static CANVAS: RefCell<Option<WeakRef<canvas::DocumentCanvas>>> = const { RefCell::new(None) };
     static THUMBNAILS: RefCell<HashMap<String, Rc<dyn IImage>>> = RefCell::new(HashMap::new());
+    static PAGE_IDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 pub fn install_command_handler(handler: impl Fn(Value) + 'static) {
@@ -100,10 +101,9 @@ pub fn image_bounds(root: &Visual) -> Option<Rect> {
 
 /// Applies one complete host snapshot. Image buffers are sent separately to avoid base64 copies.
 pub fn set_state(state: UiSnapshot) {
-    THUMBNAILS.with(|slot| {
-        slot.borrow_mut()
-            .retain(|id, _| state.pages.iter().any(|page| &page.id == id))
-    });
+    let page_ids: HashSet<_> = state.pages.iter().map(|page| page.id.clone()).collect();
+    THUMBNAILS.with(|slot| slot.borrow_mut().retain(|id, _| page_ids.contains(id)));
+    PAGE_IDS.with(|slot| *slot.borrow_mut() = page_ids);
     SNAPSHOT.with(|slot| *slot.borrow_mut() = state.clone());
     CANVAS.with(|slot| {
         if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
@@ -217,20 +217,21 @@ pub fn clear_preview() {
 }
 
 pub fn set_thumbnail(id: &str, pixels: &[u8], width: u32, height: u32) -> Result<(), String> {
+    if !PAGE_IDS.with(|slot| slot.borrow().contains(id)) {
+        return Ok(());
+    }
     let bitmap: Rc<dyn IImage> = Rc::new(bitmap(pixels, width, height)?);
     THUMBNAILS.with(|slot| {
         slot.borrow_mut().insert(id.to_string(), bitmap);
     });
     CANVAS.with(|slot| {
         if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
-            canvas.invalidate_visual();
+            canvas.thumbnail_changed(id);
         }
     });
-    REVISION.with(|slot| {
-        if let Some(signal) = slot.get() {
-            signal.update(|value| *value += 1);
-        }
-    });
+    // Thumbnail delivery refreshes only realized page rows. It must not rebuild
+    // the entire workspace or interrupt a native scrolling gesture.
+    pages::thumbnail_changed(id);
     Ok(())
 }
 
@@ -246,10 +247,8 @@ pub fn set_page_preview(
     if width > 1200 || height > 1200 {
         return Err("Multipage previews must not exceed 1200 pixels on either side".into());
     }
-    let current = SNAPSHOT.with(|slot| {
-        let state = slot.borrow();
-        state.preview_revision == revision && state.pages.iter().any(|page| page.id == id)
-    });
+    let current = SNAPSHOT.with(|slot| slot.borrow().preview_revision == revision)
+        && PAGE_IDS.with(|slot| slot.borrow().contains(id));
     if !current {
         return Ok(());
     }
@@ -276,6 +275,11 @@ pub fn page_view_state() -> Value {
             .and_then(WeakRef::upgrade)
             .map_or(Value::Null, |canvas| canvas.page_view_state())
     })
+}
+
+/// Read-only realization and native scroll diagnostics for the Pages drawer.
+pub fn pages_view_state() -> Value {
+    pages::view_state()
 }
 
 pub(crate) fn thumbnail(id: &str) -> Option<Rc<dyn IImage>> {

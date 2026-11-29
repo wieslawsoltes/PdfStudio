@@ -1,76 +1,518 @@
-//! Page thumbnails and reversible document organization.
+//! Virtualized page thumbnails and reversible document organization.
+//!
+//! The list owns a finite native scrolling viewport. Item data is lazy and its
+//! identity changes only when page identities/order change; the recycling
+//! template reads current metadata without constructing an element per page.
 
 use crate::{dispatch, state::UiSnapshot, widgets::*};
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::{Stretch, TextTrimming, TextWrapping};
+use ferroui_base::{BoxedValue, Ref, Thickness, WeakRef};
+use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl};
+use ferroui_controls::templates::{FuncTemplate, ITemplateOf};
 use ferroui_controls::{
-    primitives::{ScrollBarVisibility, ToggleButton},
-    TextBox,
+    IItemsList, IKeyIndexMapping, ItemsSource, ListBox, ListBoxItem, Panel, ScrollViewer, TextBox,
+    VirtualizingStackPanel,
 };
 use ferroui_view::prelude::*;
-use serde_json::json;
+use serde_json::{json, Value};
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+#[derive(Clone)]
+struct PageItem {
+    id: String,
+    index: usize,
+}
+
+struct PageItems {
+    ids: Vec<String>,
+    indices: HashMap<String, usize>,
+}
+
+impl PageItems {
+    fn new(state: &UiSnapshot) -> Self {
+        let ids: Vec<_> = state.pages.iter().map(|page| page.id.clone()).collect();
+        let indices = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (id.clone(), index))
+            .collect();
+        Self { ids, indices }
+    }
+
+    fn matches(&self, state: &UiSnapshot) -> bool {
+        self.ids.len() == state.pages.len()
+            && self
+                .ids
+                .iter()
+                .zip(&state.pages)
+                .all(|(id, page)| id == &page.id)
+    }
+}
+
+impl IKeyIndexMapping for PageItems {
+    fn key_from_index(&self, index: i32) -> String {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.ids.get(index))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn index_from_key(&self, key: &str) -> i32 {
+        self.indices.get(key).map_or(-1, |index| *index as i32)
+    }
+}
+
+impl IItemsList for PageItems {
+    fn key_index_mapping(&self) -> Option<&dyn IKeyIndexMapping> {
+        Some(self)
+    }
+
+    fn count(&self) -> usize {
+        self.ids.len()
+    }
+
+    fn get_at(&self, index: usize) -> Option<BoxedValue> {
+        Some(Rc::new(PageItem {
+            id: self.ids.get(index)?.clone(),
+            index,
+        }))
+    }
+
+    fn index_of(&self, item: &Option<BoxedValue>) -> i32 {
+        item.as_ref()
+            .and_then(|item| item.downcast_ref::<PageItem>())
+            .map_or(-1, |item| self.index_from_key(&item.id))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+#[derive(Clone)]
+struct PageSource {
+    pages: Rc<PageItems>,
+    source: ItemsSource,
+}
+
+#[derive(Default)]
+struct ListMetrics {
+    source_revision: Cell<u64>,
+    selection_reveals: Cell<u64>,
+    row_renders: Cell<u64>,
+}
+
+struct ListHandle {
+    list: WeakRef<ListBox>,
+    metrics: Weak<ListMetrics>,
+}
+
+ferroui_base::ferro_thread_local! {
+    static PAGE_LIST: RefCell<Option<ListHandle>> = const { RefCell::new(None) };
+    static THUMBNAIL_WATCHERS: RefCell<HashMap<String, Vec<Signal<u64>>>> = RefCell::new(HashMap::new());
+}
+
+/// Refresh only the mounted template hosts for this page. The image itself is
+/// retained by the shared thumbnail cache; no list source or shell state changes.
+pub(crate) fn thumbnail_changed(id: &str) {
+    let watchers = THUMBNAIL_WATCHERS.with(|slot| slot.borrow().get(id).cloned());
+    for revision in watchers.into_iter().flatten() {
+        if revision.is_alive() {
+            revision.update(|value| *value = value.wrapping_add(1));
+        }
+    }
+}
+
+struct ThumbnailRegistration {
+    id: RefCell<String>,
+    live: Cell<bool>,
+    revision: Signal<u64>,
+}
+
+impl ThumbnailRegistration {
+    fn loaded(&self) {
+        if self.live.get() {
+            return;
+        }
+        self.set_live(true);
+        // Thumbnail delivery can precede Loaded after the template has read
+        // the cache. Refresh once after subscribing to close that handoff gap.
+        // The retained row stays loaded across this rerender.
+        if self.revision.is_alive() {
+            self.revision.update(|value| *value = value.wrapping_add(1));
+        }
+    }
+
+    fn set_live(&self, live: bool) {
+        if self.live.replace(live) == live {
+            return;
+        }
+        let id = self.id.borrow().clone();
+        if live {
+            THUMBNAIL_WATCHERS.with(|slot| {
+                slot.borrow_mut().entry(id).or_default().push(self.revision);
+            });
+        } else {
+            THUMBNAIL_WATCHERS.with(|slot| {
+                let mut watchers = slot.borrow_mut();
+                if let Some(rows) = watchers.get_mut(&id) {
+                    rows.retain(|revision| revision != &self.revision);
+                    if rows.is_empty() {
+                        watchers.remove(&id);
+                    }
+                }
+            });
+        }
+    }
+
+    fn set_page(&self, id: &str) {
+        if self.id.borrow().as_str() != id {
+            let live = self.live.get();
+            self.set_live(false);
+            *self.id.borrow_mut() = id.to_string();
+            self.set_live(live);
+        }
+    }
+}
+
+/// Read-only evidence from the actual native list and its scroll presenter.
+pub(crate) fn view_state() -> Value {
+    let handle = PAGE_LIST.with(|slot| {
+        let slot = slot.borrow();
+        let handle = slot.as_ref()?;
+        Some((handle.list.upgrade()?, handle.metrics.upgrade()?))
+    });
+    let Some((list, metrics)) = handle else {
+        return Value::Null;
+    };
+    let mut indices: Vec<_> = list
+        .get_realized_containers()
+        .iter()
+        .map(|container| list.index_from_container(container))
+        .filter(|index| *index >= 0)
+        .collect();
+    indices.sort_unstable();
+    let panel = list
+        .presenter()
+        .and_then(|presenter| presenter.panel())
+        .and_then(|panel| panel.cast::<VirtualizingStackPanel>());
+    let scroll = list
+        .scroll()
+        .and_then(|scroll| scroll.cast::<ScrollViewer>());
+    let offset = scroll.as_ref().map(|scroll| scroll.offset());
+    let extent = scroll.as_ref().map(|scroll| scroll.extent());
+    let viewport = scroll.as_ref().map(|scroll| scroll.viewport());
+    json!({
+        "visible":list.is_effectively_visible(),
+        "count":list.item_count(),
+        "virtualizing":panel.is_some(),
+        "cacheLength":panel.as_ref().map(|panel|panel.cache_length()),
+        "realizedCount":indices.len(),
+        "firstRealizedIndex":indices.first().copied(),
+        "lastRealizedIndex":indices.last().copied(),
+        "realizedIndices":indices,
+        "selectedIndex":list.selected_index(),
+        "offset":{"x":offset.map_or(0.0,|v|v.x),"y":offset.map_or(0.0,|v|v.y)},
+        "extent":{"width":extent.map_or(0.0,|v|v.width),"height":extent.map_or(0.0,|v|v.height)},
+        "viewport":{"width":viewport.map_or(0.0,|v|v.width),"height":viewport.map_or(0.0,|v|v.height)},
+        "inertia":scroll.as_ref().is_some_and(|scroll|scroll.is_scroll_inertia_enabled()),
+        "chaining":scroll.as_ref().is_some_and(|scroll|scroll.is_scroll_chaining_enabled()),
+        "sourceRevision":metrics.source_revision.get(),
+        "selectionReveals":metrics.selection_reveals.get(),
+        "rowRenders":metrics.row_renders.get(),
+    })
+}
 
 pub fn pane(state: &UiSnapshot, _phone: bool) -> Element {
-    let rows=state.pages.iter().enumerate().map(|(index,page)|{
-        let id=page.id.clone();let select_id=id.clone();let checked_id=id.clone();
-        let current=state.selected_id.as_deref()==Some(&id);
-        let source=crate::thumbnail(&id);
-        let thumbnail=rsx! {Border{background:"White",width:56.0,height:72.0,corner_radius:3.0,
-            Grid{
-                TextBlock{is_visible:source.is_none(),text:format!("{}",index+1),font_size:24.0,
-                    horizontal_alignment:HorizontalAlignment::Center,vertical_alignment:VerticalAlignment::Center}
-                Image{source:source,stretch:Stretch::Uniform,margin:4.0}
+    rsx! {PagesPane{state:state.clone()}}
+}
+
+#[component(rerender)]
+fn PagesPane(state: UiSnapshot) -> Element {
+    let cache = use_hook(|| Rc::new(RefCell::new(None::<PageSource>)));
+    let source = {
+        let mut cache = cache.borrow_mut();
+        if cache
+            .as_ref()
+            .is_none_or(|cached| !cached.pages.matches(&state))
+        {
+            let pages = Rc::new(PageItems::new(&state));
+            *cache = Some(PageSource {
+                source: ItemsSource::new(pages.clone()),
+                pages,
+            });
+        }
+        cache.as_ref().unwrap().clone()
+    };
+    let list_ref = use_hook(NodeRef::<ListBox>::new);
+    let metrics = use_hook(|| Rc::new(ListMetrics::default()));
+    let synchronizing = use_hook(|| Rc::new(Cell::new(false)));
+    let previous_selection = use_hook(|| Rc::new(RefCell::new(None::<Option<String>>)));
+    let actions_open = use_signal(|| false);
+    let show_actions = actions_open.get();
+    let item_template = use_hook(|| {
+        let metrics = metrics.clone();
+        template(move |item: PageItem| page_row(item, metrics.clone()))
+    });
+    let items_panel = use_hook(|| {
+        let panel: Rc<dyn ITemplateOf<Option<Ref<Panel>>>> = FuncTemplate::new(|| {
+            let panel = VirtualizingStackPanel::new();
+            // Half a viewport on either side keeps inertial scrolling smooth
+            // while keeping the realized rows independent of document length.
+            panel.set_cache_length(0.5);
+            Some(panel.upcast())
+        });
+        panel
+    });
+    let selected_index = state
+        .selected_id
+        .as_ref()
+        .map_or(-1, |id| source.pages.index_from_key(id));
+    let syncing = synchronizing.clone();
+    let previous = previous_selection.clone();
+    let sync_metrics = metrics.clone();
+    use_effect_with(
+        (source.source.clone(), state.selected_id.clone()),
+        move |(source, selected_id)| {
+            let Some(list) = list_ref.get_untracked() else {
+                return;
+            };
+            // Source replacement and native selection reconciliation are
+            // presentation updates, never host selection commands.
+            syncing.set(true);
+            if list.items_source().as_ref() != Some(source) {
+                list.set_items_source(Some(source.clone()));
+                sync_metrics
+                    .source_revision
+                    .set(sync_metrics.source_revision.get() + 1);
             }
-        }};
-        let row=button().name(format!("page-{id}")).key(id.clone())
-            .automation_properties_name(Some(format!("Page {}: {}{}",index+1,page.name,if current{", current page"}else{""})))
-            .class(if current{"accent"}else{""}).horizontal_alignment(HorizontalAlignment::Stretch)
-            .horizontal_content_alignment(HorizontalAlignment::Stretch)
-            .on_click(move |_|dispatch(json!({"type":"select-page","id":select_id})))
-            .child(rsx!{Grid{column_definitions:"56,*",
-                Border{horizontal_alignment:HorizontalAlignment::Center,{thumbnail}}
-                StackPanel{Grid.column:1,spacing:4.0,
-                    margin:(12.0,0.0,0.0,0.0),vertical_alignment:VerticalAlignment::Center,
-                    TextBlock{text:format!("Page {}",index+1),font_size:14.0}
-                    TextBlock{text:page.name.clone(),font_size:13.0,text_wrapping:TextWrapping::Wrap,max_lines:2,
-                        text_trimming:<dyn TextTrimming>::character_ellipsis()}
-                    TextBlock{text:format!("{} × {}",page.width,page.height),font_size:12.0}
+            list.set_selected_index(selected_index);
+            syncing.set(false);
+            let reveal = previous.borrow().as_ref() != Some(selected_id);
+            *previous.borrow_mut() = Some(selected_id.clone());
+            if reveal && selected_index >= 0 {
+                sync_metrics
+                    .selection_reveals
+                    .set(sync_metrics.selection_reveals.get() + 1);
+                list.scroll_into_view(selected_index);
+            }
+        },
+    );
+    let mount_metrics = metrics.clone();
+    let list = list_box()
+        .name("pages-list")
+        .automation_properties_name(Some("Document pages".into()))
+        .grid_row(1)
+        .min_height(0.0)
+        .padding(0.0)
+        .border_thickness(0.0)
+        .is_visible(!show_actions)
+        .is_enabled(!state.busy)
+        .clip_to_bounds(true)
+        .auto_scroll_to_selected_item(false)
+        .scroll_viewer_horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
+        .scroll_viewer_vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+        .scroll_viewer_is_scroll_inertia_enabled(true)
+        .scroll_viewer_is_scroll_chaining_enabled(false)
+        .items_panel(items_panel)
+        .item_template(item_template)
+        .node_ref(list_ref)
+        .on_changed(ListBox::scroll_property(), |scroll| {
+            if let Some(scroll) = scroll
+                .as_ref()
+                .and_then(|scroll| scroll.cast::<ScrollViewer>())
+            {
+                scroll.set_name(Some("pages-scroll".into()));
+            }
+        })
+        .on_changed(
+            SelectingItemsControl::selected_index_property(),
+            move |index| {
+                if synchronizing.get() || *index < 0 {
+                    return;
                 }
-            }}).into_element();
-        rsx! {Grid{key:format!("page-row-{id}"),column_definitions:"44,*",
-            {check_box().name(format!("select-{id}")).automation_properties_name(Some(format!("Select page {} for batch actions",index+1)))
-                .vertical_alignment(VerticalAlignment::Center)
-                .min_width(44.0).width(44.0).max_width(44.0)
-                .min_height(44.0)
-                .is_checked(Some(page.selected)).on_changed(ToggleButton::is_checked_property(),move |value|{
-                    dispatch(json!({"type":"select-page-toggle","id":checked_id,"value":value.unwrap_or(false)}));
-                }).into_element()}
-            Border{Grid.column:1,{row}}
-        }}
-    }).collect::<Vec<_>>();
-    rsx! {Grid{name:"pages-pane",
-        ScrollViewer{name:"pages-scroll",horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
+                let id = crate::SNAPSHOT.with(|slot| {
+                    let state = slot.borrow();
+                    state
+                        .pages
+                        .get(*index as usize)
+                        .filter(|page| {
+                            !state.busy && state.selected_id.as_deref() != Some(&page.id)
+                        })
+                        .map(|page| page.id.clone())
+                });
+                if let Some(id) = id {
+                    dispatch(json!({"type":"select-page","id":id}));
+                }
+            },
+        )
+        .on_loaded(move |_| {
+            // The initial effect can run before the native template creates
+            // its presenter; a loaded list can queue its initial reveal.
+            if let Some(list) = list_ref.get_untracked() {
+                if list.selected_index() >= 0 {
+                    list.scroll_into_view(list.selected_index());
+                }
+            }
+        })
+        .with(move |list| {
+            PAGE_LIST.with(|slot| {
+                *slot.borrow_mut() = Some(ListHandle {
+                    list: list.downgrade(),
+                    metrics: Rc::downgrade(&mount_metrics),
+                });
+            });
+            list.container_prepared(|args| {
+                if let Some(item) = args.container().cast::<ListBoxItem>() {
+                    item.set_horizontal_content_alignment(HorizontalAlignment::Stretch);
+                    item.set_padding(Thickness::uniform(0.0));
+                }
+            })
+            .detach();
+        })
+        .into_element();
+    rsx! {Grid{name:"pages-pane",row_definitions:"44,*",row_spacing:8.0,
+        Grid{column_definitions:"*,44,44",column_spacing:4.0,
+            StackPanel{spacing:2.0,vertical_alignment:VerticalAlignment::Center,
+                {heading(if show_actions{"Page actions".into()}else{format!("{} {}",state.pages.len(),if state.pages.len()==1{"page"}else{"pages"})})}
+                {caption(format!("{} selected",state.selection_count))}
+            }
+            Border{Grid.column:1,
+                {compact_button("select-all","Select all pages","pages",!state.pages.is_empty()&&!state.busy,false,||crate::command("select-all"))}}
+            Border{Grid.column:2,
+                {compact_button("page-options",if show_actions{"Back to pages"}else{"Page actions"},if show_actions{"back"}else{"more"},true,show_actions,
+                    move ||actions_open.update(|open|*open=!*open))}}
+        }
+        {list}
+        ScrollViewer{name:"page-actions-scroll",Grid.row:1,is_visible:show_actions,
+            horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
+            is_scroll_inertia_enabled:true,is_scroll_chaining_enabled:false,
             StackPanel{spacing:12.0,
-                Grid{column_definitions:"*,Auto",
-                    StackPanel{spacing:3.0,
-                        {heading(format!("Pages · {}",state.pages.len()))}
-                        {caption(format!("{} selected",state.selection_count))}
-                    }
-                    Border{Grid.column:1,{compact_button("select-all","Select all pages","pages",!state.pages.is_empty(),false,||crate::command("select-all"))}}
-                }
-                {caption("Choose a page to edit it. Use the checkboxes to select pages for export or batch adjustments.")}
-                {page_actions(state)}
-                WrapPanel{
-                    {action("Add pages","import",!state.busy)}
-                    {action("Blank page","add-blank",!state.busy)}
-                }
+                {caption("Choose a page in the list to edit it. Checkboxes select pages for export or batch adjustments.")}
+                {page_actions(&state)}
+                {action_row([
+                    action("Add pages","import",!state.busy),
+                    action("Blank page","add-blank",!state.busy),
+                ])}
                 Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"page-details",header:"Selected page",is_expanded:false,
-                    StackPanel{spacing:8.0,margin:(0.0,8.0),{page_name(state)}}
+                    StackPanel{spacing:8.0,margin:(0.0,8.0),{page_name(&state)}}
                 }
-                {rows}
             }
         }
     }}
+}
+
+fn page_row(item: PageItem, metrics: Rc<ListMetrics>) -> Element {
+    metrics.row_renders.set(metrics.row_renders.get() + 1);
+    let revision = use_signal(|| 0_u64);
+    let _ = revision.get();
+    let registration = use_hook(|| {
+        Rc::new(ThumbnailRegistration {
+            id: RefCell::new(item.id.clone()),
+            live: Cell::new(false),
+            revision,
+        })
+    });
+    let changed_registration = registration.clone();
+    use_effect_with(item.id.clone(), move |id| changed_registration.set_page(id));
+    let cleanup_registration = registration.clone();
+    use_effect_with((), move |_| {
+        on_cleanup(move || cleanup_registration.set_live(false));
+    });
+    let read = |state: &UiSnapshot| {
+        let index = state
+            .pages
+            .get(item.index)
+            .filter(|page| page.id == item.id)
+            .map(|_| item.index)
+            .or_else(|| state.pages.iter().position(|page| page.id == item.id))?;
+        Some((
+            state.pages[index].clone(),
+            index,
+            state.selected_id.as_deref() == Some(item.id.as_str()),
+            state.busy,
+        ))
+    };
+    // Only realized hosts subscribe. Reading by index avoids cloning the
+    // document snapshot or searching the whole document for every visible row.
+    let row = crate::STATE_SIGNAL.with(|slot| slot.get()).map_or_else(
+        || crate::SNAPSHOT.with(|slot| read(&slot.borrow())),
+        |state| state.with(read),
+    );
+    let Some((page, index, current, busy)) = row else {
+        return Element::Empty;
+    };
+    let id = page.id;
+    let select_id = id.clone();
+    let checked_id = id.clone();
+    let source = crate::thumbnail(&id);
+    let loaded_registration = registration.clone();
+    let unloaded_registration = registration;
+    grid()
+        .name(format!("page-row-{id}"))
+        .column_definitions("44,*")
+        .height(96.0)
+        .margin((0.0, 2.0))
+        .on_loaded(move |_| loaded_registration.loaded())
+        .on_unloaded(move |_| unloaded_registration.set_live(false))
+        .child(
+            check_box()
+                .name(format!("select-{id}"))
+                .automation_properties_name(Some(format!("Select page {} for batch actions", index + 1)))
+                .vertical_alignment(VerticalAlignment::Center)
+                .min_width(44.0)
+                .width(44.0)
+                .max_width(44.0)
+                .min_height(44.0)
+                .is_enabled(!busy)
+                .is_checked(Some(page.selected))
+                // Click is raised by an actual toggle, unlike IsChecked
+                // property changes when a recycled row receives new data.
+                .on_click(move |_| {
+                    let value = crate::SNAPSHOT.with(|slot| {
+                        let state = slot.borrow();
+                        state.pages.iter().find(|page| page.id == checked_id)
+                            .filter(|_| !state.busy).map(|page| !page.selected)
+                    });
+                    if let Some(value) = value {
+                        dispatch(json!({"type":"select-page-toggle","id":checked_id,"value":value}));
+                    }
+                }),
+        )
+        .child(
+            button()
+                .grid_column(1)
+                .name(format!("page-{id}"))
+                .automation_properties_name(Some(format!("Page {}: {}{}", index + 1, page.name, if current { ", current page" } else { "" })))
+                .class(if current { "accent" } else { "" })
+                .padding((8.0, 8.0))
+                .min_width(0.0)
+                .is_enabled(!busy)
+                .horizontal_alignment(HorizontalAlignment::Stretch)
+                .horizontal_content_alignment(HorizontalAlignment::Stretch)
+                .on_click(move |_| dispatch(json!({"type":"select-page","id":select_id})))
+                .child(rsx! {Grid{column_definitions:"56,*",column_spacing:12.0,
+                    Border{background:"White",width:56.0,height:72.0,corner_radius:3.0,
+                        Grid{
+                            TextBlock{is_visible:source.is_none(),text:format!("{}",index+1),font_size:24.0,foreground:"Black",
+                                horizontal_alignment:HorizontalAlignment::Center,vertical_alignment:VerticalAlignment::Center}
+                            Image{source:source,stretch:Stretch::Uniform,margin:4.0}
+                        }
+                    }
+                    StackPanel{Grid.column:1,spacing:4.0,vertical_alignment:VerticalAlignment::Center,
+                        TextBlock{text:format!("Page {}",index+1),font_size:14.0}
+                        TextBlock{text:page.name,font_size:13.0,text_wrapping:TextWrapping::Wrap,max_lines:2,
+                            text_trimming:<dyn TextTrimming>::character_ellipsis()}
+                        TextBlock{text:format!("{} × {}",page.width,page.height),font_size:12.0}
+                    }
+                }}),
+        )
+        .into_element()
 }
 
 fn page_name(state: &UiSnapshot) -> Element {
@@ -84,17 +526,58 @@ fn page_name(state: &UiSnapshot) -> Element {
         {caption("Page name")}
         {text_box().name("page-name").automation_properties_name(Some("Page name".into()))
             .placeholder_text("Select a page").text(name).is_enabled(enabled).min_height(44.0)
-            .on_changed(TextBox::text_property(),|value|dispatch(json!({"type":"rename-page","value":value}))).into_element()}
+            .on_changed(TextBox::text_property(),|value|{
+                let changed=crate::SNAPSHOT.with(|slot|{
+                    let state=slot.borrow();
+                    state.pages.iter().find(|page|Some(&page.id)==state.selected_id.as_ref())
+                        .is_some_and(|page|Some(&page.name)!=value.as_ref())
+                });
+                if changed {dispatch(json!({"type":"rename-page","value":value}));}
+            }).into_element()}
     }}
 }
 
 fn page_actions(state: &UiSnapshot) -> Element {
-    let enabled = state.selected_id.is_some() && !state.busy;
-    rsx! {WrapPanel{
-            {compact_button("page-up","Move page up","up",enabled,false,||dispatch(json!({"type":"move-page","direction":-1})))}
-            {compact_button("page-down","Move page down","down",enabled,false,||dispatch(json!({"type":"move-page","direction":1})))}
-            {compact_button("duplicate","Duplicate page","duplicate",enabled,false,||crate::command("duplicate"))}
-            {compact_button("delete","Delete page","delete",enabled,false,||crate::command("delete"))}
-            {compact_button("rotate","Rotate page clockwise","rotate",enabled,false,||dispatch(json!({"type":"rotate","degrees":90})))}
-    }}
+    let index = state
+        .pages
+        .iter()
+        .position(|page| Some(&page.id) == state.selected_id.as_ref());
+    let enabled = index.is_some() && !state.busy;
+    action_row([
+        compact_button(
+            "page-up",
+            "Move page up",
+            "up",
+            enabled && index.is_some_and(|index| index > 0),
+            false,
+            || dispatch(json!({"type":"move-page","direction":-1})),
+        ),
+        compact_button(
+            "page-down",
+            "Move page down",
+            "down",
+            enabled && index.is_some_and(|index| index + 1 < state.pages.len()),
+            false,
+            || dispatch(json!({"type":"move-page","direction":1})),
+        ),
+        compact_button(
+            "duplicate",
+            "Duplicate page",
+            "duplicate",
+            enabled,
+            false,
+            || crate::command("duplicate"),
+        ),
+        compact_button("delete", "Delete page", "delete", enabled, false, || {
+            crate::command("delete")
+        }),
+        compact_button(
+            "rotate",
+            "Rotate page clockwise",
+            "rotate",
+            enabled,
+            false,
+            || dispatch(json!({"type":"rotate","degrees":90})),
+        ),
+    ])
 }

@@ -59,19 +59,19 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Worksp
                         "Open browser, device or connected storage.","files",card_width,
                         move ||workspace.update(|w|w.navigate(Destination::Files)))}
                 }
-                WrapPanel{
-                    {named_button("empty-blank","Add blank page","add-blank",available,false,||command("add-blank"))}
-                    {named_button("sample","Try sample scan","sample",available,false,||command("sample"))}
-                }
+                {action_row([
+                    named_button("empty-blank","Add blank page","add-blank",available,false,||command("add-blank")),
+                    named_button("sample","Try sample scan","sample",available,false,||command("sample")),
+                ])}
             }
             {surface(rsx! {StackPanel{spacing:design::ITEM_GAP,
                 {section_header("Find your next task","Edit text, annotate, organize pages, fill forms, or prepare an agreement.")}
-                WrapPanel{
-                    {named_button("home-all-tools","Browse all tools","tools",true,false,
-                        move ||workspace.update(|w|w.navigate(Destination::Tools)))}
-                    {named_button("home-settings","Workspace settings","settings",true,false,
-                        move ||workspace.update(|w|w.navigate(Destination::Settings)))}
-                }
+                {action_row([
+                    named_button("home-all-tools","Browse all tools","tools",true,false,
+                        move ||workspace.update(|w|w.navigate(Destination::Tools))),
+                    named_button("home-settings","Workspace settings","settings",true,false,
+                        move ||workspace.update(|w|w.navigate(Destination::Settings))),
+                ])}
                 {caption("You can also drop files into the workspace or paste an image. Save a project to keep editable originals; export a PDF to share your document.")}
             }},16.0)}
         }

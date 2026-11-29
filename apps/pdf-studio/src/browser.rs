@@ -176,6 +176,11 @@ pub fn page_view() -> String {
     pdf_studio_ui::page_view_state().to_string()
 }
 
+#[wasm_bindgen(js_name = studioPagesView)]
+pub fn pages_view() -> String {
+    pdf_studio_ui::pages_view_state().to_string()
+}
+
 #[wasm_bindgen(js_name = studioResize)]
 pub fn resize(width: f64) {
     pdf_studio_ui::resize(width);

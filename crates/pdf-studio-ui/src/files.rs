@@ -148,14 +148,14 @@ fn location(context: &Context<'_>, inputs: FileInputs) -> Element {
                     is_expanded:!context.connected,
                     StackPanel{spacing:design::ITEM_GAP,margin:(0.0,12.0),
                         Border{is_visible:!provider.message.is_empty(),{caption(provider.message.clone())}}
-                        WrapPanel{
-                            {named_button("storage-connect",label,"files",context.available&&(provider.configured||provider.mode!="oauth"),false,
-                                ||dispatch(json!({"type":"storage-connect"})))}
-                            Border{is_visible:context.connected,
-                                {named_button("storage-disconnect","Disconnect","close",context.available,false,
-                                    ||dispatch(json!({"type":"storage-disconnect"})))}
-                            }
-                        }
+                        {action_row([
+                            named_button("storage-connect",label,"files",context.available&&(provider.configured||provider.mode!="oauth"),false,
+                                ||dispatch(json!({"type":"storage-connect"}))),
+                            border().is_visible(context.connected).child(
+                                named_button("storage-disconnect","Disconnect","close",context.available,false,
+                                    ||dispatch(json!({"type":"storage-disconnect"}))))
+                                .into_element(),
+                        ])}
                         StackPanel{spacing:design::ITEM_GAP,is_visible:provider.mode=="oauth",
                             {section_header("Application registration","Sign-in is completed by the storage provider using your public application registration.")}
                             {field("Public client ID","storage-client-id",inputs.client_id.get(),move |value|inputs.client_id.set_if_changed(value.to_string()))}
@@ -199,12 +199,12 @@ fn document(context: &Context<'_>, inputs: FileInputs) -> Element {
                 text_wrapping:TextWrapping::Wrap,max_lines:2,text_trimming:<dyn TextTrimming>::character_ellipsis()}
             {caption(if has_document{format!("{} {} · save to the selected location",context.state.pages.len(),if context.state.pages.len()==1{"page"}else{"pages"})}
                 else{"Open or create a document before saving.".into()})}
-            WrapPanel{
-                {named_button("storage-save-project","Save project","save-project",context.can_write&&has_document,true,
-                    move ||dispatch(json!({"type":"storage-save-project","name":inputs.name.get().trim(),"copy":inputs.copy.get()})))}
-                {named_button("storage-save-pdf","Save PDF","export",context.can_write&&has_document,false,
-                    move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim(),"copy":inputs.copy.get()})))}
-            }
+            {action_row([
+                named_button("storage-save-project","Save project","save-project",context.can_write&&has_document,true,
+                    move ||dispatch(json!({"type":"storage-save-project","name":inputs.name.get().trim(),"copy":inputs.copy.get()}))),
+                named_button("storage-save-pdf","Save PDF","export",context.can_write&&has_document,false,
+                    move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim(),"copy":inputs.copy.get()}))),
+            ])}
             {caption("A project keeps editable originals and annotations. A PDF is ready to share.")}
             Expander{name:"storage-save-options",header:"File name & options",is_expanded:false,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
@@ -228,12 +228,12 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
             rsx! {StackPanel{name:"files-selection",spacing:design::ITEM_GAP,
                 {section_header("Move file","Browse to the destination folder, then move the selected file here.")}
                 {caption(format!("Destination: {}",storage.folder.name))}
-                WrapPanel{
-                    {named_button("storage-move-here","Move here","files",context.available,true,move ||{
+                {action_row([
+                    named_button("storage-move-here","Move here","files",context.available,true,move ||{
                         dispatch(json!({"type":"storage-move","id":id,"parentId":folder}));inputs.move_id.set(None);
-                    })}
-                    {named_button("storage-move-cancel","Cancel move","close",true,false,move ||inputs.move_id.set(None))}
-                }
+                    }),
+                    named_button("storage-move-cancel","Cancel move","close",true,false,move ||inputs.move_id.set(None)),
+                ])}
             }},
             16.0,
         );
@@ -270,14 +270,14 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
                 {named_button("storage-open-selected","Open document","open-project",context.available&&context.provider.is_some_and(|p|p.capabilities.read),true,
                     move ||dispatch(json!({"type":"storage-open","id":open})))}
             }
-            WrapPanel{
-                {named_button("storage-start-move","Move…","files",context.available&&context.provider.is_some_and(|p|p.capabilities.r#move),false,
-                    move ||{inputs.delete_id.set(None);inputs.replace_id.set(None);inputs.move_id.set(Some(move_id.clone()));})}
-                {named_button("storage-delete-request","Delete…","delete",context.available&&context.provider.is_some_and(|p|p.capabilities.delete),false,
-                    move ||{inputs.replace_id.set(None);inputs.delete_id.set(Some(delete_id.clone()));})}
-                {named_button("storage-replace-request","Replace file…","save-project",context.can_write&&!context.state.pages.is_empty()&&(item.name.to_lowercase().ends_with(".pdf")||project),false,
-                    move ||{inputs.delete_id.set(None);inputs.replace_id.set(Some(replace_id.clone()));})}
-            }
+            {action_row([
+                named_button("storage-start-move","Move…","files",context.available&&context.provider.is_some_and(|p|p.capabilities.r#move),false,
+                    move ||{inputs.delete_id.set(None);inputs.replace_id.set(None);inputs.move_id.set(Some(move_id.clone()));}),
+                named_button("storage-delete-request","Delete…","delete",context.available&&context.provider.is_some_and(|p|p.capabilities.delete),false,
+                    move ||{inputs.replace_id.set(None);inputs.delete_id.set(Some(delete_id.clone()));}),
+                named_button("storage-replace-request","Replace file…","save-project",context.can_write&&!context.state.pages.is_empty()&&(item.name.to_lowercase().ends_with(".pdf")||project),false,
+                    move ||{inputs.delete_id.set(None);inputs.replace_id.set(Some(replace_id.clone()));}),
+            ])}
             Expander{name:"storage-rename-options",header:"Rename file",is_expanded:false,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 is_enabled:context.available&&context.provider.is_some_and(|p|p.capabilities.rename),
@@ -291,23 +291,23 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
                 {rule()}
                 {heading("Delete this file?")}
                 {caption("The selected file will be removed from this storage location.")}
-                WrapPanel{
-                    {named_button("storage-delete-confirm","Delete file","delete",context.available,false,move ||{
+                {action_row([
+                    named_button("storage-delete-confirm","Delete file","delete",context.available,false,move ||{
                         dispatch(json!({"type":"storage-delete","id":delete_confirm}));inputs.delete_id.set(None);
-                    })}
-                    {named_button("storage-delete-cancel","Keep file","close",true,false,move ||inputs.delete_id.set(None))}
-                }
+                    }),
+                    named_button("storage-delete-cancel","Keep file","close",true,false,move ||inputs.delete_id.set(None)),
+                ])}
             }
             StackPanel{is_visible:replacing,spacing:10.0,
                 {rule()}
                 {heading("Replace this file?")}
                 {caption("Replace the selected stored file with the current document. Save a copy to keep both versions.")}
-                WrapPanel{
-                    {named_button("storage-replace-confirm","Replace file","save-project",context.can_write&&!context.state.pages.is_empty(),false,move ||{
+                {action_row([
+                    named_button("storage-replace-confirm","Replace file","save-project",context.can_write&&!context.state.pages.is_empty(),false,move ||{
                         dispatch(json!({"type":if project{"storage-save-project"}else{"storage-save-pdf"},"existingId":replace_confirm,"name":replace_name,"replace":true,"copy":false}));inputs.replace_id.set(None);
-                    })}
-                    {named_button("storage-replace-cancel","Keep existing file","close",true,false,move ||inputs.replace_id.set(None))}
-                }
+                    }),
+                    named_button("storage-replace-cancel","Keep existing file","close",true,false,move ||inputs.replace_id.set(None)),
+                ])}
             }
         }},
         16.0,
@@ -394,7 +394,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
                 {caption(format!("{} {}",storage.items.len(),if storage.items.len()==1{"item"}else{"items"}))}
             }
         }
-        WrapPanel{is_visible:context.can_list&&storage.breadcrumbs.len()>1,
+        WrapPanel{item_spacing:8.0,line_spacing:8.0,is_visible:context.can_list&&storage.breadcrumbs.len()>1,
             {named_button("storage-up","Parent folder","up",context.available&&storage.breadcrumbs.len()>1,false,||dispatch(json!({"type":"storage-up"})))}
             {crumbs}
         }

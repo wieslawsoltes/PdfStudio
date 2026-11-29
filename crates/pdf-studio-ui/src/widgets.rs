@@ -67,6 +67,16 @@ pub fn section_header(title: impl Into<String>, description: impl Into<String>) 
         .into_element()
 }
 
+/// Separate commands retain an eight-pixel gap when they wrap on narrow panes.
+/// Native WrapPanel spacing avoids compensating margins or smaller hit targets.
+pub fn action_row(children: impl IntoChildren) -> Element {
+    wrap_panel()
+        .item_spacing(8.0)
+        .line_spacing(8.0)
+        .children(children)
+        .into_element()
+}
+
 /// A native button with a consistent, wrapping workflow summary. Width excludes
 /// the six-pixel outer margin on each side, which keeps WrapPanel gutters even.
 pub fn workflow_card(
@@ -88,11 +98,16 @@ pub fn workflow_card(
         .horizontal_content_alignment(HorizontalAlignment::Stretch)
         .vertical_content_alignment(VerticalAlignment::Top)
         .on_click(move |_| on_click())
-        .child(stack_panel().spacing(design::ITEM_GAP).children([
-            icons::icon(icon, 22.0),
-            heading(title),
-            caption(description),
-        ]))
+        .child(
+            stack_panel().spacing(design::ITEM_GAP).children([
+                border()
+                    .horizontal_alignment(HorizontalAlignment::Left)
+                    .child(icons::icon(icon, 22.0))
+                    .into_element(),
+                heading(title),
+                caption(description),
+            ]),
+        )
         .into_element()
 }
 

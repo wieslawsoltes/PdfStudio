@@ -140,7 +140,7 @@ fn connection(signing: &Value, available: bool) -> Element {
     rsx! {StackPanel{spacing:10.0,
         {heading("DocuSign")}
         {caption(format!("{} · {}",if environment=="production"{"Production"}else{"Demo"},if connecting{"Connecting…"}else if connected{"Connected"}else{"Not connected"}))}
-        WrapPanel{
+        WrapPanel{item_spacing:8.0,line_spacing:8.0,
             {named_button("signing-connect",if connected{"Reconnect"}else{"Connect account"},"files",available&&configured&&!connecting,!connected,||command("signing-connect"))}
             Border{is_visible:connected,{named_button("signing-disconnect","Disconnect","close",available,false,||command("signing-disconnect"))}}
         }
@@ -314,7 +314,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                                 })}
                             }
                         }
-                        WrapPanel{
+                        WrapPanel{item_spacing:8.0,line_spacing:8.0,
                             {named_button("signing-download","Download PDF","export",available&&envelope.is_some(),false,||command("signing-download"))}
                             Border{is_visible:completed,{named_button("signing-certificate","Completion certificate","accept",available&&completed,false,||command("signing-certificate"))}}
                         }

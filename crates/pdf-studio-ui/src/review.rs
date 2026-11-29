@@ -274,7 +274,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
         rsx! {
             StackPanel { spacing:8.0,
                 {heading(format!("Selected {}{}",label(&annotation.kind).to_lowercase(),if annotation.hidden{" · hidden"}else{""}))}
-                WrapPanel {
+                WrapPanel { item_spacing:8.0,line_spacing:8.0,
                     {named_button("annotation-duplicate","Duplicate","duplicate",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-duplicate","id":duplicate})))}
                     {named_button("annotation-delete","Delete","delete",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-delete","id":delete})))}
                     {named_button("annotation-lock",if locked {"Unlock"} else {"Lock"},"redact",can_edit,false,move ||dispatch(json!({"type":"annotation-update","id":lock,"patch":{"locked":!locked}})))}
@@ -285,7 +285,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {caption("Drag inside the selection to move. Drag a handle to resize. Delete removes it; arrow keys nudge it.")}
                 Expander{name:"annotation-arrangement",header:"Clipboard & arrangement",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:8.0,
-                        WrapPanel{
+                        WrapPanel{item_spacing:8.0,line_spacing:8.0,
                             {named_button("annotation-copy","Copy","duplicate",can_edit,false,move ||dispatch(json!({"type":"annotation-copy","id":copy})))}
                             {named_button("annotation-cut","Cut","crop",can_edit&&!locked,false,move ||dispatch(json!({"type":"annotation-cut","id":cut})))}
                             {action("Paste","annotation-paste",can_edit&&state.can_paste_annotation)}
@@ -521,7 +521,7 @@ fn ReplyCard(
                 .into_element()}
             Border{is_visible:conflicts,{caption("This reply changed while you were editing. Cancel to load its latest text.")}}
             Border{is_visible:!valid,{caption("Enter reply text before saving (up to 100,000 characters).")}}
-            WrapPanel{
+            WrapPanel{item_spacing:8.0,line_spacing:8.0,
                 {named_button(format!("comment-reply-save-{}",reply.id),if pending{"Saving…"}else{"Save reply"},"accept",
                     !busy&&!pending&&!conflicts&&changed&&valid,true,
                     move ||save_reply_draft(&save_root,&save_reply,draft))}
@@ -651,7 +651,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
         {body}
         {rule()}
         {heading("Review files")}
-        WrapPanel {
+        WrapPanel { item_spacing:8.0,line_spacing:8.0,
             {action("Import comments","comments-import",!state.busy&&!state.pages.is_empty())}
             {action("Export comments","comments-export",!state.busy&&!source.is_empty())}
         }

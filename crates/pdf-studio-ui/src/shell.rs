@@ -460,8 +460,14 @@ pub fn Workspace() -> Element {
         Grid{is_visible:editor,column_definitions:format!("*,{right_width}"),
             Grid{row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{56}else{0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
-                {El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref).grid_row(1)
-                    .is_enabled(!state.busy&&!navigation_overlay&&!(temporary&&pane_visible)).into_element()}
+                {scroll_viewer().name("document-scroll").grid_row(1)
+                    .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                    .vertical_scroll_bar_visibility(ScrollBarVisibility::Auto)
+                    .is_scroll_inertia_enabled(true).is_scroll_chaining_enabled(false)
+                    .is_enabled(!state.busy&&!navigation_overlay&&!(temporary&&pane_visible))
+                    .child(El::<DocumentCanvas>::new().name("document-canvas").node_ref(canvas_ref)
+                        .is_enabled(!state.busy&&!navigation_overlay&&!(temporary&&pane_visible)).into_element())
+                    .into_element()}
                 Border{Grid.row:2,is_visible:!operation&&layout.pagebar_height()>0.0,{toolbars::page_navigation(&state,layout,workspace)}}
                 Border{Grid.row:3,is_visible:operation,{toolbars::operation(&state,layout)}}
             }
@@ -537,6 +543,28 @@ pub fn Workspace() -> Element {
         .child(body)
         .into_element();
 
+    let status = state.error.clone().unwrap_or_else(|| {
+        if state.storage.busy {
+            state.storage.status.clone()
+        } else if state.busy || editor {
+            state.status.clone()
+        } else {
+            match destination {
+                Destination::Home => "Open a document, add pages, or continue your work.".into(),
+                Destination::Files => state.storage.error.clone().unwrap_or_else(|| {
+                    if state.storage.status.is_empty() {
+                        "Choose a location to open or save a document.".into()
+                    } else {
+                        state.storage.status.clone()
+                    }
+                }),
+                Destination::Tools => "Choose a task for your document.".into(),
+                Destination::Settings => "Appearance and workspace preferences".into(),
+                Destination::Document => state.status.clone(),
+            }
+        }
+    });
+
     rsx! {Border{
         on_key_down:|event| {
             if event.key==Key::Escape && !event.handled()
@@ -553,8 +581,8 @@ pub fn Workspace() -> Element {
             Border{Grid.row:3,is_visible:layout.status_height>0.0,padding:(10.0,2.0),border_thickness:(0.0,1.0,0.0,0.0),
                 dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush"),
                 Grid{column_definitions:"*,Auto",
-                    TextBlock{text:state.error.clone().unwrap_or_else(||state.status.clone()),font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,text_trimming:<dyn TextTrimming>::character_ellipsis()}
-                    TextBlock{Grid.column:1,text:format!("{} pages",state.pages.len()),font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,margin:(8.0,0.0,0.0,0.0)}
+                    TextBlock{name:"workspace-status",text:status,font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,text_trimming:<dyn TextTrimming>::character_ellipsis()}
+                    TextBlock{Grid.column:1,is_visible:editor,text:format!("{} page{}",state.pages.len(),if state.pages.len()==1{""}else{"s"}),font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,margin:(8.0,0.0,0.0,0.0)}
                 }
             }
             ProgressBar{Grid.row:0,is_visible:state.busy,height:3.0,vertical_alignment:VerticalAlignment::Bottom,minimum:0.0,maximum:100.0,value:state.progress,is_indeterminate:state.progress<=0.0}

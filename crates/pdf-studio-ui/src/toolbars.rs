@@ -2,6 +2,7 @@
 
 use crate::{
     command, dispatch, icons,
+    page_layout::ReadingPosition,
     state::UiSnapshot,
     widgets::*,
     workspace::{AdaptiveLayout, Destination, Pane, Workspace},
@@ -11,6 +12,55 @@ use ferroui_base::media::{FontWeight, TextTrimming};
 use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
 use serde_json::json;
+use std::cell::Cell;
+use std::rc::Rc;
+
+ferroui_base::ferro_thread_local! {
+    static READING_POSITION: Cell<ReadingPosition> = Cell::new(ReadingPosition::default());
+    static READING_FOOTER: Cell<Option<Signal<ReadingPosition>>> = const { Cell::new(None) };
+}
+
+/// Only the small reading-navigation component subscribes to this value.
+/// Neither the host snapshot nor the Workspace revision changes on scrolling.
+pub(crate) fn update_reading_position(position: ReadingPosition) {
+    if !READING_POSITION.with(|slot| slot.replace(position) != position) {
+        return;
+    }
+    if let Some(signal) = READING_FOOTER.with(Cell::get) {
+        if signal.is_alive() {
+            signal.set_if_changed(position);
+        } else {
+            unregister_reading_footer(signal);
+        }
+    }
+}
+
+fn register_reading_footer(signal: Signal<ReadingPosition>) {
+    READING_FOOTER.with(|slot| slot.set(Some(signal)));
+    if signal.is_alive() {
+        signal.set_if_changed(READING_POSITION.with(Cell::get));
+    }
+}
+
+fn unregister_reading_footer(signal: Signal<ReadingPosition>) {
+    READING_FOOTER.with(|slot| {
+        if slot.get() == Some(signal) {
+            slot.set(None);
+        }
+    });
+}
+
+/// Separate explicit navigation from host editing selection. The retained
+/// canvas validates the current page ID and reveals it before the synchronous
+/// selection command; an unchanged selectedId therefore cannot swallow Go.
+pub(crate) fn navigate_to_page(id: &str) {
+    let canvas =
+        crate::CANVAS.with(|slot| slot.borrow().as_ref().and_then(|canvas| canvas.upgrade()));
+    if let Some(canvas) = canvas {
+        canvas.reveal_page(id);
+    }
+    dispatch(json!({"type":"select-page","id":id}));
+}
 
 fn tool_button(kind: &'static str, label: &'static str, state: &UiSnapshot) -> Element {
     compact_button(
@@ -223,18 +273,63 @@ pub fn taskbar(
     rsx! {Grid{name:"mobile-taskbar",height:56.0,column_definitions:"*,*,*,*",{items}}}
 }
 
+#[component(rerender)]
+fn ReadingNavigation(
+    pages: Rc<Vec<String>>,
+    selected: Option<usize>,
+    multiple: bool,
+    enabled: bool,
+    workspace: Signal<Workspace>,
+) -> Element {
+    let position = use_signal(|| READING_POSITION.with(Cell::get));
+    use_effect_with((), move |_| {
+        register_reading_footer(position);
+        on_cleanup(move || unregister_reading_footer(position));
+    });
+    let reading = position.get();
+    let reading = if multiple && reading.total == pages.len() {
+        reading
+    } else {
+        ReadingPosition::selected(selected, pages.len())
+    };
+    let previous = reading
+        .previous()
+        .and_then(|index| pages.get(index))
+        .cloned();
+    let next = reading.next().and_then(|index| pages.get(index)).cloned();
+    rsx! {Grid{name:"page-reading-navigation",column_definitions:"44,*,44",
+        {compact_button("previous-page","Previous page","back",enabled&&previous.is_some(),false,move ||{if let Some(id)=&previous{navigate_to_page(id);}})}
+        Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,horizontal_alignment:HorizontalAlignment::Center,
+            {button().name("page-position").automation_properties_name(Some(reading.accessible_label())).min_height(44.0).min_width(0.0).padding((6.0,2.0))
+                .on_click(move |_|workspace.update(|w|w.open(Pane::View)))
+                .child(reading.label()).into_element()}
+        }
+        Border{Grid.column:2,{compact_button("next-page","Next page","forward",enabled&&next.is_some(),false,move ||{if let Some(id)=&next{navigate_to_page(id);}})}}
+    }}
+}
+
 pub fn page_navigation(
     state: &UiSnapshot,
     layout: AdaptiveLayout,
     workspace: Signal<Workspace>,
 ) -> Element {
-    let index = state
+    let selected = state
         .pages
         .iter()
-        .position(|p| Some(&p.id) == state.selected_id.as_ref())
-        .unwrap_or(0);
-    let previous = state.pages.get(index.wrapping_sub(1)).map(|p| p.id.clone());
-    let next = state.pages.get(index + 1).map(|p| p.id.clone());
+        .position(|p| Some(&p.id) == state.selected_id.as_ref());
+    // The local component clones this Rc on a range change, not 500 page IDs
+    // or the full UiSnapshot. A new ID list is needed only on a shell update.
+    let page_ids = Rc::new(
+        state
+            .pages
+            .iter()
+            .map(|page| page.id.clone())
+            .collect::<Vec<_>>(),
+    );
+    let multiple = state.page_layout != "single"
+        && !state.compare_original
+        && !state.camera_open
+        && state.tool != "crop";
     let enabled = !state.busy && !state.pages.is_empty();
     let zoom = state.zoom;
     let current = workspace.get();
@@ -252,19 +347,13 @@ pub fn page_navigation(
         "grid" => "Page grid",
         _ => "Single page",
     };
-    rsx! {Grid{name:"page-navigation",height:44.0,column_definitions:"44,*,44,Auto,Auto",margin:(6.0,0.0),
-        {compact_button("previous-page","Previous page","back",enabled&&previous.is_some(),false,move ||{if let Some(id)=&previous{dispatch(json!({"type":"select-page","id":id}));}})}
-        Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,horizontal_alignment:HorizontalAlignment::Center,
-            {button().name("page-position").automation_properties_name(Some("Page navigation and layout".into())).min_height(44.0).min_width(0.0).padding((6.0,2.0))
-                .on_click(move |_|workspace.update(|w|w.open(Pane::View)))
-                .child(format!("{} / {}",if state.pages.is_empty(){0}else{index+1},state.pages.len())).into_element()}
-        }
-        Border{Grid.column:2,{compact_button("next-page","Next page","forward",enabled&&next.is_some(),false,move ||{if let Some(id)=&next{dispatch(json!({"type":"select-page","id":id}));}})}}
-        Border{Grid.column:3,
+    rsx! {Grid{name:"page-navigation",height:44.0,column_definitions:"*,Auto,Auto",margin:(6.0,0.0),
+        ReadingNavigation{pages:page_ids,selected,multiple,enabled,workspace}
+        Border{Grid.column:1,
             {if wide {named_button("document-view",label,"view",true,current.pane==Some(Pane::View),move ||workspace.update(|w|w.toggle(Pane::View)))}
             else {compact_button("document-view",format!("View settings: {label}"),"view",true,current.pane==Some(Pane::View),move ||workspace.update(|w|w.toggle(Pane::View)))}}
         }
-        Border{Grid.column:4,is_visible:wide,
+        Border{Grid.column:2,is_visible:wide,
             Grid{column_definitions:"44,Auto,44",
                 {compact_button("page-zoom-out","Zoom out","zoom-out",enabled,false,move ||dispatch(json!({"type":"zoom","value":(zoom/1.25).max(0.25)})))}
                 Border{Grid.column:1,{named_button("page-zoom-fit",format!("{:.0}%",zoom*100.0),"fit",enabled,false,||crate::fit_document(false))}}
@@ -285,7 +374,7 @@ pub fn document_actions(
         {field("Document name","document-name",state.title.clone(),|value|dispatch(json!({"type":"rename-document","value":value})))}
         StackPanel{spacing:crate::design::ITEM_GAP,
             {section_header("Open & add", "Open a project or add PDFs, images and camera scans to this document.")}
-            WrapPanel{
+            WrapPanel{item_spacing:8.0,line_spacing:8.0,
                 {named_button("document-new","New document","new-document",can_open,false,||command("new-document"))}
                 {named_button("document-open","Open project","open-project",can_open,false,||command("open-project"))}
                 {named_button("document-import","Import files","import",can_open,false,||command("import"))}
@@ -309,6 +398,76 @@ pub fn view_settings(
     workspace: Signal<Workspace>,
 ) -> Element {
     rsx! {ViewSettingsPane{state:state.clone(),layout,workspace}}
+}
+
+#[cfg(test)]
+mod reading_footer_tests {
+    use super::*;
+    use ferroui_view::{effect, signal, Owner};
+
+    #[test]
+    fn scrolling_notifies_only_when_reading_range_changes() {
+        READING_FOOTER.with(|slot| slot.set(None));
+        READING_POSITION.with(|slot| slot.set(ReadingPosition::default()));
+        let owner = Owner::new_root();
+        let runs = Rc::new(Cell::new(0));
+        let position = owner.with(|| {
+            let position = signal(ReadingPosition::default());
+            let runs = runs.clone();
+            effect(move || {
+                position.get();
+                runs.set(runs.get() + 1);
+            });
+            register_reading_footer(position);
+            on_cleanup(move || unregister_reading_footer(position));
+            position
+        });
+        let reading = ReadingPosition {
+            first: Some(100),
+            last: Some(101),
+            total: 500,
+        };
+        update_reading_position(reading);
+        let count = runs.get();
+        for _ in 0..200 {
+            update_reading_position(reading);
+        }
+        assert_eq!(
+            runs.get(),
+            count,
+            "pixel-level scrolling must not rerender the footer"
+        );
+        assert_eq!(position.get(), reading);
+        owner.dispose();
+        assert_eq!(READING_FOOTER.with(Cell::get), None);
+        update_reading_position(ReadingPosition::selected(Some(102), 500));
+        assert_eq!(
+            runs.get(),
+            count,
+            "removed footer must not receive notifications"
+        );
+    }
+
+    #[test]
+    fn replacing_a_top_level_does_not_unregister_its_new_footer() {
+        READING_FOOTER.with(|slot| slot.set(None));
+        let old_owner = Owner::new_root();
+        let old = old_owner.with(|| signal(ReadingPosition::default()));
+        register_reading_footer(old);
+        let new_owner = Owner::new_root();
+        let new = new_owner.with(|| signal(ReadingPosition::default()));
+        register_reading_footer(new);
+        unregister_reading_footer(old);
+        old_owner.dispose();
+        let reading = ReadingPosition::selected(Some(7), 500);
+        update_reading_position(reading);
+        assert_eq!(new.get(), reading);
+        assert_eq!(READING_FOOTER.with(Cell::get), Some(new));
+        // Even a host disposal that bypasses normal component cleanup is safe.
+        new_owner.dispose();
+        update_reading_position(ReadingPosition::selected(Some(8), 500));
+        assert_eq!(READING_FOOTER.with(Cell::get), None);
+    }
 }
 
 #[component(rerender)]
@@ -347,7 +506,7 @@ fn ViewSettingsPane(
                 {named_button("view-go-page","Go","forward",enabled,false,move ||{
                     if let Ok(number)=page_input.get().trim().parse::<usize>() {
                         if let Some(page)=crate::snapshot().pages.get(number.saturating_sub(1)).filter(|_|number>0) {
-                            dispatch(json!({"type":"select-page","id":page.id}));
+                            navigate_to_page(&page.id);
                             workspace.update(|w|w.pane=None);
                         }
                     }
