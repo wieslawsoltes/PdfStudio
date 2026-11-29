@@ -51,6 +51,8 @@ export class PdfEditingWorkspace {
     this.info = null;
     this.runs = [];
     this.images = [];
+    this.fonts = [{ key: 'default', name: 'DejaVu Sans', reusable: true }];
+    this.registeredFonts = new Map();
     this.draft = { ...DEFAULT_DRAFT };
     this.font = null;
     this.epoch = 0;
@@ -90,6 +92,8 @@ export class PdfEditingWorkspace {
   option(key, value) {
     if (!(key in DEFAULT_DRAFT)) throw new Error('Unknown PDF editing option.');
     this.draft[key] = String(value).slice(0, 32000);
+    if (key === 'objectNodeSegment' || key === 'objectNodeHandle')
+      this.objectEditing.updateNodeDraft();
     this.studio.publish();
   }
   async refresh() {
@@ -103,6 +107,7 @@ export class PdfEditingWorkspace {
     const result = await this.studio.processor.request('pdf-inspect', {
       bytes: new Uint8Array(await (await this.studio.assets.get(sourceId)).arrayBuffer()),
       page: index,
+      fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
     });
     if (
       epoch !== this.epoch ||
@@ -122,6 +127,10 @@ export class PdfEditingWorkspace {
     ];
     this.runs = result.runs;
     this.images = result.images || [];
+    this.fonts = [
+      { key: 'default', name: this.objectEditing.fontName, reusable: true },
+      ...(result.fonts || []).filter((font) => font.key !== 'default'),
+    ];
     this.objectEditing.inspect(result.objects || [], epoch);
     const run =
       this.runs.find((item) => String(item.index) === this.draft.selectedRun) ||
@@ -170,6 +179,7 @@ export class PdfEditingWorkspace {
       studio.page?.pdfPage === page.pdfPage;
     const supported = new Set([
       'add_text',
+      'add_text_frame',
       'replace_text_run',
       'set_crop_box',
       'reset_crop_box',
@@ -220,6 +230,7 @@ export class PdfEditingWorkspace {
     const result = await studio.processor.request('pdf-edit', {
       bytes: new Uint8Array(await (await studio.assets.get(sourceId)).arrayBuffer()),
       font: await this.fontBytes(),
+      fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
       page: page.pdfPage,
       commands,
       ...image,
@@ -231,6 +242,7 @@ export class PdfEditingWorkspace {
         .filter((command) =>
           [
             'add_text',
+            'add_text_frame',
             'replace_text_run',
             'add_field',
             'set_image_transform',
@@ -245,7 +257,7 @@ export class PdfEditingWorkspace {
         if (command.edit.remove_original) contentPages.add(command.page);
       } else contentPages.add(command.page);
     }
-    if (image.imageBytes) contentPages.add(page.pdfPage);
+    if (image.imageBytes || image.clipboardBytes) contentPages.add(page.pdfPage);
     for (const command of commands.filter((item) => item.type === 'set_field_value')) {
       const field = result.info.fields.find((item) => item.name === command.name);
       if (!field?.widgets?.length || field.widgets.some((widget) => widget.page == null))
@@ -440,16 +452,40 @@ export class PdfEditingWorkspace {
           request.pageId !== page.id))
     )
       throw new Error('The selected PDF changed. Choose the font again.');
+    const name = file.name.replace(/\.(ttf|otf)$/i, '').trim() || 'Selected TrueType font';
+    if (new TextEncoder().encode(name).length > 256 || /[\u0000-\u001f\u007f]/.test(name))
+      throw new Error('Use a font filename of up to 256 bytes without control characters.');
+    if (this.registeredFonts.size >= 64 && !this.registeredFonts.has(name))
+      throw new Error('The font library supports up to 64 custom fonts.');
+    const retainedBytes = [...this.registeredFonts].reduce(
+      (sum, [key, data]) => sum + (key === name ? 0 : data.byteLength),
+      0,
+    );
+    // Native sessions retain both the chosen default and the named registry.
+    if (retainedBytes + file.size * 2 > 128 * 1024 * 1024)
+      throw new Error('The custom fonts and default font must fit within 128 MB.');
     const font = new Uint8Array(await file.arrayBuffer());
     await this.studio.processor.request('pdf-font', {
       bytes: new Uint8Array(await (await this.studio.assets.get(page.pdfSourceId)).arrayBuffer()),
       font,
+      fonts: [...this.registeredFonts]
+        .filter(([key]) => key !== name)
+        .map(([name, bytes]) => ({ name, bytes }))
+        .concat({ name, bytes: font }),
     });
     if (this.studio.document !== before || this.studio.page?.id !== page.id)
       throw new Error('The document changed while loading the font. Choose it again.');
     this.font = font;
-    this.objectEditing.fontName =
-      file.name.replace(/\.(ttf|otf)$/i, '') || 'Selected TrueType font';
+    this.objectEditing.fontName = name;
+    this.registeredFonts.set(name, font);
+    this.fonts = this.fonts.filter(
+      (entry) => entry.key !== `registered:${name}` && entry.key !== 'default',
+    );
+    this.fonts.unshift(
+      { key: 'default', name, reusable: true },
+      { key: `registered:${name}`, name, reusable: true, registered: true },
+    );
+    this.draft.objectRunFont = `registered:${name}`;
     this.studio.status = 'Font selected for new and replacement PDF text';
     this.studio.publish();
   }
@@ -612,9 +648,13 @@ export function dispatchPdfEditing(studio, command) {
       'pdf-object-select',
       'pdf-object-select-all',
       'pdf-object-clear',
-      'pdf-object-copy',
-      'pdf-object-cut',
       'pdf-object-reset-font',
+      'pdf-object-path-mode',
+      'pdf-object-node-select',
+      'pdf-object-run-select',
+      'pdf-object-run-add',
+      'pdf-object-run-delete',
+      'pdf-object-run-apply',
     ].includes(command.type)
   )
     return studio.pdfEditing.action(command.type, command).catch((error) => studio.fail(error));

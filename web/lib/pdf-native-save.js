@@ -5,20 +5,21 @@ import { hasRedactions, rotateAnnotation } from './annotations.js';
 import { visibleBox } from './pdf-source.js';
 import { reconcileNativeAnnotations } from './pdf-review-save.js';
 import { reorderPageLabels } from './pdf-page-labels.js';
+import { MAX_NATIVE_ASSEMBLY_BYTES } from './pdf-native-assembly.js';
 
 /** Whether pages can be saved in their original object graph, without re-layout. */
 export function originalSaveCandidate(document) {
-  const sourceId = document.pages[0]?.pdfSourceId;
   return (
-    !!sourceId &&
+    document.pages.length > 0 &&
     document.pages.every(
       (page) =>
-        page.pdfSourceId === sourceId &&
+        !!page.pdfSourceId &&
+        Number.isSafeInteger(page.pdfPage) &&
+        page.pdfPage >= 0 &&
         !isEdited(page) &&
         !hasRedactions(page) &&
         !page.ocr?.length,
-    ) &&
-    new Set(document.pages.map((page) => page.pdfPage)).size === document.pages.length
+    )
   );
 }
 
@@ -88,17 +89,87 @@ function metadataChanges(pdf, document) {
 export async function saveOriginalPdf(
   document,
   assets,
-  { loadFont, allowSignatureInvalidation = false } = {},
+  { loadFont, allowSignatureInvalidation = false, assembleNative, onWarnings = () => {} } = {},
 ) {
   if (!originalSaveCandidate(document)) return null;
   const original = await assets.get(document.pages[0].pdfSourceId);
-  const bytes = new Uint8Array(await original.arrayBuffer());
-  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
-  const pages = pdf.getPages();
-  // Extraction/mixed-source assembly has different document-level semantics.
-  // Never claim to retain a complete form/catalog for a partial page set.
-  if (pages.length !== document.pages.length || document.pages.some((p) => !pages[p.pdfPage]))
-    return null;
+  if (
+    !Number.isSafeInteger(original.size) ||
+    original.size < 1 ||
+    original.size > MAX_NATIVE_ASSEMBLY_BYTES
+  )
+    throw new Error('Native PDF saving supports up to 256 MB of source files per export.');
+  let bytes = new Uint8Array(await original.arrayBuffer());
+  const first = await PDFDocument.load(bytes, { updateMetadata: false });
+  let pdf = first,
+    pages = pdf.getPages();
+  const needsAssembly =
+    pages.length !== document.pages.length ||
+    document.pages.some(
+      (p) => p.pdfSourceId !== document.pages[0].pdfSourceId || !pages[p.pdfPage],
+    ) ||
+    new Set(document.pages.map((p) => p.pdfPage)).size !== document.pages.length;
+  if (needsAssembly) {
+    if (!assembleNative) return null;
+    const result = await assembleNative(document, assets);
+    bytes = result.bytes;
+    pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+    pages = pdf.getPages();
+    if (pages.length !== document.pages.length)
+      throw new Error('Native PDF page assembly is incomplete.');
+    const groups = new Map();
+    document.pages.forEach((page, index) => {
+      if (!groups.has(page.pdfSourceId)) groups.set(page.pdfSourceId, []);
+      groups.get(page.pdfSourceId).push({ page, index });
+    });
+    const mapped = document.pages.map((page, index) => ({ ...page, pdfPage: index }));
+    for (const [sourceId, instances] of groups) {
+      if (!instances.some(({ page }) => page.pdfImportedAnnotationIds?.length)) continue;
+      const source =
+        sourceId === document.pages[0].pdfSourceId
+          ? first
+          : await PDFDocument.load(await (await assets.get(sourceId)).arrayBuffer(), {
+              updateMetadata: false,
+            });
+      for (const { page, index } of instances) {
+        const originalPage = source.getPage(page.pdfPage);
+        const oldRefs = originalPage.node.Annots()?.asArray() || [];
+        const newRefs = pages[index].node.Annots()?.asArray() || [];
+        if (oldRefs.length !== newRefs.length)
+          throw new Error('Native assembly changed the annotation mapping unexpectedly.');
+        const refs = new Map(oldRefs.map((raw, i) => [raw.toString(), newRefs[i].toString()]));
+        const remap = (annotation) => ({
+          ...annotation,
+          ...(annotation.sourceAnnotationId
+            ? {
+                sourceAnnotationId:
+                  refs.get(annotation.sourceAnnotationId) || annotation.sourceAnnotationId,
+              }
+            : {}),
+          ...(annotation.replies ? { replies: annotation.replies.map(remap) } : {}),
+        });
+        let baseline;
+        try {
+          baseline = JSON.parse(page.pdfAnnotationBaseline || '[]');
+        } catch {
+          throw new Error('The imported PDF review baseline is invalid.');
+        }
+        mapped[index].annotations = page.annotations.map(remap);
+        mapped[index].pdfAnnotationBaseline = JSON.stringify(baseline.map(remap));
+        mapped[index].pdfImportedAnnotationIds = (page.pdfImportedAnnotationIds || []).map(
+          (id) => refs.get(id) || id,
+        );
+      }
+    }
+    document = { ...document, pages: mapped };
+    const warnings = [
+      ...new Set([
+        ...(result.info?.warnings || []),
+        ...(result.outcomes || []).flatMap((outcome) => outcome.warnings || []),
+      ]),
+    ];
+    if (warnings.length) onWarnings(warnings);
+  }
   const metadata = metadataChanges(pdf, document);
   const changed =
     metadata.length > 0 ||

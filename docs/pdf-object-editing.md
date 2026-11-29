@@ -25,12 +25,14 @@ groups of 128 so a complex page does not create an unbounded control tree.
 | --- | --- |
 | Selection | Select, extend/clear selection, select all, duplicate, delete |
 | Position and size | Displayed X/Y/width/height, aspect lock, direct resize, quarter-turn and arbitrary rotation, horizontal/vertical flip |
-| Text content | Whole text-object replacement, multiline content, font size, color, explicit TrueType replacement font |
+| Text and paragraph | Explicit rich text frames, styled runs, wrapping, alignment, leading, paragraph spacing, bidirectional text, font registration and reuse |
 | Appearance | Vector fill, stroke, stroke width; supported text/path opacity |
 | Arrange and align | Front/back/one step, six edge/center alignments, equal-gap horizontal/vertical distribution |
+| Groups | Group selected paints into a Form; ungroup eligible Form occurrences while retaining child resources |
+| Vector nodes | Move anchors and Bézier handles, insert a midpoint, delete a node, convert a line to/from a cubic segment |
 | Crop object | Four inset values creating a PDF clipping path |
-| Clipboard | Copy or cut and paste within the same original PDF, including another page |
-| Image | Replace a selected occurrence; insert browser-decodable images with alpha |
+| Clipboard | Copy or cut and paste on another page or into another PDF; paste at the normal offset or in place |
+| Image | Replace a selected occurrence; insert browser-decodable images with alpha; promote a parsed inline image to an editable image XObject |
 
 Capability flags determine enabled actions. Unsupported content remains visible
 with a reason. Applying a property or releasing a gesture creates one immutable
@@ -49,9 +51,12 @@ uses unrotated default PDF user space. Do not pass viewport pixels to that API.
 
 The interpreter tracks graphics-state save/restore, matrices, text positioning,
 font metrics, colors, opacity, paths, clipping, and nested Form invocations.
-Standard 14 font advances, simple-font widths, and supported horizontal CID
-widths provide text geometry. Text is exposed at the `BT`/`ET` object boundary;
-it is not inferred to be a word-processing paragraph.
+Standard 14 advances, simple-font widths, CID character maps, horizontal widths
+and vertical `W2`/`DW2` metrics provide text geometry. Existing text is generally
+exposed at the `BT`/`ET` boundary, with decoded runs and available source style
+information. Authored rich frames are exposed as one logical object, including
+their decorations. Adjacent original text objects are not automatically inferred
+to be one paragraph.
 
 Transforms preserve the original paint operators and font/image resources.
 Nested edits copy the selected Form occurrence's stream and resource dictionary
@@ -61,19 +66,102 @@ replacement retain alpha through a PDF soft mask. The legacy page-resource
 replacement API remains separate and retains its resource-level semantics.
 
 Order changes isolate the original state needed by each paint occurrence. They
-reject dependencies that cannot be reproduced safely, including unsupported
-text clipping. Copy/paste uses self-contained Form resources to retain vectors,
-fonts, and images. A paste operates within one source PDF revision; arbitrary
-cross-document clipboard graph merging is not exposed.
+reject dependencies that cannot be reproduced safely, including unsupported text
+clipping. Grouping stores the selected paint/resource occurrences in a native Form
+while preserving their relative paint order. Grouping across different enclosing
+scopes places the resulting group at the front of the page and reports that change.
+Reserved device-default and named color-space bindings retain their names and scopes.
+Inherited defaults are materialized before copying occurrences. Ungrouping accepts
+compatible defaults and rejects conflicting color-space scopes before modifying the PDF.
+This protects device-color operators as well as image and shading dependencies.
 
-Replacing text uses the explicitly selected embeddable TrueType font, or the
-bundled DejaVu Sans default. It preserves the original first baseline transform
-and inserts the supplied lines with 1.2-em leading. It does not claim to recover
-the original font's missing subset glyphs, preserve mixed formatting within a
-replaced text object, shape arbitrary complex scripts, or reflow adjacent
-objects. Moving/resizing existing text preserves its original fonts and operators.
-The older restricted text-segment replacement is available in a collapsed
-section for documents supported by that API.
+Ungrouping refuses transparency groups, optional-content Form wrappers and reference
+Forms whose semantics cannot be reproduced by simply expanding their children.
+
+### Rich text and fonts
+
+The paragraph inspector edits explicit runs with separate font, size, color,
+weight/italic selection, character/word spacing, baseline shift and decorations.
+Frame settings control width, height, alignment, paragraph direction, horizontal
+or upright vertical flow, line spacing and paragraph spacing. A read-only layout
+preview reports line count, overflow and font-match warnings before applying the
+transaction. Overflow either rejects the edit or uses an explicit frame clip.
+
+Unicode bidirectional analysis, script itemization and OpenType shaping use
+maintained Rust libraries. Ligatures and combining clusters are mapped to actual
+font glyphs, with CID-to-glyph and ToUnicode resources saved into the PDF. Font
+family matching selects real available faces; an unavailable weight or italic
+variant produces a warning instead of synthesizing a style. Embedded subset fonts
+are checked for the newly entered characters. The user can register a suitable
+TrueType face when the original glyph program or required glyphs are absent.
+
+Saved frame runs use a portable identity based on the actual embedded program.
+Reopening the PDF or pasting the frame into another document does not depend on
+the original session's font name or the old indirect-object numbers. The explicit
+frame matrix preserves rotation, scale and skew during a style-only reflow.
+Moving or resizing original text without reflow continues to preserve its existing
+operators and fonts. Basic whole-object and restricted text-segment replacement
+remain available for their original use cases.
+
+The complete data model, defaults, font/resource API, CMap resolution and exact
+limits are documented in [native PDF text editing](pdf-text-editing.md).
+
+### Paths and images
+
+`PageObject.path` exposes `move`, `line`, `cubic` and `close` segments in page
+coordinates, with an explicit fill/stroke rule. The native canvas displays anchors
+and cubic handles only while node editing is active. The inspector provides exact
+coordinates and structural edits. Inserting a cubic midpoint subdivides the curve;
+moving an anchor can retain its adjacent handle offsets. A committed path edit
+replaces the selected path's geometry and keeps its surrounding graphics state.
+Paths whose clipping dependencies cannot be isolated remain capability-gated.
+
+Parsed raw, unfiltered `BI`/`ID`/`EI` inline images can be promoted to normal image
+XObjects. The current parser supports Gray/RGB/CMYK, indexed color and masks in
+this path; filtered or ambiguous inline syntax remains an explicit error.
+Promotion expands abbreviated dictionary keys and resolves the applicable color
+space while retaining the original image bytes and decode parameters. It does not
+decode and recompress the image just to make it selectable.
+
+### Portable object clipboard
+
+The in-memory application clipboard owns a self-contained PDF payload containing
+the selected paints and their resource closure. It survives later source revisions
+and a switch to another document. Import remaps indirect references and resource
+names, retaining native fonts, images, soft masks and vector paints. Registered
+named CMaps required by the copied fonts are resolved into standard embedded CMap
+streams before the payload is delivered. The copied payload contains no source
+document catalog, attachments, annotations or executable action graph.
+
+Paste maps the source page basis to the destination's displayed basis so physical
+size is retained across differing CropBox, Rotate and UserUnit values. Normal paste
+adds an offset; **Paste in place** retains the corresponding displayed position.
+Cut creates the portable payload before committing deletion. Undo restores the
+source objects. Imported Form wrappers can be expanded when their `ungroup`
+capability permits; the nested text/path/image objects remain inspectable.
+
+Portable import accepts the application's versioned clipboard format rather than
+an arbitrary PDF as a selection payload. Whole-document/page import uses the page
+assembly APIs. Tagged-content parents, private editing structures and active
+document actions are not smuggled into the destination through a paint resource.
+
+Optional-content resources retain their OCG/OCMD identities and the default layer
+configuration needed to render the copied selection. Default ON/OFF state, layer
+order, locked groups, radio-button groups and View/Print/Export usage applications
+are remapped to the copied groups. Membership policies and visibility-expression
+resource graphs remain part of the copied content. Existing destination groups
+retain their identities and default state. Usage applications that originally
+applied to all source or destination groups are scoped to those original groups
+before merging, so their meaning does not silently expand. Duplicating a page
+within one document retains its original layer identities.
+
+Merging alternate configurations in either source or destination, incompatible
+configuration intents, or
+`BaseState: Unchanged` entries that depend on prior viewer state fails explicitly.
+The object inspector's `visible` field describes explicit geometric clipping;
+hidden optional-content paints can still be inspected and selected. Preserving
+the saved layer configuration does not imply a complete layer-management UI or
+viewer-state-aware canvas hit testing.
 
 Cropping adds a clip; deletion removes the selected paint occurrence. Neither
 operation is secure redaction. Referenced/shared resources and the project's
@@ -85,6 +173,10 @@ redaction/export workflows retain their separate semantics.
 `PdfEditor::objects(page)` returns `PageObject` records. Each carries an
 occurrence ID, fingerprint, kind, bounds, matrix, parent/depth, optional text and
 resource name, appearance values, `visible`, capability flags, and an unsupported reason.
+Eligible objects also expose `path`, `text_runs`, `text_frame` and
+`text_frame_matrix`. New capabilities include `group`, `ungroup`, `edit_path`,
+`promote_inline_image` and `reflow_text` alongside the original transform/style/
+copy/image operations.
 Fully clipped paints remain inspectable but have no interactive canvas target.
 Bounds are `[left, bottom, right, top]` in unrotated PDF user space. Bounds for
 curves, strokes, text, and clipping are conservative selection geometry rather
@@ -118,10 +210,18 @@ scope. `TransformEach` applies a distinct matrix to each exact selected ID in
 one transaction, avoiding the stale-index problem of sequential alignment edits.
 
 `ObjectEdit` also exposes `Delete`, `Duplicate`, `Arrange`, `Style`,
-`ReplaceText`, `Clip`, and `CopyToPage`. Binary image APIs include
+`ReplaceText`, `ReplaceTextFrame`, `ReplacePath`, `Group`, `Ungroup`,
+`PromoteInlineImage`, `Clip`, and `CopyToPage`. `Command::AddTextFrame` inserts a
+new measured text frame. Binary image APIs include
 `add_rgba`, `replace_object_rgba`, and `replace_object_jpeg`. The Wasm session
 exposes the equivalent `objects`, `addRgba`, `replaceObjectRgba`, and
 `replaceObjectJpeg` methods using typed byte arrays.
+
+`PdfEditor::export_objects(page, targets)` returns the portable selection bytes.
+`PdfEditor::import_objects(page, bytes, matrix)` imports them transactionally.
+`register_font`, `fonts`, `layout_text_frame`, `register_cmap` and
+`required_cmaps` are public reusable APIs with equivalent Wasm bindings. The engine
+does not depend on browser image APIs, a system font directory or a network.
 
 Every target must carry the fingerprint obtained from the current inspection.
 The batch is applied to a cloned document graph and committed only if every
@@ -144,7 +244,8 @@ The `pdfEditing` snapshot includes `objects`, `selectedObjectIds`,
 `sourceId`, `pageIndex`, `fontName`,
 and `canPaste`. Objects add `viewBounds: [x, y, width, height]` normalized to the
 displayed page. A native gesture submits both its original and desired bounds,
-source/page/revision, selection IDs, and expected fingerprints. The host rejects
+source/page/revision, selection IDs, and expected fingerprints. Path gestures also
+carry the selected segment/handle and its original point. The host rejects
 a gesture if any of those identities changed while it was in flight.
 
 After an edit, `revisePdf` stores the new original PDF once and rasterizes only
@@ -156,11 +257,43 @@ intact. Content changes invalidate OCR for the affected source pages. Form value
 edits refresh their widget pages; geometry edits retain the existing review
 constraints.
 
-An original-document save retains unrelated page streams, attachments, unknown
-catalog extensions, and other supported original graph content. The complete
-original PDF must still satisfy the [original-save conditions](editing-workspace.md#original-document-saves).
-Mixed-source composition, explicit scan processing, and partial exports have
-different output semantics.
+## Native page assembly and saves
+
+The original-PDF save path can select a subset, reorder pages, duplicate pages and
+combine pages from multiple original sources using the reusable native engine.
+The application groups source references, imports each needed source once, then
+applies the final page order. Unchanged original documents can still be returned
+byte-for-byte; an edited native save rewrites the preserved object graph.
+
+Page assembly reconciles supported AcroForm trees and resource dictionaries,
+renames colliding field names so values remain independent, remaps local and named
+destinations, prunes links to omitted pages, and maintains labels and outlines for
+the selected order. Duplicated self-links can follow the duplicate while links to
+other retained pages keep their destinations. Attachment name trees and their
+reachable file graphs are preserved. Known PDF destination/action slots are
+rewritten deliberately; vendor dictionaries with coincidentally similar keys stay
+opaque. Unknown catalog extensions are retained where the merge can do so without
+overwriting destination semantics. This is not a claim that every conflicting
+catalog extension has an application-specific reconciliation rule.
+
+XFA page selection/assembly is rejected because the XFA packet hierarchy would need
+to be synchronized. Tagged-content structures can remain in the graph, but the
+combined document's accessibility reading order still requires review. A page copy
+does not imply PDF/UA or PDF/A conformance.
+
+Native merge/import sessions enforce a cumulative accepted-source byte budget,
+in addition to per-file, stream, object and page limits. A rejected import does not
+consume that budget or commit a partial graph. The browser preflights source Blob
+sizes before allocating/transferring their bytes and frees its assembly session
+when saving finishes or fails.
+
+The native path remains conditional on the project's content and requested output.
+Scan processing, raster redaction, and output modes that intentionally flatten
+content retain their separate export semantics. See
+[original-document saves](editing-workspace.md#original-document-saves) for the
+application's current eligibility rules. These commands neither preserve an
+existing digital signature after a content rewrite nor replace the separate signing
+and trust-validation workflows.
 
 ## Verification and boundaries
 
@@ -175,7 +308,10 @@ touch, checks immutable undo/redo, and saves a PDF for independent reopening.
 Native and adapter tests cover geometry, stale gestures, nested selection,
 resource isolation, transaction rollback, and affected-page refresh behavior.
 They also cover object-mode preservation across undo/redo and page navigation,
-and exact alpha retention during browser image decoding.
+exact alpha retention during browser image decoding, rich-frame save/reopen,
+portable resource identities, path changes, grouping, named CMap inheritance,
+source-font coverage and subset/mixed/duplicate page assembly. The focused text
+tests can generate native fixtures for independent Poppler rendering and extraction.
 
 ```sh
 scripts/build-web.sh
@@ -184,10 +320,13 @@ npm run test:browser:objects
 ```
 
 The browser run writes desktop/mobile captures, `tmp/object-editing.json`, and
-`tmp/object-edited.pdf`; CI retains these alongside the other editor evidence.
-This implementation covers native object manipulation, not exhaustive Acrobat
-product parity. Arbitrary CMaps/writing modes, inline-image editing, general
-text reflow, Bézier node editing, cross-document object paste, and unsupported
-graphics-state dependencies remain explicit boundaries. Font, accessibility,
-prepress, signature-trust, and standards-conformance workflows have their own
-requirements and are not implied by successful object editing.
+`tmp/object-edited.pdf`, and `tmp/object-cross-document.pdf`; CI retains these alongside the other editor evidence.
+This implementation extends native object manipulation and explicit text layout;
+it does not claim exhaustive Acrobat product coverage. Remaining boundaries
+include automatic document-wide reading-order/paragraph reconstruction, linked
+text-frame stories, arbitrary unavailable font programs, automatic mixed upright/
+sideways vertical typography, unsupported graphics-state isolation, XFA assembly,
+and application-specific catalog conflicts. Dedicated prepress, output-profile,
+accessibility remediation, signature-chain/revocation trust, and standards-validation
+workflows require their own implementations and verification. Successful native
+object editing alone does not establish those product capabilities.

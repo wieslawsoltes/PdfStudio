@@ -23,6 +23,7 @@ import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
 import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
 import { saveOriginalPdf } from './pdf-native-save.js';
+import { assembleNativePages } from './pdf-native-assembly.js';
 import { PdfEditingWorkspace } from './pdf-editing.js';
 import { SigningWorkspace } from './signing-workspace.js';
 import {
@@ -97,6 +98,7 @@ export class StudioController {
     this.scanReports = new Map();
     this.documentLocations = new Map();
     this.storageSaveOperation = null;
+    this.exportNotices = null;
     this.pdfEditing = new PdfEditingWorkspace(this);
     this.signing = new SigningWorkspace(this);
     this.workspaceMode = 'guided';
@@ -155,6 +157,8 @@ export class StudioController {
       busy: this.busy || !!storage?.busy,
       progress: this.progress * 100,
       error: this.error,
+      exportNotices:
+        this.exportNotices?.documentId === this.document.id ? this.exportNotices.warnings : [],
       pdfEditing: this.pdfEditing?.snapshot() || null,
       signing: this.signing?.snapshot() || null,
       canPasteAnnotation: !!this.annotationClipboard,
@@ -780,16 +784,30 @@ export class StudioController {
   }
   async createPdf(selectedOnly = false) {
     const document = clone(this.document);
+    // Selection must not discard the source-wide redaction boundary: retained
+    // sibling pages can reference hidden content from an omitted redacted page.
+    const redactedSourceIds = new Set(
+      document.pages
+        .filter(hasRedactions)
+        .map((page) => page.pdfSourceId)
+        .filter(Boolean),
+    );
+    let warnings = [];
     if (selectedOnly) document.pages = document.pages.filter((p) => this.selection.has(p.id));
     const preserve =
-      !selectedOnly &&
       !document.export.flattenAnnotations &&
       document.export.paper === 'original' &&
       document.export.margins === 0 &&
       !document.export.watermark &&
-      !document.export.pageNumbers;
+      !document.export.pageNumbers &&
+      !document.pages.some((page) => redactedSourceIds.has(page.pdfSourceId));
     const original = preserve
       ? await saveOriginalPdf(document, this.assets, {
+          onWarnings: (notices) => {
+            warnings = [...new Set([...warnings, ...notices])];
+          },
+          assembleNative: (document, assets) =>
+            assembleNativePages(document, assets, this.processor, this.progressUpdate),
           loadFont: async () => {
             const response = await fetch(
               new URL('vendor/DejaVuSans.ttf', globalThis.document.baseURI),
@@ -830,17 +848,20 @@ export class StudioController {
           return output;
         },
         this.progressUpdate,
+        { redactedSourceIds },
       ));
+    this.exportNotices = { documentId: document.id, warnings };
     return {
       blob,
       document,
+      warnings,
       name: `${safeFilename(document.title)}${selectedOnly ? '-selected' : ''}.pdf`,
     };
   }
   async exportPdf(selectedOnly = false) {
-    const { blob, document, name } = await this.createPdf(selectedOnly);
+    const { blob, document, name, warnings } = await this.createPdf(selectedOnly);
     download(blob, name);
-    this.status = `Exported ${document.pages.length} page${document.pages.length === 1 ? '' : 's'} · ${(blob.size / 1024 / 1024).toFixed(2)} MB`;
+    this.status = `Exported ${document.pages.length} page${document.pages.length === 1 ? '' : 's'} · ${(blob.size / 1024 / 1024).toFixed(2)} MB${warnings.length ? ` · ${warnings.length} export notice${warnings.length === 1 ? '' : 's'} — see Last export notices` : ''}`;
   }
   async exportImage() {
     if (!this.page) return;

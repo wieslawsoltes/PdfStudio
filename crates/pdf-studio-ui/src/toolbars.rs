@@ -174,7 +174,18 @@ pub fn context(
         state.tool.as_str(),
         "select" | "pan" | "crop" | "pdf-object"
     );
-    let primary_tool = if object_mode {
+    let node_mode =
+        object_mode && state.pdf_editing["draft"]["objectPathMode"].as_str() == Some("nodes");
+    let primary_tool = if node_mode {
+        compact_button(
+            "object-node-finish",
+            "Finish node editing",
+            "accept",
+            !state.busy,
+            true,
+            || dispatch(json!({"type":"pdf-object-path-mode","value":"object"})),
+        )
+    } else if object_mode {
         compact_button(
             "object-select",
             "Select PDF objects",

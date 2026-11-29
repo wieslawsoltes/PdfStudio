@@ -1,3 +1,4 @@
+import { MAX_NATIVE_ASSEMBLY_BYTES } from './lib/pdf-native-assembly.js';
 import init, {
   analyze,
   detect,
@@ -11,9 +12,56 @@ import init, {
 const ready = init();
 const composers = new Map();
 const signatures = new Map();
+const nativeAssemblies = new Map();
+let nextNativeAssemblyId = 1;
 let nextSignatureId = 1;
 let nextComposerId = 1;
 const MAX_CONCURRENT_EXPORTS = 2;
+const cmapCache = new Map();
+let cmapCacheBytes = 0;
+const MAX_CMAP_BYTES = 32 * 1024 * 1024;
+
+async function prepareCMaps(editor) {
+  const attempted = new Set(),
+    warnings = [];
+  for (let depth = 0; depth < 32; depth++) {
+    const missing = JSON.parse(editor.requiredCMaps()).filter((name) => !attempted.has(name));
+    if (!missing.length) return warnings;
+    for (const name of missing) {
+      if (attempted.size >= 256) throw new Error('The PDF requests too many character maps.');
+      attempted.add(name);
+      if (typeof name !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(name)) {
+        warnings.push('A PDF character-map resource has an unsupported name.');
+        continue;
+      }
+      try {
+        let bytes = cmapCache.get(name);
+        if (!bytes) {
+          const response = await fetch(new URL(`./vendor/cmaps/${name}.bcmap`, import.meta.url));
+          if (!response.ok) throw new Error(`Character map ${name} is unavailable.`);
+          if (Number(response.headers.get('content-length')) > MAX_CMAP_BYTES)
+            throw new Error(`Character map ${name} exceeds the resource limit.`);
+          bytes = new Uint8Array(await response.arrayBuffer());
+          if (bytes.length > MAX_CMAP_BYTES) throw new Error(`Character map ${name} is too large.`);
+          while (cmapCacheBytes + bytes.length > MAX_CMAP_BYTES && cmapCache.size) {
+            const oldest = cmapCache.keys().next().value;
+            cmapCacheBytes -= cmapCache.get(oldest).length;
+            cmapCache.delete(oldest);
+          }
+          cmapCache.set(name, bytes);
+          cmapCacheBytes += bytes.length;
+        } else {
+          cmapCache.delete(name);
+          cmapCache.set(name, bytes);
+        }
+        editor.registerCMap(name, bytes);
+      } catch (error) {
+        warnings.push(String(error.message || error));
+      }
+    }
+  }
+  throw new Error('The PDF character-map inheritance is too deep.');
+}
 
 function composerFor(id) {
   const composer = composers.get(id);
@@ -43,6 +91,60 @@ self.onmessage = async ({ data }) => {
     await ready;
     if (operation === 'ready') {
       self.postMessage({ id, result: true });
+      return;
+    }
+    if (operation === 'pdf-native-begin') {
+      if (nativeAssemblies.size >= MAX_CONCURRENT_EXPORTS)
+        throw new Error('Finish or cancel the current native PDF export first.');
+      const bytes = new Uint8Array(data.bytes);
+      if (!bytes.byteLength || bytes.byteLength > MAX_NATIVE_ASSEMBLY_BYTES)
+        throw new Error('Native PDF assembly supports up to 256 MB of source files per export.');
+      const editor = new PdfEditorSession(bytes, asJson(data.options || {}));
+      try {
+        const outcomes = JSON.parse(
+          editor.apply(asJson([{ type: 'select_pages', pages: data.pages }])),
+        );
+        const pageCount = JSON.parse(editor.inspect()).pages.length;
+        const assemblyId = nextNativeAssemblyId++;
+        nativeAssemblies.set(assemblyId, { editor, outcomes, sourceBytes: bytes.byteLength });
+        self.postMessage({ id, result: { assemblyId, pageCount } });
+      } catch (error) {
+        editor.free();
+        throw error;
+      }
+      return;
+    }
+    if (['pdf-native-merge', 'pdf-native-finish', 'pdf-native-abort'].includes(operation)) {
+      const session = nativeAssemblies.get(data.assemblyId);
+      if (!session) throw new Error('The native PDF export session has ended.');
+      const { editor, outcomes } = session;
+      if (operation === 'pdf-native-abort') {
+        nativeAssemblies.delete(data.assemblyId);
+        editor.free();
+        self.postMessage({ id, result: true });
+        return;
+      }
+      if (operation === 'pdf-native-merge') {
+        const bytes = new Uint8Array(data.bytes);
+        if (!bytes.byteLength || session.sourceBytes + bytes.byteLength > MAX_NATIVE_ASSEMBLY_BYTES)
+          throw new Error('Native PDF assembly supports up to 256 MB of source files per export.');
+        const count = JSON.parse(editor.inspect()).pages.length;
+        outcomes.push(JSON.parse(editor.merge(bytes, asJson(data.pages), count)));
+        session.sourceBytes += bytes.byteLength;
+        self.postMessage({ id, result: { pageCount: JSON.parse(editor.inspect()).pages.length } });
+        return;
+      }
+      nativeAssemblies.delete(data.assemblyId);
+      try {
+        outcomes.push(
+          ...JSON.parse(editor.apply(asJson([{ type: 'select_pages', pages: data.pages }]))),
+        );
+        const info = JSON.parse(editor.inspect()),
+          bytes = editor.save();
+        self.postMessage({ id, result: { info, outcomes, bytes } }, [bytes.buffer]);
+      } finally {
+        editor.free();
+      }
       return;
     }
     if (operation === 'signature-prepare') {
@@ -86,16 +188,42 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
-    if (operation === 'pdf-inspect' || operation === 'pdf-edit' || operation === 'pdf-font') {
+    if (
+      ['pdf-inspect', 'pdf-edit', 'pdf-font', 'pdf-export-objects', 'pdf-layout-text'].includes(
+        operation,
+      )
+    ) {
       const editor = new PdfEditorSession(new Uint8Array(data.bytes), asJson(data.options || {}));
       try {
+        const cmapWarnings = await prepareCMaps(editor);
         if (data.font) editor.setFont(new Uint8Array(data.font));
+        for (const font of data.fonts || [])
+          editor.registerFont(font.name, new Uint8Array(font.bytes));
         if (operation === 'pdf-font') {
           self.postMessage({ id, result: true });
           return;
         }
+        if (operation === 'pdf-export-objects') {
+          const bytes = editor.exportObjects(data.page, asJson(data.targets));
+          self.postMessage({ id, result: { bytes } }, [bytes.buffer]);
+          return;
+        }
+        if (operation === 'pdf-layout-text') {
+          self.postMessage({ id, result: JSON.parse(editor.layoutTextFrame(asJson(data.frame))) });
+          return;
+        }
         const outcomes =
           operation === 'pdf-edit' ? JSON.parse(editor.apply(asJson(data.commands || []))) : [];
+        if (operation === 'pdf-edit' && data.clipboardBytes)
+          outcomes.push(
+            JSON.parse(
+              editor.importObjects(
+                data.page,
+                new Uint8Array(data.clipboardBytes),
+                asJson(data.clipboardMatrix),
+              ),
+            ),
+          );
         if (operation === 'pdf-edit' && data.imageBytes) {
           const bytes = new Uint8Array(data.imageBytes);
           const output =
@@ -147,6 +275,13 @@ self.onmessage = async ({ data }) => {
           } else outcomes.push(imageOutcome);
         }
         const info = JSON.parse(editor.inspect());
+        info.warnings.push(...cmapWarnings, ...(await prepareCMaps(editor)));
+        let fonts = [];
+        try {
+          fonts = JSON.parse(editor.fonts());
+        } catch (error) {
+          info.warnings.push(`Font inspection: ${error.message || error}`);
+        }
         let runs = [],
           images = [],
           objects = [];
@@ -169,10 +304,11 @@ self.onmessage = async ({ data }) => {
         }
         if (operation === 'pdf-edit') {
           const bytes = editor.save();
-          self.postMessage({ id, result: { info, runs, images, objects, outcomes, bytes } }, [
-            bytes.buffer,
-          ]);
-        } else self.postMessage({ id, result: { info, runs, images, objects } });
+          self.postMessage(
+            { id, result: { info, runs, images, objects, fonts, outcomes, bytes } },
+            [bytes.buffer],
+          );
+        } else self.postMessage({ id, result: { info, runs, images, objects, fonts } });
       } finally {
         editor.free();
       }

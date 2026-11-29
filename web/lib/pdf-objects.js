@@ -6,6 +6,7 @@ import {
   flipTransform,
   multiply,
   objectPageGeometry,
+  point,
   pdfObjectBounds,
   rect,
   rotationTransform,
@@ -13,8 +14,18 @@ import {
   unionBounds,
   viewDeltaToPdf,
 } from './pdf-objects-geometry.js';
+import {
+  transformPath,
+  pathPoint,
+  movePathNode,
+  insertPathNode,
+  deletePathNode,
+  convertPathNode,
+} from './pdf-paths.js';
+import { PdfTextFrameDraft, TEXT_FRAME_DRAFT } from './pdf-text-frame.js';
 
 export const OBJECT_DRAFT = Object.freeze({
+  ...TEXT_FRAME_DRAFT,
   objectX: '0',
   objectY: '0',
   objectWidth: '100',
@@ -33,6 +44,11 @@ export const OBJECT_DRAFT = Object.freeze({
   objectCropTop: '0',
   objectCropRight: '0',
   objectCropBottom: '0',
+  objectPathMode: 'object',
+  objectNodeSegment: '0',
+  objectNodeHandle: 'anchor',
+  objectNodeX: '0',
+  objectNodeY: '0',
 });
 
 const number = (value, label, minimum = -1e7, maximum = 1e7) => {
@@ -75,6 +91,8 @@ export class PdfObjectWorkspace {
     this.revision = '';
     this.clipboard = null;
     this.fontName = 'DejaVu Sans';
+    this.textDraft = new PdfTextFrameDraft(this);
+    this.nodeBinding = '';
   }
   get studio() {
     return this.editing.studio;
@@ -100,6 +118,7 @@ export class PdfObjectWorkspace {
     this.items = objects.map((object) => ({
       ...object,
       viewBounds: pdfObjectBounds(object, geometry),
+      viewPath: object.path ? transformPath(object.path, geometry.pdfToView) : null,
     }));
     this.byId = new Map(this.items.map((object) => [object.id, object]));
     this.ids = new Set(
@@ -113,9 +132,8 @@ export class PdfObjectWorkspace {
   snapshot(loaded) {
     const active = loaded && this.binding === this.currentBinding();
     const canPaste =
-      !!this.clipboard &&
-      this.clipboard.documentId === this.studio.document.id &&
-      this.clipboard.sourceId === this.studio.page?.pdfSourceId &&
+      !!this.clipboard?.bytes?.length &&
+      !!this.studio.page?.pdfSourceId &&
       !isEdited(this.studio.page);
     return {
       objects: active ? this.items : [],
@@ -126,7 +144,19 @@ export class PdfObjectWorkspace {
       canPaste: active && canPaste,
       clipboardPage: this.clipboard?.page ?? null,
       clipboardCut: !!this.clipboard?.cut,
+      clipboardCount: this.clipboard?.count || 0,
+      clipboardSourceDocument: this.clipboard?.title || '',
+      clipboardLabel: this.clipboard
+        ? `${this.clipboard.count} ${this.clipboard.count === 1 ? 'object' : 'objects'} from ${this.clipboard.title}`
+        : '',
       fontName: this.fontName,
+      textFrame: active ? this.textDraft.snapshot() : null,
+      textFonts: (this.editing.fonts || [])
+        .filter((font) => font.reusable)
+        .map((font) => ({
+          ...font,
+          label: font.name || font.family || font.key,
+        })),
     };
   }
   requireSelection(capability, ids = [...this.ids]) {
@@ -158,6 +188,8 @@ export class PdfObjectWorkspace {
       ancestors.forEach((parent) => blockedAncestors.add(parent));
     }
     this.ids = new Set(ids.filter((id) => selected.has(id)));
+    if (this.ids.size !== 1 || !this.selected()[0]?.capabilities?.edit_path)
+      this.draft.objectPathMode = 'object';
     if (!preserveDraft) this.updateDraft();
     this.studio.selectedAnnotationId = null;
     this.studio.publish();
@@ -174,6 +206,7 @@ export class PdfObjectWorkspace {
   updateDraft() {
     const objects = this.selected(),
       bounds = unionBounds(objects);
+    this.textDraft.inspect();
     if (!bounds) return;
     const geometry = this.geometry(),
       d = this.draft;
@@ -198,6 +231,26 @@ export class PdfObjectWorkspace {
     }
     for (const key of ['objectCropLeft', 'objectCropTop', 'objectCropRight', 'objectCropBottom'])
       d[key] = '0';
+    const nodeBinding = objects.length === 1 ? `${this.revision}:${objects[0].id}` : '';
+    if (nodeBinding !== this.nodeBinding) {
+      this.nodeBinding = nodeBinding;
+      d.objectNodeSegment = '0';
+      d.objectNodeHandle = 'anchor';
+    }
+    this.updateNodeDraft();
+  }
+  updateNodeDraft() {
+    const object = this.selected()[0],
+      d = this.draft;
+    if (this.ids.size !== 1 || !object?.viewPath) return;
+    try {
+      const p = pathPoint(object.viewPath, Number(d.objectNodeSegment), d.objectNodeHandle);
+      const geometry = this.geometry();
+      d.objectNodeX = format(p[0] * geometry.width);
+      d.objectNodeY = format(p[1] * geometry.height);
+    } catch {
+      /* A newly selected subpath can have no interactive closing handle. */
+    }
   }
   guardGesture(command, objects) {
     if (
@@ -258,10 +311,12 @@ export class PdfObjectWorkspace {
     const pdfMatrix = viewDeltaToPdf(matrix, this.geometry());
     return this.commit({ type: 'transform', matrix: pdfMatrix }, label, objects);
   }
-  copy(cut, { announce = true } = {}) {
+  async copy(cut, { announce = true } = {}) {
     const objects = this.requireSelection('copy');
     if (cut) this.requireSelection('delete');
-    this.clipboard = {
+    const binding = this.currentBinding(),
+      revision = this.revision;
+    const clip = {
       documentId: this.studio.document.id,
       sourceId: this.studio.page.pdfSourceId,
       page: this.studio.page.pdfPage,
@@ -269,47 +324,93 @@ export class PdfObjectWorkspace {
       geometry: this.geometry(),
       bounds: unionBounds(objects),
       cut,
+      count: objects.length,
+      title: this.studio.document.title || 'Untitled PDF',
     };
+    const result = await this.studio.processor.request('pdf-export-objects', {
+      bytes: new Uint8Array(await (await this.studio.assets.get(clip.sourceId)).arrayBuffer()),
+      page: clip.page,
+      targets: clip.targets,
+    });
+    if (this.currentBinding() !== binding || this.revision !== revision)
+      throw new Error('The source PDF changed while copying. Select the objects again.');
+    if (!(result.bytes instanceof Uint8Array) || !result.bytes.length)
+      throw new Error('The PDF object clipboard could not be created.');
+    // The clipboard owns its bytes independently of project assets or later source revisions.
+    clip.bytes = result.bytes.slice();
+    this.clipboard = clip;
+    if (cut) await this.commit({ type: 'delete' }, 'Cut PDF objects', objects);
     if (announce)
       this.studio.status = cut
-        ? 'Objects ready to move. Choose a page in this PDF and paste.'
-        : 'PDF objects copied. Paste on this or another page of the same PDF.';
+        ? 'Objects cut. Paste into any PDF; Undo restores the source objects.'
+        : 'PDF objects copied. Paste into this PDF or another document.';
     this.studio.publish();
   }
-  async paste() {
+  async paste({ inPlace = false } = {}) {
     const clip = this.clipboard;
     if (!clip || !this.snapshot(true).canPaste)
-      throw new Error('Copy objects from the current PDF revision before pasting.');
+      throw new Error('Copy PDF objects before pasting into an original PDF page.');
+    this.studio.tool = 'pdf-object';
+    this.studio.compare = false;
     const geometry = this.geometry();
     const viewMap = [
       clip.geometry.width / geometry.width,
       0,
       0,
       clip.geometry.height / geometry.height,
-      12 / geometry.width,
-      12 / geometry.height,
+      (inPlace ? 0 : 12) / geometry.width,
+      (inPlace ? 0 : 12) / geometry.height,
     ];
     const matrix = affine(multiply(geometry.viewToPdf, multiply(viewMap, clip.geometry.pdfToView)));
-    const result = await this.commitCommands(
-      [
-        {
-          type: 'edit_objects',
-          page: clip.page,
-          targets: clip.targets,
-          edit: {
-            type: 'copy_to_page',
-            page: this.studio.page.pdfPage,
-            matrix,
-            remove_original: clip.cut,
-          },
-        },
-      ],
-      clip.cut ? 'Move PDF objects to page' : 'Paste PDF objects',
+    const result = await this.editing.apply(
+      [],
+      inPlace ? 'Paste PDF objects in place' : 'Paste PDF objects',
+      {
+        clipboardBytes: clip.bytes,
+        clipboardMatrix: matrix,
+      },
     );
-    // A pasted selection belongs to the newly committed immutable source revision.
-    if (this.ids.size && this.selected().every((object) => object.capabilities?.copy))
-      this.copy(false, { announce: false });
-    else this.clipboard = null;
+    this.select((result.outcomes || []).flatMap((outcome) => outcome.object_ids || []));
+    if (this.clipboard === clip) this.clipboard = { ...clip, cut: false };
+    return result;
+  }
+  async editPath(type, command) {
+    const objects = this.requireSelection('edit_path');
+    if (objects.length !== 1 || !objects[0].path) throw new Error('Select one vector path.');
+    const object = objects[0],
+      d = this.draft;
+    const segment = command.segment ?? Number(d.objectNodeSegment);
+    const handle = command.handle || d.objectNodeHandle;
+    let path,
+      selected = segment;
+    if (type === 'pdf-object-node-move') {
+      const geometry = this.geometry();
+      if (command.objectRevision) {
+        this.guardGesture(command, objects);
+        if (!approximatelyEqual(command.fromPoint, pathPoint(object.viewPath, segment, handle)))
+          throw new Error('The path handle changed during the gesture. Try again.');
+      }
+      const view = command.point || [
+        number(d.objectNodeX, 'Node X') / geometry.width,
+        number(d.objectNodeY, 'Node Y') / geometry.height,
+      ];
+      path = movePathNode(object.path, segment, handle, point(geometry.viewToPdf, view), {
+        keepTangent: !!command.keepTangent,
+      });
+    } else if (type === 'pdf-object-node-insert') {
+      ({ path, segment: selected } = insertPathNode(object.path, segment, command.t ?? 0.5));
+    } else if (type === 'pdf-object-node-delete') {
+      ({ path, segment: selected } = deletePathNode(object.path, segment));
+    } else path = convertPathNode(object.path, segment, command.kind);
+    const result = await this.commit(
+      { type: 'replace_path', path },
+      'Edit PDF path nodes',
+      objects,
+    );
+    d.objectNodeSegment = String(selected);
+    d.objectNodeHandle = 'anchor';
+    this.updateNodeDraft();
+    this.studio.publish();
     return result;
   }
   async align(alignment) {
@@ -416,13 +517,70 @@ export class PdfObjectWorkspace {
         this.select([]);
         return;
       case 'pdf-object-copy':
-        this.copy(false);
-        return;
+        return this.copy(false);
       case 'pdf-object-cut':
-        this.copy(true);
-        return;
+        return this.copy(true);
       case 'pdf-object-paste':
         return this.paste();
+      case 'pdf-object-paste-in-place':
+        return this.paste({ inPlace: true });
+      case 'pdf-object-group':
+        return this.commit({ type: 'group' }, 'Group PDF objects');
+      case 'pdf-object-ungroup':
+        return this.commit({ type: 'ungroup' }, 'Ungroup PDF objects');
+      case 'pdf-object-promote-inline-image':
+        return this.commit({ type: 'promote_inline_image' }, 'Convert inline PDF image');
+      case 'pdf-object-path-mode':
+        if (!['nodes', 'object'].includes(command.value))
+          throw new Error('Choose an object editing mode.');
+        if (command.value === 'nodes') this.requireSelection('edit_path');
+        this.studio.tool = 'pdf-object';
+        this.studio.compare = false;
+        d.objectPathMode = command.value;
+        this.updateNodeDraft();
+        this.studio.publish();
+        return;
+      case 'pdf-object-node-select':
+        this.requireSelection('edit_path');
+        this.studio.tool = 'pdf-object';
+        this.studio.compare = false;
+        pathPoint(this.selected()[0].viewPath, command.segment, command.handle || 'anchor');
+        d.objectNodeSegment = String(command.segment);
+        d.objectNodeHandle = command.handle || 'anchor';
+        this.updateNodeDraft();
+        this.studio.publish();
+        return;
+      case 'pdf-object-node-move':
+      case 'pdf-object-node-insert':
+      case 'pdf-object-node-delete':
+      case 'pdf-object-node-convert':
+        return this.editPath(type, command);
+      case 'pdf-object-node-nudge': {
+        const objects = this.requireSelection('edit_path');
+        if (objects.length !== 1) throw new Error('Select one path to edit its nodes.');
+        const p = pathPoint(objects[0].viewPath, Number(d.objectNodeSegment), d.objectNodeHandle);
+        const geometry = this.geometry();
+        return this.editPath('pdf-object-node-move', {
+          point: [
+            p[0] + number(command.dx, 'Horizontal movement') / geometry.width,
+            p[1] + number(command.dy, 'Vertical movement') / geometry.height,
+          ],
+        });
+      }
+      case 'pdf-object-run-select':
+        return this.textDraft.select(command.index);
+      case 'pdf-object-run-add':
+        return this.textDraft.add();
+      case 'pdf-object-run-delete':
+        return this.textDraft.delete();
+      case 'pdf-object-run-apply':
+        return this.textDraft.applyRun();
+      case 'pdf-object-text-frame':
+        return this.commit(
+          { type: 'replace_text_frame', ...this.textDraft.value() },
+          'Reflow PDF text frame',
+          this.requireSelection('reflow_text'),
+        );
       case 'pdf-object-reset-font':
         this.editing.font = null;
         this.fontName = 'DejaVu Sans';

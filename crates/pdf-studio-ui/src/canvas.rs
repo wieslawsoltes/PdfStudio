@@ -36,6 +36,8 @@ use std::rc::Rc;
 
 #[path = "canvas_pages.rs"]
 mod page_view;
+#[path = "canvas_nodes.rs"]
+mod pdf_node_view;
 #[path = "canvas_objects.rs"]
 mod pdf_object_view;
 #[path = "canvas_scroll.rs"]
@@ -99,6 +101,7 @@ enum Gesture {
     },
     PdfObjects(pdf_object_view::Manipulation),
     PdfObjectTap(pdf_object_view::SelectionTap),
+    PdfNode(pdf_node_view::NodeManipulation),
 }
 
 struct CachedPage {
@@ -423,6 +426,11 @@ impl DocumentCanvas {
                 self.tool.borrow().as_str() == "pdf-object"
                     && can_edit
                     && tap.keeps_capture(&object_scene)
+            }
+            Gesture::PdfNode(node) => {
+                self.tool.borrow().as_str() == "pdf-object"
+                    && can_edit
+                    && node.keeps_capture(&object_scene, self.image_rect())
             }
             Gesture::MoveAnnotation { original, .. }
             | Gesture::ResizeAnnotation { original, .. } => {
@@ -1566,6 +1574,10 @@ impl InputElementImpl for DocumentCanvas {
                     tap.moved = true;
                 }
             }
+            Gesture::PdfNode(node) => {
+                let current = this.object_point(point).unwrap_or(normal);
+                node.update(current, event.key_modifiers().contains(KeyModifiers::SHIFT));
+            }
             Gesture::Drawing { kind, points } => {
                 let mut target = normal;
                 if event.key_modifiers().contains(KeyModifiers::SHIFT) && kind != "ink" {
@@ -1769,6 +1781,13 @@ impl InputElementImpl for DocumentCanvas {
                     && pdf_object_view::same_view(tap.view, this.image_rect())
                 {
                     crate::dispatch(tap.command());
+                }
+            }
+            Gesture::PdfNode(node) => {
+                if node.changed()
+                    && node.keeps_capture(&this.pdf_objects.borrow(), this.image_rect())
+                {
+                    crate::dispatch(node.command());
                 }
             }
             Gesture::None | Gesture::Pan { .. } | Gesture::NativeScroll => {}

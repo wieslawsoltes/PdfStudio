@@ -1182,14 +1182,9 @@ fn shading_uses_page_clip_fallback_without_shrinking_off_crop_object_geometry() 
     );
     let saved = load(&editor);
     assert_eq!(saved.get_object(shading).unwrap(), &shading_before);
-    assert_eq!(
-        saved
-            .get_object(content_id)
-            .unwrap()
-            .as_stream()
-            .unwrap()
-            .content,
-        source.as_bytes()
+    assert!(
+        !saved.objects.contains_key(&content_id),
+        "obsolete content is pruned from edited output"
     );
     assert_eq!(
         saved
@@ -1252,6 +1247,998 @@ fn replacement_text_render_mode_remains_integer_after_state_replay() {
             matches!(operation.operands.as_slice(), [Object::Integer(0)]),
             "{:?}",
             operation.operands
+        );
+    }
+}
+
+#[test]
+fn path_nodes_are_page_space_cubics_and_replace_preserves_owned_crop() {
+    let mut editor=open("q 2 0.5 0.25 1 20 30 cm 0 0 m 10 0 10 10 20 10 c 30 20 40 0 v 50 10 60 0 y h f Q q 30 0 0 20 200 200 cm /Im Do Q");
+    let original = editor.objects(0).unwrap();
+    let path = &original[0];
+    assert!(path.capabilities.edit_path);
+    let geometry = path.path.as_ref().unwrap();
+    assert_eq!(geometry.segments[0], PathSegment::Move { to: [20., 30.] });
+    assert!(matches!(geometry.segments[2], PathSegment::Cubic { .. }));
+    let cropped = apply(
+        &mut editor,
+        &[path.clone()],
+        ObjectEdit::Clip {
+            rect: [15., 25., 160., 80.],
+        },
+    );
+    let before = selected(&editor, &cropped)[0].clone();
+    let geometry = PathGeometry {
+        segments: vec![
+            PathSegment::Move { to: [40., 35.] },
+            PathSegment::Cubic {
+                control1: [65., 65.],
+                control2: [85., 40.],
+                to: [110., 60.],
+            },
+            PathSegment::Line { to: [100., 35.] },
+            PathSegment::Close,
+        ],
+        paint: PathPaint::FillEvenOdd,
+    };
+    let result = apply(
+        &mut editor,
+        &[before],
+        ObjectEdit::ReplacePath {
+            path: geometry.clone(),
+        },
+    );
+    let after = selected(&editor, &result);
+    assert_eq!(after.len(), 1);
+    let actual = after[0].path.as_ref().unwrap();
+    assert_eq!(actual.paint, PathPaint::FillEvenOdd);
+    assert_eq!(actual.segments.len(), geometry.segments.len());
+    if let PathSegment::Move { to } = actual.segments[0] {
+        near([to[0], to[1], 0., 0.], [40., 35., 0., 0.]);
+    } else {
+        panic!("expected move")
+    }
+    near(editor.objects(0).unwrap()[1].bounds, original[1].bounds);
+    let saved = load(&editor);
+    let ops = Content::decode_strict(&saved.get_page_content(saved.get_pages()[&1]))
+        .unwrap()
+        .operations;
+    assert!(ops.iter().any(|o| o.operator == "W"));
+    assert!(ops.iter().any(|o| o.operator == "f*"));
+    let reopened = PdfEditor::open(&editor.save().unwrap(), OpenOptions::default()).unwrap();
+    assert!(reopened.objects(0).unwrap()[0].capabilities.edit_path);
+}
+
+#[test]
+fn invalid_path_node_replacement_rolls_back() {
+    let mut editor = open("20 20 100 100 re f");
+    let original = editor.objects(0).unwrap();
+    let before = editor.save().unwrap();
+    for segments in [
+        vec![PathSegment::Line { to: [0., 0.] }],
+        vec![
+            PathSegment::Move { to: [0., 0.] },
+            PathSegment::Line { to: [f32::NAN, 1.] },
+        ],
+        vec![PathSegment::Move { to: [0., 0.] }; 10001],
+    ] {
+        assert!(editor
+            .apply(&[Command::EditObjects {
+                page: 0,
+                targets: vec![target(&original[0])],
+                edit: ObjectEdit::ReplacePath {
+                    path: PathGeometry {
+                        segments,
+                        paint: PathPaint::Stroke
+                    }
+                }
+            }])
+            .is_err());
+        assert_eq!(editor.save().unwrap(), before);
+    }
+}
+
+#[test]
+fn grouping_and_ungrouping_preserve_member_paints_and_frontmost_selected_order() {
+    let mut editor=open("1 0 0 rg 20 20 60 60 re f 0 1 0 rg 40 40 60 60 re f 0 0 1 rg 60 60 60 60 re f 0 0 0 rg 80 80 60 60 re f");
+    let before = editor.objects(0).unwrap();
+    let grouped = apply(
+        &mut editor,
+        &[before[0].clone(), before[2].clone()],
+        ObjectEdit::Group,
+    );
+    let inventory = editor.objects(0).unwrap();
+    let roots = inventory
+        .iter()
+        .filter(|o| o.depth == 0)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        roots.iter().map(|o| o.kind.as_str()).collect::<Vec<_>>(),
+        vec!["path", "form", "path"]
+    );
+    near(roots[0].bounds, before[1].bounds);
+    near(roots[2].bounds, before[3].bounds);
+    let group = selected(&editor, &grouped);
+    assert_eq!(group.len(), 1);
+    assert!(group[0].capabilities.ungroup);
+    let children = inventory
+        .iter()
+        .filter(|o| o.parent_id.as_deref() == Some(group[0].id.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(children.len(), 2);
+    near(children[0].bounds, before[0].bounds);
+    near(children[1].bounds, before[2].bounds);
+    let expanded = apply(&mut editor, &group, ObjectEdit::Ungroup);
+    let children = selected(&editor, &expanded);
+    assert_eq!(children.len(), 2);
+    assert!(children.iter().all(|o| o.kind == "path" && o.depth == 0));
+    let after = editor.objects(0).unwrap();
+    assert_eq!(after.len(), 4);
+    near(after[0].bounds, before[1].bounds);
+    near(after[1].bounds, before[0].bounds);
+    near(after[2].bounds, before[2].bounds);
+    near(after[3].bounds, before[3].bounds);
+    let moved = apply(
+        &mut editor,
+        &[children[0].clone()],
+        ObjectEdit::Transform {
+            matrix: [1., 0., 0., 1., 10., 15.],
+        },
+    );
+    assert_eq!(selected(&editor, &moved).len(), 1);
+    assert_eq!(
+        PdfEditor::open(&editor.save().unwrap(), OpenOptions::default())
+            .unwrap()
+            .objects(0)
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn ungroup_shared_form_remaps_local_fonts_without_changing_other_occurrences() {
+    let (input,_,form_id)=fixture("BT /F1 20 Tf 1 0 0 1 20 300 Tm (MMMM) Tj ET q 1 0 0 1 100 100 cm /Group Do Q q 1 0 0 1 300 100 cm /Group Do Q");
+    let mut doc = Document::load_mem(&input).unwrap();
+    let font=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Courier","Encoding"=>"WinAnsiEncoding"});
+    let form = doc
+        .get_object_mut(form_id)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap();
+    form.content = b"BT /F1 20 Tf 1 0 0 1 10 20 Tm (MMMM) Tj ET".to_vec();
+    form.dict.set("Length", form.content.len() as i64);
+    form.dict
+        .set("Resources", dictionary! {"Font"=>dictionary!{"F1"=>font}});
+    let original_stream = form.content.clone();
+    let mut editor = PdfEditor::open(&bytes(&mut doc), OpenOptions::default()).unwrap();
+    let before = editor.objects(0).unwrap();
+    let group = before.iter().find(|o| o.kind == "form").unwrap();
+    let source_child = before
+        .iter()
+        .find(|o| o.parent_id.as_deref() == Some(group.id.as_str()))
+        .unwrap();
+    let result = apply(&mut editor, &[group.clone()], ObjectEdit::Ungroup);
+    let expanded = selected(&editor, &result);
+    assert_eq!(expanded.len(), 1);
+    assert_eq!(expanded[0].kind, "text");
+    near(expanded[0].bounds, source_child.bounds);
+    let after = editor.objects(0).unwrap();
+    near(after[0].bounds, before[0].bounds);
+    assert_eq!(after.iter().filter(|o| o.kind == "form").count(), 1);
+    assert_eq!(
+        load(&editor)
+            .get_object(form_id)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content,
+        original_stream
+    );
+}
+
+#[test]
+fn ungroup_refuses_transparency_group_without_changing_bytes() {
+    let (input, _, form_id) = fixture("/Group Do");
+    let mut doc = Document::load_mem(&input).unwrap();
+    doc.get_object_mut(form_id)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap()
+        .dict
+        .set("Group", dictionary! {"S"=>"Transparency","I"=>true});
+    let input = bytes(&mut doc);
+    let mut editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
+    let group = editor.objects(0).unwrap()[0].clone();
+    assert!(!group.capabilities.ungroup);
+    assert!(group.capabilities.transform);
+    assert!(editor
+        .apply(&[Command::EditObjects {
+            page: 0,
+            targets: vec![target(&group)],
+            edit: ObjectEdit::Ungroup
+        }])
+        .is_err());
+    assert_eq!(editor.save().unwrap(), input);
+}
+
+#[test]
+fn raw_inline_image_promotes_to_xobject_without_losing_pixels_or_geometry() {
+    let mut editor = open("q 40 0 0 30 20 50 cm BI /W 1 /H 1 /BPC 8 /CS /RGB ID abc\nEI Q");
+    let original = editor.objects(0).unwrap();
+    assert!(original[0].capabilities.promote_inline_image);
+    let result = apply(&mut editor, &original, ObjectEdit::PromoteInlineImage);
+    let after = selected(&editor, &result);
+    assert_eq!(after.len(), 1);
+    near(after[0].bounds, original[0].bounds);
+    assert!(after[0].resource_name.is_some());
+    assert!(!after[0].capabilities.promote_inline_image);
+    let saved = load(&editor);
+    let image = saved
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .find(|s| {
+            s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+                && s.content == b"abc"
+        })
+        .unwrap();
+    assert_eq!(
+        image.dict.get(b"ColorSpace").unwrap().as_name().unwrap(),
+        b"DeviceRGB"
+    );
+    assert_eq!(image.dict.get(b"Width").unwrap().as_i64().unwrap(), 1);
+    let replaced = editor
+        .replace_object_rgba(0, &target(&after[0]), 1, 1, &[0, 255, 0, 128])
+        .unwrap();
+    near(selected(&editor, &replaced)[0].bounds, original[0].bounds);
+}
+
+#[test]
+fn portable_clipboard_imports_resources_into_unrelated_pdf_and_survives_reopening() {
+    let source = open(
+        "BT /F1 20 Tf 1 0 0 1 20 300 Tm (Do not copy this) Tj ET q 60 0 0 40 100 150 cm /Im Do Q",
+    );
+    let original_bytes = source.save().unwrap();
+    let image = source
+        .objects(0)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.kind == "image")
+        .unwrap();
+    let payload = source.export_objects(0, &[target(&image)]).unwrap();
+    assert_eq!(source.save().unwrap(), original_bytes);
+    let parsed = Document::load_mem(&payload).unwrap();
+    assert_eq!(parsed.get_pages().len(), 1);
+    assert!(!parsed.catalog().unwrap().has(b"VendorData"));
+    assert!(!parsed.extract_text(&[1]).unwrap().contains("Do not copy"));
+    let mut destination = open(
+        "BT /F1 30 Tf 1 0 0 1 20 600 Tm (Keep destination) Tj ET q 20 0 0 20 300 100 cm /Im Do Q",
+    );
+    let before = destination.objects(0).unwrap();
+    let result = destination
+        .import_objects(0, &payload, [1., 0., 0., 1., 40., 25.])
+        .unwrap();
+    let imported = selected(&destination, &result);
+    assert_eq!(imported.len(), 1);
+    near(imported[0].bounds, [140., 175., 200., 215.]);
+    let after = destination.objects(0).unwrap();
+    near(after[0].bounds, before[0].bounds);
+    near(after[1].bounds, before[1].bounds);
+    assert_eq!(after.iter().filter(|o| o.kind == "image").count(), 2);
+    let save = destination.save().unwrap();
+    let reopened = PdfEditor::open(&save, OpenOptions::default()).unwrap();
+    assert!(reopened
+        .objects(0)
+        .unwrap()
+        .iter()
+        .any(|o| result.object_ids.contains(&o.id)));
+    let second = destination
+        .import_objects(0, &payload, [1., 0., 0., 1., 100., 0.])
+        .unwrap();
+    assert_ne!(second.object_ids, result.object_ids);
+}
+
+#[test]
+fn portable_clipboard_rejects_active_resource_closures_and_invalid_import_atomically() {
+    let (input, _, _) = fixture("20 20 100 100 re f");
+    let mut doc = Document::load_mem(&input).unwrap();
+    let page = doc.get_pages()[&1];
+    let resources = doc
+        .get_dictionary(page)
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let action = doc.add_object(
+        dictionary! {"S"=>"JavaScript","JS"=>Object::string_literal("app.alert('unsafe')")},
+    );
+    doc.get_dictionary_mut(resources)
+        .unwrap()
+        .set("Properties", dictionary! {"Private"=>action});
+    let input = bytes(&mut doc);
+    let source = PdfEditor::open(&input, OpenOptions::default()).unwrap();
+    let object = source.objects(0).unwrap()[0].clone();
+    assert!(source.export_objects(0, &[target(&object)]).is_err());
+    assert_eq!(source.save().unwrap(), input);
+    let mut destination = open("20 20 40 40 re f");
+    let before = destination.save().unwrap();
+    assert!(destination
+        .import_objects(0, &input, [1., 0., 0., 1., 0., 0.])
+        .is_err());
+    assert_eq!(destination.save().unwrap(), before);
+    assert!(destination
+        .import_objects(0, b"%PDF broken", [1., 0., 0., 1., 0., 0.])
+        .is_err());
+    assert_eq!(destination.save().unwrap(), before);
+}
+
+#[test]
+fn dirty_save_prunes_unreachable_objects_but_keeps_unknown_referenced_data() {
+    let (input, _, _) = fixture("20 20 100 100 re f");
+    let mut doc = Document::load_mem(&input).unwrap();
+    let orphan = doc.add_object(Stream::new(
+        Dictionary::new(),
+        b"unreferenced prior content".to_vec(),
+    ));
+    let retained = doc.add_object(Stream::new(
+        Dictionary::new(),
+        b"referenced vendor payload".to_vec(),
+    ));
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    doc.get_dictionary_mut(root)
+        .unwrap()
+        .set("VendorPayload", retained);
+    let input = bytes(&mut doc);
+    let mut editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
+    assert_eq!(editor.save().unwrap(), input);
+    let objects = editor.objects(0).unwrap();
+    apply(
+        &mut editor,
+        &objects,
+        ObjectEdit::Transform {
+            matrix: [1., 0., 0., 1., 10., 20.],
+        },
+    );
+    let saved = load(&editor);
+    assert!(!saved.objects.contains_key(&orphan));
+    assert_eq!(
+        saved
+            .get_object(retained)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content,
+        b"referenced vendor payload"
+    );
+    let objects = editor.objects(0).unwrap();
+    apply(
+        &mut editor,
+        &objects,
+        ObjectEdit::Transform {
+            matrix: [1., 0., 0., 1., 5., 5.],
+        },
+    );
+    assert_eq!(editor.objects(0).unwrap().len(), 1);
+}
+
+#[test]
+fn logical_styled_frames_reflow_after_transforms_reopen_and_portable_import() {
+    let mut source = open("BT /F1 20 Tf 1 0 0 1 20 700 Tm (Unchanged) Tj ET");
+    source
+        .set_default_font(include_bytes!(
+            "../../pdf-studio-document/assets/DejaVuSans.ttf"
+        ))
+        .unwrap();
+    let frame = TextFrame {
+        rect: [40., 450., 260., 600.],
+        runs: vec![
+            RichTextRun {
+                text: "Styled Greek αβ ".into(),
+                size: 20.,
+                color: [0.2, 0.3, 0.7],
+                underline: true,
+                ..Default::default()
+            },
+            RichTextRun {
+                text: "second smaller run".into(),
+                size: 14.,
+                color: [0.7, 0.2, 0.1],
+                ..Default::default()
+            },
+        ],
+        alignment: TextAlignment::Start,
+        direction: TextDirection::Auto,
+        writing_mode: WritingMode::Horizontal,
+        line_spacing: 1.2,
+        paragraph_spacing: 0.,
+        overflow: TextOverflow::Error,
+    };
+    let before = source.objects(0).unwrap();
+    let result = source
+        .apply(&[Command::AddTextFrame {
+            page: 0,
+            frame: frame.clone(),
+        }])
+        .unwrap()
+        .remove(0);
+    let added = selected(&source, &result);
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].kind, "text");
+    near(added[0].bounds, frame.rect);
+    assert_eq!(added[0].text_runs.len(), 2);
+    assert!(added[0].text_frame.as_ref().unwrap().runs.iter().all(|r| r
+        .font
+        .as_deref()
+        .is_some_and(|f| f.starts_with("embedded:"))));
+    let matrix = [0.8660254, 0.5, -0.5, 0.8660254, 450., -60.];
+    let moved = apply(&mut source, &added, ObjectEdit::Transform { matrix });
+    let moved = selected(&source, &moved);
+    assert_eq!(moved.len(), 1);
+    for (a, e) in moved[0].text_frame_matrix.unwrap().iter().zip(matrix) {
+        assert!((*a - e).abs() < 0.01);
+    }
+    near(moved[0].text_frame.as_ref().unwrap().rect, frame.rect);
+    let mut source = PdfEditor::open(&source.save().unwrap(), OpenOptions::default()).unwrap();
+    let object = source
+        .objects(0)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.text_frame.is_some())
+        .unwrap();
+    let mut updated = object.text_frame.clone().unwrap();
+    updated.runs[0].text = "Updated Greek αβ ".into();
+    let changed = apply(
+        &mut source,
+        &[object.clone()],
+        ObjectEdit::ReplaceTextFrame {
+            frame: updated.clone(),
+            matrix: object.text_frame_matrix,
+        },
+    );
+    let changed = selected(&source, &changed);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        changed[0].text.as_deref(),
+        Some("Updated Greek αβ second smaller run")
+    );
+    near(source.objects(0).unwrap()[0].bounds, before[0].bounds);
+    let snapshot = source.save().unwrap();
+    let clipboard = source.export_objects(0, &[target(&changed[0])]).unwrap();
+    assert_eq!(source.save().unwrap(), snapshot);
+    let mut target_doc = open("20 20 50 50 re f");
+    let imported = target_doc
+        .import_objects(0, &clipboard, [1., 0., 0., 1., -100., -50.])
+        .unwrap();
+    assert_eq!(imported.object_ids.len(), 1);
+    let imported = target_doc
+        .objects(0)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.text_frame.is_some())
+        .unwrap();
+    assert_eq!(imported.text_runs.len(), 2);
+    assert_eq!(
+        imported.text_frame.as_ref().unwrap().runs[0].color,
+        frame.runs[0].color
+    );
+    let mut imported_frame = imported.text_frame.clone().unwrap();
+    imported_frame.runs[1].text = "edited after import".into();
+    let result = apply(
+        &mut target_doc,
+        &[imported.clone()],
+        ObjectEdit::ReplaceTextFrame {
+            frame: imported_frame,
+            matrix: imported.text_frame_matrix,
+        },
+    );
+    assert_eq!(selected(&target_doc, &result).len(), 1);
+    let reopened = PdfEditor::open(&target_doc.save().unwrap(), OpenOptions::default()).unwrap();
+    let frames = reopened
+        .objects(0)
+        .unwrap()
+        .into_iter()
+        .filter(|o| o.text_frame.is_some())
+        .collect::<Vec<_>>();
+    assert_eq!(frames.len(), 1);
+    assert!(frames[0]
+        .text
+        .as_ref()
+        .unwrap()
+        .contains("edited after import"));
+    let parsed = load(&target_doc);
+    // lopdf's page extractor does not descend into Form XObjects. Inspect every
+    // actual invoked Form with its own Resources as a synthetic page, retaining
+    // the ToUnicode/glyph program assertion independently of our frame metadata.
+    fn extract_forms(doc: &Document, page: ObjectId, depth: usize) -> String {
+        assert!(depth <= 32);
+        let mut result = doc.extract_text(&[1]).unwrap();
+        let page_dict = doc.get_dictionary(page).unwrap();
+        let resources = match page_dict.get(b"Resources").unwrap() {
+            Object::Reference(id) => doc.get_dictionary(*id).unwrap(),
+            Object::Dictionary(dict) => dict,
+            _ => panic!("invalid fixture resources"),
+        };
+        let objects = match resources.get(b"XObject") {
+            Ok(Object::Reference(id)) => doc.get_dictionary(*id).unwrap(),
+            Ok(Object::Dictionary(dict)) => dict,
+            _ => return result,
+        };
+        let content = Content::decode(&doc.get_page_content(page)).unwrap();
+        for draw in content.operations.iter().filter(|op| op.operator == "Do") {
+            let object = objects.get(draw.operands[0].as_name().unwrap()).unwrap();
+            let Object::Reference(id) = object else {
+                continue;
+            };
+            let form = doc.get_object(*id).unwrap().as_stream().unwrap();
+            if form.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Form") {
+                continue;
+            }
+            let mut nested = doc.clone();
+            let dict = nested.get_dictionary_mut(page).unwrap();
+            dict.set("Contents", *id);
+            if let Ok(value) = form.dict.get(b"Resources") {
+                dict.set("Resources", value.clone());
+            }
+            result.push_str(&extract_forms(&nested, page, depth + 1));
+        }
+        result
+    }
+    let page = *parsed.get_pages().get(&1).unwrap();
+    let text = extract_forms(&parsed, page, 0);
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        normalized.contains("edited after import"),
+        "Extracted text: {text:?}"
+    );
+    if let Ok(path) = std::env::var("PDF_STUDIO_FRAME_TEST_OUTPUT") {
+        std::fs::write(path, target_doc.save().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn source_vertical_w2_arrays_ranges_and_leading_tj_have_correct_page_geometry() {
+    let input = fixture("BT /F1 20 Tf 150 Tz 2 Tc 1 0 0 1 100 700 Tm [200 <0001> -100 <00020003>] TJ ET 10 10 20 20 re f").0;
+    let mut document = Document::load_mem(&input).unwrap();
+    let unicode = document.add_object(Stream::new(Dictionary::new(), b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 3 beginbfchar <0001> <0041> <0002> <0042> <0003> <0043> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end".to_vec()));
+    let descendant = document.add_object(dictionary! {
+        "Type"=>"Font","Subtype"=>"CIDFontType2","BaseFont"=>"VerticalFixture",
+        "CIDSystemInfo"=>dictionary!{"Registry"=>Object::string_literal("Adobe"),"Ordering"=>Object::string_literal("Identity"),"Supplement"=>0},
+        "DW"=>1000,"W"=>vec![1.into(),Object::Array(vec![600.into(),700.into(),800.into()])],
+        "DW2"=>vec![880.into(),(-1000).into()],
+        "W2"=>vec![1.into(),Object::Array(vec![(-900).into(),300.into(),850.into()]),2.into(),3.into(),(-1100).into(),400.into(),900.into()]
+    });
+    let font_id = document
+        .objects
+        .iter()
+        .find_map(|(id, value)| {
+            value
+                .as_dict()
+                .ok()
+                .filter(|dict| {
+                    dict.get(b"BaseFont").and_then(Object::as_name).ok() == Some(b"Helvetica")
+                })
+                .map(|_| *id)
+        })
+        .unwrap();
+    document.objects.insert(font_id, dictionary!{"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>"VerticalFixture","Encoding"=>"Identity-V","DescendantFonts"=>vec![Object::Reference(descendant)],"ToUnicode"=>unicode}.into());
+    let mut editor = PdfEditor::open(&bytes(&mut document), OpenOptions::default()).unwrap();
+    let objects = editor.objects(0).unwrap();
+    assert_eq!(objects[0].text.as_deref(), Some("ABC"));
+    assert!(objects[0].capabilities.transform);
+    assert!(objects[0].capabilities.reflow_text);
+    // Vertical TJ uses the font size, not the 150% horizontal scaling. W2
+    // origin offsets affect x/y bounds; its displacement controls later glyphs.
+    near(objects[0].bounds, [88., 639., 112., 699.]);
+    let moved = apply(
+        &mut editor,
+        &[objects[0].clone()],
+        ObjectEdit::Transform {
+            matrix: [1., 0., 0., 1., 7., -11.],
+        },
+    );
+    near(selected(&editor, &moved)[0].bounds, [95., 628., 119., 688.]);
+    near(editor.objects(0).unwrap()[1].bounds, objects[1].bounds);
+    let reopened = PdfEditor::open(&editor.save().unwrap(), OpenOptions::default()).unwrap();
+    near(
+        reopened.objects(0).unwrap()[0].bounds,
+        [95., 628., 119., 688.],
+    );
+    assert_eq!(reopened.objects(0).unwrap()[0].text.as_deref(), Some("ABC"));
+}
+
+#[test]
+fn frame_replacement_returns_font_style_match_warnings_to_the_host() {
+    let mut editor = open("BT /F1 12 Tf 1 0 0 1 20 700 Tm (Original) Tj ET");
+    let selected = editor.objects(0).unwrap();
+    let frame: TextFrame = serde_json::from_value(serde_json::json!({
+        "rect": [20, 600, 400, 720],
+        "runs": [{"text":"Uses the requested actual face", "font":"standard:Helvetica", "weight":900}]
+    })).unwrap();
+    let outcome = apply(
+        &mut editor,
+        &selected,
+        ObjectEdit::ReplaceTextFrame {
+            frame,
+            matrix: None,
+        },
+    );
+    assert!(
+        outcome.warnings.iter().any(
+            |warning| warning.contains("Requested weight 900") && warning.contains("Helvetica")
+        ),
+        "{:?}",
+        outcome.warnings
+    );
+    assert!(editor
+        .inspect()
+        .unwrap()
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("Requested weight 900")));
+    let reopened = PdfEditor::open(&editor.save().unwrap(), OpenOptions::default()).unwrap();
+    assert_eq!(
+        reopened.objects(0).unwrap()[0].text.as_deref(),
+        Some("Uses the requested actual face")
+    );
+}
+
+fn calibrated_rgb(gamma: f32) -> Object {
+    Object::Array(vec![
+        Object::Name(b"CalRGB".to_vec()),
+        Object::Dictionary(dictionary! {
+            "WhitePoint"=>vec![1.into(),1.into(),1.into()],
+            "Gamma"=>vec![Object::Real(gamma),Object::Real(gamma),Object::Real(gamma)]
+        }),
+    ])
+}
+
+fn scoped_colors(
+    parent_default: Option<Object>,
+    child_default: Option<Object>,
+    named: bool,
+) -> (Document, ObjectId, ObjectId) {
+    let mut doc = Document::with_version("1.7");
+    let pages = doc.new_object_id();
+    let resource_space = if named {
+        calibrated_rgb(3.)
+    } else {
+        Object::Name(b"DeviceRGB".to_vec())
+    };
+    let image=doc.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Image","Width"=>1,"Height"=>1,"BitsPerComponent"=>8,"ColorSpace"=>resource_space.clone()},vec![64,128,191]));
+    let shading=doc.add_object(dictionary!{"ShadingType"=>2,"ColorSpace"=>resource_space,"Coords"=>vec![0.into(),0.into(),150.into(),0.into()],"Function"=>dictionary!{"FunctionType"=>2,"Domain"=>vec![0.into(),1.into()],"C0"=>vec![0.into(),0.into(),0.into()],"C1"=>vec![1.into(),1.into(),1.into()],"N"=>1},"Extend"=>vec![true.into(),true.into()]});
+    let mut child_colors = Dictionary::new();
+    if let Some(space) = child_default {
+        child_colors.set("DefaultRGB", space);
+    }
+    if named {
+        child_colors.set("CustomRGB", calibrated_rgb(3.));
+    }
+    let paint = if named {
+        "/CustomRGB cs 0.25 0.5 0.75 sc"
+    } else {
+        "0.25 0.5 0.75 rg"
+    };
+    let child=doc.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),150.into(),100.into()],"Resources"=>dictionary!{"ColorSpace"=>child_colors,"XObject"=>dictionary!{"Image"=>image},"Shading"=>dictionary!{"Shade"=>shading}}},format!("q {paint} 10 10 80 80 re f Q q 20 0 0 20 100 10 cm /Image Do Q q 100 40 30 40 re W n /Shade sh Q").into_bytes()));
+    let mut parent_colors = Dictionary::new();
+    if let Some(space) = parent_default {
+        parent_colors.set("DefaultRGB", space);
+    }
+    let stream = doc.add_object(Stream::new(Dictionary::new(), b"/Form Do".to_vec()));
+    let page=doc.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),200.into(),150.into()],"Resources"=>dictionary!{"ColorSpace"=>parent_colors,"XObject"=>dictionary!{"Form"=>child}},"Contents"=>stream});
+    doc.objects.insert(
+        pages,
+        dictionary! {"Type"=>"Pages","Kids"=>vec![Object::Reference(page)],"Count"=>1}.into(),
+    );
+    let root = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+    doc.trailer.set("Root", root);
+    (doc, page, child)
+}
+
+fn retain_color_artifacts(name: &str, before: &[u8], after: &[u8]) {
+    if let Ok(directory) = std::env::var("PDF_STUDIO_COLOR_TEST_ARTIFACT_DIR") {
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            std::path::Path::new(&directory).join(format!("{name}-before.pdf")),
+            before,
+        )
+        .unwrap();
+        std::fs::write(
+            std::path::Path::new(&directory).join(format!("{name}-after.pdf")),
+            after,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn incompatible_default_color_scope_is_capability_gated_and_rejected_atomically() {
+    for parent in [None, Some(calibrated_rgb(1.))] {
+        let (mut document, _, _) = scoped_colors(parent, Some(calibrated_rgb(3.)), false);
+        let original = bytes(&mut document);
+        let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+        let form = editor
+            .objects(0)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.depth == 0)
+            .unwrap();
+        assert!(form.capabilities.transform);
+        assert!(!form.capabilities.ungroup);
+        assert!(form
+            .unsupported_reason
+            .as_ref()
+            .unwrap()
+            .contains("default-color scope"));
+        let error = editor
+            .apply(&[Command::EditObjects {
+                page: 0,
+                targets: vec![target(&form)],
+                edit: ObjectEdit::Ungroup,
+            }])
+            .unwrap_err();
+        assert!(error.to_string().contains("default-color scope"));
+        assert_eq!(editor.save().unwrap(), original);
+        retain_color_artifacts("default-conflict", &original, &editor.save().unwrap());
+    }
+}
+
+#[test]
+fn identical_inherited_and_identity_default_color_scopes_can_ungroup() {
+    for (name, parent, child) in [
+        (
+            "default-same",
+            Some(calibrated_rgb(3.)),
+            Some(calibrated_rgb(3.)),
+        ),
+        ("default-inherited", Some(calibrated_rgb(3.)), None),
+        (
+            "default-identity",
+            None,
+            Some(Object::Name(b"DeviceRGB".to_vec())),
+        ),
+    ] {
+        let (mut document, _, _) = scoped_colors(parent, child, false);
+        let original = bytes(&mut document);
+        let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+        let form = editor
+            .objects(0)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.depth == 0)
+            .unwrap();
+        assert!(
+            form.capabilities.ungroup,
+            "{name}: {:?}",
+            form.unsupported_reason
+        );
+        let outcome = apply(&mut editor, &[form], ObjectEdit::Ungroup);
+        assert_eq!(outcome.object_ids.len(), 3);
+        assert!(editor.objects(0).unwrap().iter().all(|o| o.depth == 0));
+        let saved = editor.save().unwrap();
+        retain_color_artifacts(name, &original, &saved);
+        let reopened = PdfEditor::open(&saved, OpenOptions::default()).unwrap();
+        assert_eq!(reopened.objects(0).unwrap().len(), 3);
+    }
+}
+
+#[test]
+fn grouping_keeps_reserved_default_color_names_and_can_ungroup_again() {
+    let (mut document, page, _) = scoped_colors(Some(calibrated_rgb(3.)), None, false);
+    let stream = document.add_object(Stream::new(
+        Dictionary::new(),
+        b"0.25 0.5 0.75 rg 10 10 80 80 re f 0.75 0.25 0.5 rg 110 10 60 80 re f".to_vec(),
+    ));
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Contents", stream);
+    let original = bytes(&mut document);
+    let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+    let selected_objects = editor.objects(0).unwrap();
+    let outcome = apply(&mut editor, &selected_objects, ObjectEdit::Group);
+    let group = selected(&editor, &outcome);
+    assert_eq!(group.len(), 1);
+    assert!(group[0].capabilities.ungroup);
+    retain_color_artifacts("default-group", &original, &editor.save().unwrap());
+    let parsed = load(&editor);
+    let found = parsed
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form"))
+        .any(|s| {
+            s.dict
+                .get(b"Resources")
+                .and_then(Object::as_dict)
+                .ok()
+                .and_then(|r| r.get(b"ColorSpace").ok())
+                .and_then(|c| c.as_dict().ok())
+                .is_some_and(|c| c.get(b"DefaultRGB").ok() == Some(&calibrated_rgb(3.)))
+        });
+    assert!(found);
+    apply(&mut editor, &group, ObjectEdit::Ungroup);
+    assert_eq!(
+        editor
+            .objects(0)
+            .unwrap()
+            .iter()
+            .filter(|o| o.kind == "path")
+            .count(),
+        2
+    );
+    retain_color_artifacts("default-group-ungroup", &original, &editor.save().unwrap());
+}
+
+#[test]
+fn named_color_spaces_remain_scoped_alongside_images_and_shadings_after_ungroup() {
+    for conflict in [false, true] {
+        let (mut document, page, _) = scoped_colors(None, None, true);
+        if conflict {
+            let resources = document
+                .get_dictionary_mut(page)
+                .unwrap()
+                .get_mut(b"Resources")
+                .unwrap()
+                .as_dict_mut()
+                .unwrap();
+            resources.set("ColorSpace", dictionary! {"CustomRGB"=>calibrated_rgb(1.)});
+        }
+        let original = bytes(&mut document);
+        let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+        let form = editor
+            .objects(0)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.depth == 0)
+            .unwrap();
+        assert_eq!(form.capabilities.ungroup, !conflict);
+        if conflict {
+            let error = editor
+                .apply(&[Command::EditObjects {
+                    page: 0,
+                    targets: vec![target(&form)],
+                    edit: ObjectEdit::Ungroup,
+                }])
+                .unwrap_err();
+            assert!(error.to_string().contains("named color-space scope"));
+            assert_eq!(editor.save().unwrap(), original);
+        } else {
+            apply(&mut editor, &[form], ObjectEdit::Ungroup);
+            let saved = editor.save().unwrap();
+            retain_color_artifacts("named-colors", &original, &saved);
+            let parsed = load(&editor);
+            let resources = parsed
+                .get_dictionary(page)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap()
+                .as_dict()
+                .unwrap();
+            assert_eq!(
+                resources
+                    .get(b"ColorSpace")
+                    .unwrap()
+                    .as_dict()
+                    .unwrap()
+                    .get(b"CustomRGB")
+                    .unwrap(),
+                &calibrated_rgb(3.)
+            );
+            let image = parsed
+                .objects
+                .values()
+                .filter_map(|v| v.as_stream().ok())
+                .find(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image"))
+                .unwrap();
+            assert_eq!(image.dict.get(b"ColorSpace").unwrap(), &calibrated_rgb(3.));
+        }
+    }
+}
+
+#[test]
+fn nested_inherited_default_color_scope_remains_compatible_after_copy_on_write() {
+    let (mut document, page, inner) =
+        scoped_colors(Some(calibrated_rgb(3.)), Some(calibrated_rgb(3.)), false);
+    let outer=document.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>vec![0.into(),0.into(),150.into(),100.into()],"Resources"=>dictionary!{"ColorSpace"=>Dictionary::new(),"XObject"=>dictionary!{"Inner"=>inner}}},b"/Inner Do".to_vec()));
+    document
+        .get_dictionary_mut(page)
+        .unwrap()
+        .get_mut(b"Resources")
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("XObject", dictionary! {"Form"=>outer});
+    let original = bytes(&mut document);
+    let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+    let selected_form = editor
+        .objects(0)
+        .unwrap()
+        .into_iter()
+        .find(|o| o.kind == "form" && o.depth == 1)
+        .unwrap();
+    assert!(
+        selected_form.capabilities.ungroup,
+        "{:?}",
+        selected_form.unsupported_reason
+    );
+    apply(&mut editor, &[selected_form], ObjectEdit::Ungroup);
+    let saved = editor.save().unwrap();
+    retain_color_artifacts("default-nested", &original, &saved);
+    let reopened = PdfEditor::open(&saved, OpenOptions::default()).unwrap();
+    assert_eq!(
+        reopened
+            .objects(0)
+            .unwrap()
+            .iter()
+            .filter(|o| o.kind == "form")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn grouping_different_owners_keeps_each_effective_default_color_scope() {
+    for (name, parent_default) in [
+        ("default-mixed", None),
+        ("default-mixed-inherited", Some(calibrated_rgb(3.))),
+    ] {
+        let (mut document, page, first) =
+            scoped_colors(parent_default, Some(calibrated_rgb(3.)), false);
+        let mut second = document
+            .get_object(first)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .clone();
+        second
+            .dict
+            .get_mut(b"Resources")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("ColorSpace", Dictionary::new());
+        let second = document.add_object(second);
+        let content = document.add_object(Stream::new(
+            Dictionary::new(),
+            b"/Form Do q 1 0 0 1 170 0 cm /Other Do Q".to_vec(),
+        ));
+        let page_dict = document.get_dictionary_mut(page).unwrap();
+        page_dict.set("MediaBox", vec![0.into(), 0.into(), 400.into(), 150.into()]);
+        page_dict.set("Contents", content);
+        page_dict
+            .get_mut(b"Resources")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("XObject", dictionary! {"Form"=>first,"Other"=>second});
+        let original = bytes(&mut document);
+        let mut editor = PdfEditor::open(&original, OpenOptions::default()).unwrap();
+        let paths = editor
+            .objects(0)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.depth == 1 && o.kind == "path")
+            .collect::<Vec<_>>();
+        assert_eq!(paths.len(), 2);
+        let outcome = apply(&mut editor, &paths, ObjectEdit::Group);
+        assert_eq!(outcome.object_ids.len(), 1);
+        assert!(outcome
+            .warnings
+            .iter()
+            .any(|w| w.contains("front of the page")));
+        let saved = editor.save().unwrap();
+        retain_color_artifacts(name, &original, &saved);
+        let reopened = PdfEditor::open(&saved, OpenOptions::default()).unwrap();
+        assert_eq!(
+            reopened
+                .objects(0)
+                .unwrap()
+                .iter()
+                .filter(|o| o.kind == "path")
+                .count(),
+            2
         );
     }
 }

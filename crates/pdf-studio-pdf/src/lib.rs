@@ -4,16 +4,28 @@
 //! Edited saves retain the original object graph and perform a full PDF rewrite;
 //! they are not incremental signature-preserving updates or secure redaction.
 mod annotations;
+mod clipboard;
+mod text_cmap;
+mod text_layout;
+pub use font::PdfFontInfo;
+pub use text_cmap::{CMapRegistry, PdfCMap, PdfCharacterCode};
+pub use text_layout::{
+    RichTextRun, TextAlignment, TextDirection, TextFrame, TextGlyph, TextLayout, TextLine,
+    TextOverflow, WritingMode,
+};
 mod content;
 mod error;
 mod font;
 mod forms;
+mod layers;
 mod model;
 mod objects;
 mod outlines;
 mod pages;
 mod standard_metrics;
 mod util;
+mod vector;
+pub use vector::{PathGeometry, PathPaint, PathSegment};
 
 pub use error::{PdfError, Result};
 use lopdf::{Document, LoadOptions, Object};
@@ -21,6 +33,7 @@ pub use model::*;
 
 pub struct PdfEditor {
     original: Vec<u8>,
+    accepted_source_bytes: usize,
     document: Document,
     options: OpenOptions,
     fonts: font::FontState,
@@ -74,6 +87,7 @@ impl PdfEditor {
         }
         Ok(Self {
             original: bytes.to_vec(),
+            accepted_source_bytes: bytes.len(),
             document,
             options,
             fonts: Default::default(),
@@ -133,6 +147,7 @@ impl PdfEditor {
             &self.document,
             pages::at(&self.document, page, self.options.max_pages)?,
             self.options.max_stream_bytes,
+            &self.fonts.cmaps,
         )
     }
 
@@ -159,7 +174,76 @@ impl PdfEditor {
             &self.document,
             pages::at(&self.document, page, self.options.max_pages)?,
             self.options.max_stream_bytes,
+            &self.fonts.cmaps,
         )
+    }
+    pub fn register_font(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.fonts.register(name, bytes)
+    }
+    pub fn register_cmap(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.fonts.cmaps.register(name, bytes)
+    }
+    pub fn required_cmaps(&self) -> Result<Vec<String>> {
+        self.fonts.cmaps.required(&self.document)
+    }
+    pub fn fonts(&self) -> Result<Vec<PdfFontInfo>> {
+        font::inventory(&self.document, &self.fonts)
+    }
+    pub fn layout_text(&self, frame: &TextFrame) -> Result<TextLayout> {
+        text_layout::layout(
+            &self.document,
+            &self.fonts,
+            frame,
+            self.options.max_stream_bytes,
+        )
+    }
+    pub fn layout_text_frame(&self, frame: &TextFrame) -> Result<TextLayout> {
+        self.layout_text(frame)
+    }
+
+    /// Portable selected paint/resource closure in the original page coordinates.
+    /// Inspection/export never changes the source PDF's dirty state or bytes.
+    pub fn export_objects(&self, page: usize, targets: &[ObjectTarget]) -> Result<Vec<u8>> {
+        objects::export_objects(
+            &self.document,
+            pages::at(&self.document, page, self.options.max_pages)?,
+            targets,
+            self.options.max_stream_bytes,
+            self.options.max_input_bytes,
+            self.options.max_objects,
+            &self.fonts.cmaps,
+        )
+    }
+
+    /// Import a portable clipboard PDF, applying a delta from its original
+    /// source-page coordinate basis. All graph copying is transactional.
+    pub fn import_objects(
+        &mut self,
+        page: usize,
+        bytes: &[u8],
+        matrix: [f32; 6],
+    ) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let accepted_source_bytes = self.accept_source_bytes(bytes.len())?;
+        let mut options = self.options.clone();
+        options.password = None;
+        options.max_pages = 2;
+        let source = Self::open(bytes, options)?;
+        let mut document = self.document.clone();
+        let page = pages::at(&document, page, self.options.max_pages)?;
+        let outcome = objects::import_objects(
+            &mut document,
+            page,
+            &source.document,
+            matrix,
+            self.options.max_stream_bytes,
+            self.options.max_input_bytes,
+            self.options.max_objects,
+            &self.fonts.cmaps,
+        )?;
+        self.commit_binary_edit(document, &outcome)?;
+        self.accepted_source_bytes = accepted_source_bytes;
+        Ok(outcome)
     }
 
     pub fn add_rgba(
@@ -181,6 +265,7 @@ impl PdfEditor {
             bytes,
             rect,
             self.options.max_stream_bytes,
+            &self.fonts.cmaps,
         )?;
         self.commit_binary_edit(document, &outcome)?;
         Ok(outcome)
@@ -348,8 +433,8 @@ impl PdfEditor {
         Ok(serde_json::to_string(&self.apply(&commands)?)?)
     }
 
-    /// Merge selected pages from another document. Source AcroForms/XFA are
-    /// rejected explicitly; source catalog-wide features are reported separately.
+    /// Merge selected pages and reconcile supported AcroForm/catalog resources.
+    /// Both source and destination encryption/signature policy is checked first.
     pub fn merge(
         &mut self,
         bytes: &[u8],
@@ -357,7 +442,11 @@ impl PdfEditor {
         insert_at: usize,
     ) -> Result<EditOutcome> {
         self.may_modify()?;
+        let accepted_source_bytes = self.accept_source_bytes(bytes.len())?;
         let source = Self::open(bytes, self.options.clone())?;
+        if source.signed_input && !self.options.allow_invalidate_signatures {
+            return Err(PdfError::SignedDocument);
+        }
         if source.encrypted_input && !self.options.allow_decrypted_output {
             return Err(PdfError::EncryptedDocument);
         }
@@ -375,9 +464,17 @@ impl PdfEditor {
             return Err(PdfError::Limit("merged PDF object count".into()));
         }
         self.document = document;
+        self.accepted_source_bytes = accepted_source_bytes;
         self.dirty = true;
         self.warnings.extend(outcome.warnings.clone());
         Ok(outcome)
+    }
+
+    fn accept_source_bytes(&self, incoming: usize) -> Result<usize> {
+        self.accepted_source_bytes
+            .checked_add(incoming)
+            .filter(|total| *total <= self.options.max_input_bytes)
+            .ok_or_else(|| PdfError::Limit("cumulative accepted PDF source bytes".into()))
     }
 
     pub fn save(&self) -> Result<Vec<u8>> {
@@ -387,6 +484,7 @@ impl PdfEditor {
         self.may_modify()?;
         let mut document = self.document.clone();
         let mut output = Vec::new();
+        document.prune_objects();
         document.save_to(&mut output)?;
         Ok(output)
     }
@@ -411,6 +509,15 @@ fn execute(
 ) -> Result<EditOutcome> {
     let page = |doc: &Document, index| pages::at(doc, index, options.max_pages);
     match command {
+        Command::AddTextFrame { page: index, frame } => {
+            return objects::add_text_frame(
+                doc,
+                fonts,
+                page(doc, *index)?,
+                frame,
+                options.max_stream_bytes,
+            )
+        }
         Command::EditObjects {
             page: index,
             targets,
@@ -443,6 +550,9 @@ fn execute(
             let id = page(doc, *index)?;
             let media = pages::media_box(doc, id)?;
             pages::set_crop(doc, id, media)?;
+        }
+        Command::SelectPages { pages: indices } => {
+            return pages::select(doc, indices, options.max_pages)
         }
         Command::ReorderPages { order } => return pages::reorder(doc, order, options.max_pages),
         Command::DeletePages { pages: indices } => {

@@ -55,11 +55,17 @@ export class Processor {
         this.pending.set(id, { resolve, reject });
         const data = { ...payload, id, operation };
         const transfer = [];
-        for (const name of ['bytes', 'font', 'imageBytes', 'cms'])
+        for (const name of ['bytes', 'font', 'imageBytes', 'clipboardBytes', 'cms'])
           if (data[name]) {
             data[name] = new Uint8Array(data[name]).slice().buffer;
             transfer.push(data[name]);
           }
+        if (Array.isArray(data.fonts))
+          data.fonts = data.fonts.map((font) => {
+            const bytes = new Uint8Array(font.bytes).slice().buffer;
+            transfer.push(bytes);
+            return { name: font.name, bytes };
+          });
         try {
           this.worker.postMessage(data, transfer);
         } catch (error) {

@@ -252,7 +252,10 @@ keyboard and browser-chrome validation.
 `crates/pdf-studio-pdf/tests/objects.rs` exercises occurrence inspection, graphics
 and text-state preservation, per-occurrence shared-resource replacement, nested
 Form isolation, clipping, ordering, duplication after earlier edits, copy/cut,
-style changes, Unicode replacement, and atomic failures. The object interpreter
+style changes, Unicode replacement, rich-frame reflow, grouping/ungrouping, raw inline-image
+promotion, portable clipboard graphs, and atomic failures. Layer fixtures exercise OCG/OCMD
+identity, default visibility, automatic usage rules, duplicate identity reuse, and specific
+rejection of unpreservable configurations. The object interpreter
 rejects unsupported state dependencies without committing partial changes.
 
 `tests/pdf-objects-roundtrip.test.mjs` requires the compiled Wasm engine in browser
@@ -270,7 +273,11 @@ The native object geometry and workspace gate also run as standalone Rust tests.
 
 `tests/browser-objects.mjs` drives the actual FerroUI UI with mouse and touch:
 open, inspect, select, drag, resize, undo/redo, rotate, flip, replace a transparent
-image, replace text, duplicate/delete, and copy to the rotated second page. It
+image, replace text, duplicate/delete, and copy to the rotated second page. It also groups
+and ungroups objects, moves cubic control handles, inserts/converts/deletes nodes, wraps two
+styled text runs, manipulates a path with phone touch, and pastes a rotated frame/path into
+a separate project/PDF. A style-only reflow must preserve that frame’s matrix, bounds, and
+portable embedded-font identity. It
 reopens the saved PDF independently and asserts preserved catalog/attachment
 data and image transparency. Controls must reach stable rendered bounds before
 input; properties are reached through the native inspector ScrollViewer.
@@ -283,10 +290,44 @@ CI publishes these authored-fixture artifacts:
 - [Phone object properties](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-pdf-objects-editor.png)
 - [Phone cross-page paste](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-pdf-object-paste-editor.png)
 - [Saved edited PDF](https://wieslawsoltes.github.io/PdfStudio/screenshots/object-edited.pdf)
+- [Desktop text frame](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-pdf-text-frame-editor.png)
+- [Desktop Bézier nodes](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-pdf-path-nodes-editor.png)
+- [Phone Bézier nodes](https://wieslawsoltes.github.io/PdfStudio/screenshots/mobile-pdf-path-nodes-editor.png)
+- [Reflow after cross-document paste](https://wieslawsoltes.github.io/PdfStudio/screenshots/desktop-pdf-imported-text-reflow-editor.png)
+- [Cross-document edited PDF](https://wieslawsoltes.github.io/PdfStudio/screenshots/object-cross-document.pdf)
 
 These checks establish the listed behavior on the authored fixtures, not
 exhaustive Acrobat compatibility or physical-device coverage. See the
 [object editing boundaries](pdf-object-editing.md#verification-and-boundaries).
+
+### Text layout, CMaps and native assembly
+
+`crates/pdf-studio-pdf/tests/text_layout.rs` exercises mixed-style wrapping, measured
+alignment/leading/paragraph spacing, bidi and ligatures, vertical columns and metrics,
+missing-font/overflow transactions, save/reopen, portable font identities and font budgets.
+`text_cmaps.rs` covers embedded and registered maps, inherited vertical maps, collection
+Unicode fallback, portable map embedding, malformed/cyclic resources, and opaque vendor
+metadata. With `PDF_STUDIO_ALL_CMAPS` set, it decodes and resolves every `.bcmap` in the pinned
+PDF.js distribution; CI runs this corpus after installing the browser dependencies.
+
+`page_assembly.rs` and `page_catalog_preservation.rs` cover subset/duplicate/mixed-page
+assembly with forms, indirect default appearances, resource/destination collisions,
+attachments, labels, outlines, explicit/named self-links and retained cross-page links.
+Private dictionary payloads and unknown name categories must stay unchanged. The compiled
+Wasm fixture in `tests/pdf-native-assembly.test.mjs` independently reopens output through
+PDF-lib and verifies independent form values and pending review edits on copied pages;
+its host tests also check failed-session cleanup and allocation-before-budget guards.
+
+Selected-page redaction regressions in `tests/pdf.test.mjs` exercise the actual controller
+with a shared Form containing a secret sentinel. Both original-size and composed exports
+must omit the sentinel from every decoded output stream even when the redacted page is
+not selected. The selected sibling is rasterized once, unrelated-source text stays vector,
+and project/selection state remains unchanged.
+
+`tests/pdf-paths.test.mjs` checks exact de Casteljau subdivision and linked-handle geometry.
+`tests/pdf-text-frame-host.test.mjs` checks exact style-only frame placement through every
+page/source rotation combination and width reflow without glyph scaling. The native
+`pdf_path_geometry.rs` tests cover display-space hit testing and gesture capture identity.
 
 ### Related engine and integration checks
 

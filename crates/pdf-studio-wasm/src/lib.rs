@@ -2,13 +2,13 @@
 //! Pixel and PDF buffers cross the boundary as typed arrays, never JSON arrays.
 
 mod composer;
-mod imaging;
 mod editor;
+mod imaging;
 mod signing;
 
 pub use composer::PdfComposer;
-pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
 pub use editor::PdfEditorSession;
+pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
 pub use signing::PdfSigningSession;
 
 use serde::de::DeserializeOwned;

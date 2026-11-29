@@ -1,10 +1,10 @@
 # Original PDF editing and workspace integration
 
-Pdf Studio has two coordinated output paths. An existing, complete PDF can retain its original object graph; scan composition produces a newly laid-out PDF. The app exposes the difference through original paper sizing, flattening, and explicit scan/export options.
+Pdf Studio has two coordinated output paths. Original PDFs can retain their native object graphs through edits, selection, duplication, and mixed-source assembly; scan composition produces a newly laid-out PDF. The app exposes the difference through original paper sizing, flattening, and explicit scan/export options.
 
 ## Original-document saves
 
-When all pages belong to the same source PDF, each original page appears exactly once, no pixel operations/redactions/OCR or output decorations are requested, and original page size/zero margins are selected, `saveOriginalPdf` loads the original graph with metadata updates disabled. It retains catalog extensions, form hierarchies, named destinations, attachments, unsupported annotations, text/vector content, and page dictionaries. Page reordering keeps the original page references and reindexes the page-label number tree so Roman, alphabetic, decimal and prefixed labels follow their original physical pages. Malformed label trees are rejected before the catalog is changed. Missing label trees remain absent; leading gaps in sparse label trees retain PDF.js's empty-label behavior.
+When no pixel operations/redactions/OCR or output decorations are requested and original page size/zero margins are selected, `saveOriginalPdf` uses native graph preservation. A complete single-source document takes the direct path with metadata updates disabled; selected, duplicated, or mixed-source pages are assembled by `Command::SelectPages`/`PdfEditor::merge` in the processing worker before review edits are reconciled. It retains catalog extensions, form hierarchies, named destinations, attachments, unsupported annotations, text/vector content, and page dictionaries. Page reordering keeps the original page references and reindexes the page-label number tree so Roman, alphabetic, decimal and prefixed labels follow their original physical pages. Malformed label trees are rejected before the catalog is changed. Missing label trees remain absent; leading gaps in sparse label trees retain PDF.js's empty-label behavior.
 
 Review edits are reconciled against the imported baseline. Unchanged annotations retain their original dictionaries and custom appearances. Edited annotations and replies keep their object references, private extension keys, popup relationships and flags that the editor does not control. Comment-only edits and page rotation preserve existing appearance streams; visual edits replace only the affected appearance. Deleting a thread removes its associated replies and popups without leaving orphaned references. Independent PDF `Marked` and `Review` states are retained separately. New text annotations receive a unique, page-local font resource without wrapping or altering existing page content streams.
 
@@ -12,7 +12,11 @@ Annotation coordinates are transformed back from the rotated PDF.js viewport to 
 
 A no-op returns original bytes exactly. Changed digitally signed content is rejected by the app instead of silently invalidating signatures. This is a full rewrite for changed review/content data, not an incremental signature-preserving edit. The reusable editor requires an explicit option to modify a signed document or save decrypted input without encryption.
 
-The composition path remains responsible for mixed sources, page extraction/deletion/duplication, image processing, OCR insertion, explicit flattening, changed paper layout, and raster redaction. Form widgets are flattened for that composed output; document-level bookmarks and attachments are not carried over. Save a project to retain editable originals and recipes. The reusable native editor has separate structural page operations for callers that need to retain and explicitly manage the original catalog.
+Native assembly keeps page content and resource graphs, surviving AcroForm fields/widgets, calculation order, inherited default appearances, destinations, outlines, attachments, and physical page labels. Field and resource name collisions receive deterministic names. Copied fields are independent; copied self-links follow their duplicate, and links to retained other pages keep their targets. Imported annotation references and reply baselines are rebound before applying pending review edits, so duplicates can carry independent review changes. Destination rewriting is restricted to PDF-defined slots; unrelated private dictionaries remain opaque. Nonconflicting unknown catalog entries are retained. Field-renaming and tagged-content notices are available in **Save & export → Last export notices** after a successful save.
+
+Source files stream through a worker-owned assembly session with an aggregate 256 MiB input budget. Failure aborts the session without changing project assets or history. XFA structural assembly is rejected; field-name references embedded in arbitrary JavaScript are not rewritten, and a combined tagged-document reading order is not reconstructed. Optional-content handling follows the supported configuration semantics described in the object editing guide.
+
+The composition path remains responsible for image processing, OCR insertion, explicit flattening, changed paper layout, and raster redaction. Form widgets are flattened for that composed output; document-level bookmarks and attachments are not carried over. Save a project to retain editable originals and recipes.
 
 ## Reusable native editor
 
@@ -21,13 +25,13 @@ The composition path remains responsible for mixed sources, page extraction/dele
 Supported APIs include:
 
 - Open/inspect/no-op save, bounded resources, password-aware native opening, explicit signed/decrypted-output policy.
-- Page rotation, boxes, blank insertion, reorder/delete and merge with inherited-resource materialization.
+- Page rotation, boxes, blank insertion, reorder/delete, selection/duplication and merge with inherited-resource materialization and catalog reconciliation.
 - Metadata and outline trees.
 - Native annotation creation, property updates, replacement, deletion, replies, and vector appearances.
 - Hierarchical AcroForm inspection and text/checkbox/radio/choice filling, with new text, checkbox and choice fields.
-- Existing editable text-run replacement with expected-text checks; Unicode text insertion using a supplied embeddable TrueType font.
+- Existing text-run replacement with expected-text checks; styled text frames with wrapping, bidi/script shaping, font matching and embeddable TrueType programs; bounded embedded/named CMap and vertical metric support.
 - Page image-resource inspection and JPEG insertion/replacement; page-local resource replacement preserves other pages sharing the original image.
-- Occurrence-based text/image/path/Form inspection with revision fingerprints, native transforms, duplicate/delete/order, appearance, clipping, and same-PDF copy/cut/paste. Nested Form edits isolate the selected occurrence; RGBA replacement preserves alpha and other placements of the same image.
+- Occurrence-based text/image/path/Form inspection with revision fingerprints, native transforms, duplicate/delete/order, appearance, clipping, group/ungroup, editable path nodes, supported inline-image promotion, and portable cross-document copy/cut/paste. Nested Form edits isolate the selected occurrence; RGBA replacement preserves alpha and other placements of the same image.
 
 `PdfEditorSession` exposes typed byte buffers to the worker. `pdf-inspect` and `pdf-edit` keep parsing and content changes off the UI thread. The browser `PdfEditingWorkspace` stores each result as an immutable asset, rasterizes affected source pages, and maps revised previews back onto existing project page identities. Untouched previews and unrelated review work remain intact. The project history therefore owns both native edits and review edits. See [PDF object editing](pdf-object-editing.md) for the occurrence model and complete command/coordinate contract.
 
@@ -62,12 +66,12 @@ The [Fluent workspace](fluent-workspace.md) describes the shared navigation and 
 
 | Area | Implemented | Remaining boundary |
 | --- | --- | --- |
-| Existing text | Whole-object transforms and replacement with an explicit TrueType font; restricted native run replacement; new Unicode text | No arbitrary CMap/subset-font reconstruction, mixed-format paragraph reflow, complex-script shaping, or general layout reconstruction |
-| Images | Per-occurrence transforms, clipping, duplication, ordering, JPEG/RGBA insertion and replacement; alpha soft masks and nested resource isolation | Inline image editing and arbitrary cross-document object paste are not exposed |
-| Paths and Forms | Native vector transforms, path appearance, clipping, nested occurrence editing, stacking, alignment/distribution, same-PDF clipboard | No Bézier node editor; unsupported text-clip/state dependencies reject unsafe operations |
+| Existing text | Mixed-style frame reflow, bidi/script shaping, font matching, embedded/registered font reuse, horizontal/vertical text, embedded and registered CMaps | No recovery of missing subset glyphs, automatic reconstruction of arbitrary page paragraphs, linked text frames, or document-wide layout inference; exact shaping requires an available font |
+| Images | Per-occurrence transforms/replacement, alpha soft masks, supported inline-image promotion, portable graph clipboard | Unsupported inline encodings and external/resource-dependent objects expose capability reasons; no arbitrary codec reconstruction |
+| Paths and Forms | Bézier anchors/controls, exact subdivision, line/cubic conversion, native grouping/ungrouping, nested occurrence editing, portable clipboard | Ungrouping rejects transparency/layer/reference Forms whose semantics cannot be flattened; unresolved graphics-state dependencies reject unsafe operations |
 | Forms | Common AcroForm values and new fields with appearances | XFA, JavaScript calculations/actions and signature-widget form editing are not implemented |
 | Review | Rich native annotations, replies/states, geometry/property editing, clipboard/layer ordering, XFDF | Unsupported imported appearance types remain intact in original saves |
-| Page editing | Native boxes and reusable structural APIs; app organize/extract workflows | Scan perspective processing and composed export have separate raster/layout semantics |
+| Page editing | Native subset, reorder, duplicate and mixed-source saves retain supported catalogs, forms, links, labels and attachments | XFA assembly, combined tagged reading order, conflicting private extensions and arbitrary action-script field-name rewriting require specialized handling; scan/export layout retains separate semantics |
 | Signing | DocuSign configured workflows, complete pinned eSignature route catalog, incremental CMS preparation | Certificate trust, TSA/OCSP/CRL, PAdES/LTV, billing/entitlements and every provider-specific UI workflow are not supplied |
 | Standards/conversion | Native PDF creation, review and original-graph editing | No PDF/A/PDF/UA conformance certification, Office reconstruction, or Acrobat plug-in compatibility |
 | Encrypted files | Reusable Rust API accepts password and explicit decrypted-output policy | Browser import password UI is not yet exposed |

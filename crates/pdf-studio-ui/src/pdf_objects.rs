@@ -2,6 +2,7 @@
 //! Geometry is supplied by the host in displayed-page normalized coordinates;
 //! all mutations still pass through the reusable PDF editor's transactions.
 
+use crate::pdf_path_geometry::{self as paths, Handle, Node, Segment};
 use crate::{command, dispatch, pdf_object_geometry as geometry, state::UiSnapshot, widgets::*};
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::TextWrapping;
@@ -9,6 +10,16 @@ use ferroui_controls::primitives::{SelectingItemsControl, ToggleButton};
 use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
+use std::rc::Rc;
+
+#[path = "pdf_text_frame.rs"]
+mod text_frame;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PathVisual {
+    pub segments: Vec<Segment>,
+    pub paint: String,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ObjectVisual {
@@ -20,6 +31,8 @@ pub(crate) struct ObjectVisual {
     pub duplicate: bool,
     pub copy: bool,
     pub delete: bool,
+    pub edit_path: bool,
+    pub path: Option<Rc<PathVisual>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +46,8 @@ pub(crate) struct Scene {
     pub keep_aspect: bool,
     pub editable: bool,
     pub can_paste: bool,
+    pub node_mode: bool,
+    pub node: Option<Node>,
 }
 
 fn string(value: &Value, key: &str) -> String {
@@ -43,6 +58,37 @@ fn flag(value: &Value, key: &str) -> bool {
 }
 fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn path_visual(value: &Value) -> Option<Rc<PathVisual>> {
+    let source = value["segments"].as_array()?;
+    if source.is_empty() {
+        return None;
+    }
+    let read = |value: &Value| {
+        let point: [f64; 2] = serde_json::from_value(value.clone()).ok()?;
+        paths::valid_point(point).then_some(point)
+    };
+    let segments = source
+        .iter()
+        .map(|segment| {
+            Some(match segment["type"].as_str()? {
+                "move" => Segment::Move(read(&segment["to"])?),
+                "line" => Segment::Line(read(&segment["to"])?),
+                "cubic" => Segment::Cubic {
+                    control1: read(&segment["control1"])?,
+                    control2: read(&segment["control2"])?,
+                    to: read(&segment["to"])?,
+                },
+                "close" => Segment::Close,
+                _ => return None,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Rc::new(PathVisual {
+        segments,
+        paint: string(value, "paint"),
+    }))
 }
 
 impl Scene {
@@ -73,6 +119,8 @@ impl Scene {
                     duplicate: flag(&object["capabilities"], "duplicate"),
                     copy: flag(&object["capabilities"], "copy"),
                     delete: flag(&object["capabilities"], "delete"),
+                    edit_path: flag(&object["capabilities"], "edit_path"),
+                    path: path_visual(&object["viewPath"]),
                 })
             })
             .collect();
@@ -90,6 +138,18 @@ impl Scene {
             keep_aspect: editing["draft"]["objectKeepAspect"].as_str() == Some("true"),
             editable: flag(editing, "editable") && !state.busy,
             can_paste: flag(editing, "canPaste"),
+            node_mode: editing["draft"]["objectPathMode"].as_str() == Some("nodes"),
+            node: editing["draft"]["objectNodeSegment"]
+                .as_str()
+                .and_then(|index| index.parse().ok())
+                .map(|segment| Node {
+                    segment,
+                    handle: Handle::from_key(
+                        editing["draft"]["objectNodeHandle"]
+                            .as_str()
+                            .unwrap_or("anchor"),
+                    ),
+                }),
         }
     }
     pub fn selection(&self) -> Vec<ObjectVisual> {
@@ -101,6 +161,15 @@ impl Scene {
     }
     pub fn selection_bounds(&self) -> Option<geometry::Bounds> {
         geometry::union(self.selection().into_iter().map(|object| object.bounds))
+    }
+
+    pub fn selected_path(&self) -> Option<&ObjectVisual> {
+        if !self.node_mode || self.selected.len() != 1 {
+            return None;
+        }
+        self.objects.iter().find(|object| {
+            self.selected[0] == object.id && object.edit_path && object.path.is_some()
+        })
     }
 
     fn ancestors(&self, object: &ObjectVisual) -> Vec<String> {
@@ -200,6 +269,101 @@ fn object_label(object: &Value, index: usize) -> String {
     }
 }
 
+fn path_panel(editing: &Value, object: &Value, enabled: bool) -> Element {
+    let Some(path) = path_visual(&object["viewPath"]) else {
+        return Element::Empty;
+    };
+    let draft = &editing["draft"];
+    let active = Node {
+        segment: string(draft, "objectNodeSegment").parse().unwrap_or(0),
+        handle: Handle::from_key(&string(draft, "objectNodeHandle")),
+    };
+    let all_nodes = paths::nodes(&path.segments)
+        .map(|(node, _)| node)
+        .collect::<Vec<_>>();
+    let active_index = all_nodes
+        .iter()
+        .position(|node| *node == active)
+        .unwrap_or(0);
+    let first = active_index / 128 * 128;
+    let visible = all_nodes
+        .iter()
+        .copied()
+        .skip(first)
+        .take(128)
+        .collect::<Vec<_>>();
+    let last = first + visible.len();
+    let selected_index = visible
+        .iter()
+        .position(|node| *node == active)
+        .map_or(-1, |index| index as i32);
+    let choices = visible
+        .iter()
+        .map(|node| {
+            combo_box_item()
+                .child(format!(
+                    "Segment {} · {}",
+                    node.segment + 1,
+                    match node.handle {
+                        Handle::Anchor => "Anchor",
+                        Handle::Control1 => "Start handle",
+                        Handle::Control2 => "End handle",
+                    }
+                ))
+                .into_element()
+        })
+        .collect::<Vec<_>>();
+    let segment = active.segment;
+    let handle = active.handle.key();
+    let current = path.segments.get(segment);
+    let is_line = matches!(current, Some(Segment::Line(_)));
+    let is_curve = matches!(current, Some(Segment::Cubic { .. }));
+    let has_node = paths::point(&path.segments, active).is_some();
+    let can_delete = has_node
+        && active.handle == Handle::Anchor
+        && paths::anchor_count(&path.segments, segment) > 2;
+    let mode = string(draft, "objectPathMode") == "nodes";
+    let previous = all_nodes.get(first.saturating_sub(128)).copied();
+    let next = all_nodes.get(last).copied();
+    rsx! {Expander{name:"pdf-object-path-section",header:"Vector nodes",is_expanded:mode,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
+            {caption("Move anchors and Bézier handles directly on the page. Shift keeps movement straight or opposite handles aligned.")}
+            {panel_action_rows([
+                panel_button("pdf-object-path-start","Edit nodes","nodes",enabled,mode,||dispatch(json!({"type":"pdf-object-path-mode","value":"nodes"}))),
+                panel_button("pdf-object-path-finish","Finish nodes","accept",enabled&&mode,false,||dispatch(json!({"type":"pdf-object-path-mode","value":"object"}))),
+            ])}
+            {combo_box().name("pdf-object-node-list").automation_properties_name(Some("Path node or handle".into())).min_height(44.0)
+                .horizontal_alignment(HorizontalAlignment::Stretch).selected_index(selected_index)
+                .on_changed(SelectingItemsControl::selected_index_property(),move|index|{
+                    if let Some(node)=visible.get(*index as usize){
+                        let latest=crate::snapshot();
+                        if latest.pdf_editing["draft"]["objectNodeSegment"].as_str()!=Some(node.segment.to_string().as_str()) || latest.pdf_editing["draft"]["objectNodeHandle"].as_str()!=Some(node.handle.key()) {
+                            dispatch(json!({"type":"pdf-object-node-select","segment":node.segment,"handle":node.handle.key(),"objectRevision":latest.pdf_editing["objectRevision"]}));
+                        }
+                    }
+                }).children(choices).into_element()}
+            Border{is_visible:all_nodes.len()>128,
+                StackPanel{spacing:8.0,
+                    {caption(format!("Handles {}–{} of {}",first+1,last,all_nodes.len()))}
+                    {panel_action_rows([
+                        panel_button("pdf-object-node-previous","Previous handles","back",first>0,false,move||{if let Some(node)=previous{dispatch(json!({"type":"pdf-object-node-select","segment":node.segment,"handle":node.handle.key()}));}}),
+                        panel_button("pdf-object-node-next","Next handles","forward",next.is_some(),false,move||{if let Some(node)=next{dispatch(json!({"type":"pdf-object-node-select","segment":node.segment,"handle":node.handle.key()}));}}),
+                    ])}
+                }
+            }
+            {field_grid([input(draft,"Node X (pt)","objectNodeX"),input(draft,"Node Y (pt)","objectNodeY")],2)}
+            {panel_button("pdf-object-node-position","Apply node position","accept",enabled&&has_node,false,move||dispatch(json!({"type":"pdf-object-node-move","segment":segment,"handle":handle})))}
+            {panel_action_rows([
+                panel_button("pdf-object-node-insert","Insert midpoint","add",enabled&&(is_line||is_curve),false,move||dispatch(json!({"type":"pdf-object-node-insert","segment":segment,"t":0.5}))),
+                panel_button("pdf-object-node-delete","Delete node","delete",enabled&&can_delete,false,move||dispatch(json!({"type":"pdf-object-node-delete","segment":segment}))),
+                panel_button("pdf-object-node-line","Straight segment","line",enabled&&is_curve,false,move||dispatch(json!({"type":"pdf-object-node-convert","segment":segment,"kind":"line"}))),
+                panel_button("pdf-object-node-curve","Curve segment","bezier",enabled&&is_line,false,move||dispatch(json!({"type":"pdf-object-node-convert","segment":segment,"kind":"cubic"}))),
+            ])}
+            Border{is_visible:has_node&&!can_delete,{caption("A subpath keeps at least two anchors. Select an anchor to delete a node; curve handles are adjusted or converted with the segment.")}}
+        }
+    }}
+}
+
 pub(crate) fn panel(state: &UiSnapshot) -> Element {
     let editing = &state.pdf_editing;
     let draft = &editing["draft"];
@@ -225,6 +389,8 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
     let text_edit = text && capable("replace_text");
     let image_edit = image && capable("replace_image");
     let crop = image && capable("clip");
+    let reflow = text && capable("reflow_text");
+    let path_edit = count == 1 && capable("edit_path");
     let can_duplicate = capable("duplicate");
     let can_copy = capable("copy");
     let shapes = count > 0
@@ -342,8 +508,16 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                         {panel_button("pdf-object-text","Apply text","accept",text_edit,true,||command("pdf-object-text"))}
                     }
                 }
+                {if text&&selected[0]["capabilities"]["reflow_text"].as_bool()==Some(true){text_frame::panel(editing,reflow)}else{Element::Empty}}
+                {if count==1&&selected[0]["kind"].as_str()==Some("path"){path_panel(editing,selected[0],path_edit)}else{Element::Empty}}
                 Border{is_visible:image,
                     {panel_button("pdf-object-replace-image","Replace image…","image",image_edit,false,||command("pdf-replace-image"))}
+                }
+                Border{is_visible:image&&capable("promote_inline_image"),
+                    StackPanel{spacing:8.0,
+                        {caption("Convert this inline image to an independent image object to replace its content.")}
+                        {panel_button("pdf-object-promote-inline-image","Make image editable","image",capable("promote_inline_image"),false,||command("pdf-object-promote-inline-image"))}
+                    }
                 }
                 Expander{name:"pdf-object-crop-section",header:"Crop image",is_visible:image,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:crop,
@@ -366,6 +540,10 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                 }
                 Expander{name:"pdf-object-arrange-section",header:"Arrange & align",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
+                        {panel_action_rows([
+                            panel_button("pdf-object-group","Group objects","group",count>1&&capable("group"),false,||command("pdf-object-group")),
+                            panel_button("pdf-object-ungroup","Ungroup","ungroup",count==1&&capable("ungroup"),false,||command("pdf-object-ungroup")),
+                        ])}
                         {panel_action_rows([
                             panel_button("pdf-object-front","Bring to front","bring-front",capable("arrange"),false,||dispatch(json!({"type":"pdf-object-arrange","position":"front"}))),
                             panel_button("pdf-object-back","Send to back","send-back",capable("arrange"),false,||dispatch(json!({"type":"pdf-object-arrange","position":"back"}))),
@@ -395,11 +573,14 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
         }
         Expander{name:"pdf-object-clipboard-section",header:"Clipboard & shortcuts",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
+                Border{is_visible:!string(editing,"clipboardLabel").is_empty(),{caption(string(editing,"clipboardLabel"))}}
                 {panel_action_rows([
                     panel_button("pdf-object-copy","Copy objects","copy",can_copy,false,||command("pdf-object-copy")),
                     panel_button("pdf-object-cut","Cut objects","cut",can_copy&&capable("delete"),false,||command("pdf-object-cut")),
                     panel_button("pdf-object-paste","Paste objects","paste",enabled&&flag(editing,"canPaste"),false,||command("pdf-object-paste")),
+                    panel_button("pdf-object-paste-in-place","Paste in place","paste",enabled&&flag(editing,"canPaste"),false,||command("pdf-object-paste-in-place")),
                 ])}
+                {caption("Copy objects, open another PDF or project, then paste them into the selected page.")}
                 {caption("Shift-click selects multiple objects. Arrow keys move by 1 pt; Shift moves by 10 pt. Shift-drag constrains movement or preserves resize proportions.")}
             }
         }

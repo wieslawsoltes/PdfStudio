@@ -12,4 +12,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 ttf-parser = "0.25"
+rustybuzz = "0.20.1"
+unicode-bidi = "0.3.18"
+unicode-linebreak = "0.1.5"
+unicode-script = "0.5.8"
+unicode-segmentation = "1.12"
+sha2 = "0.10.9"
 

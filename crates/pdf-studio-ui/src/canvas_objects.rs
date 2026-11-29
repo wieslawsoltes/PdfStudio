@@ -118,7 +118,7 @@ impl DocumentCanvas {
     pub(super) fn cancel_object_gesture(&self) {
         let active = matches!(
             *self.gesture.borrow(),
-            Gesture::PdfObjects(_) | Gesture::PdfObjectTap(_)
+            Gesture::PdfObjects(_) | Gesture::PdfObjectTap(_) | Gesture::PdfNode(_)
         );
         if active {
             self.cancel_transient_gesture();
@@ -129,6 +129,12 @@ impl DocumentCanvas {
         let view = match &*self.gesture.borrow() {
             Gesture::PdfObjects(value) => Some(value.view),
             Gesture::PdfObjectTap(value) => Some(value.view),
+            Gesture::PdfNode(value) => Some(Rect::new(
+                value.capture.view[0],
+                value.capture.view[1],
+                value.capture.view[2],
+                value.capture.view[3],
+            )),
             _ => None,
         };
         if view.is_some_and(|view| !same_view(view, self.image_rect())) {
@@ -179,6 +185,9 @@ impl DocumentCanvas {
         };
         if !scene.editable || !self.can_edit.get() {
             return (pan(), None);
+        }
+        if let Some(result) = self.node_press(&scene, point, rect, touch) {
+            return result;
         }
         let selection = scene.selection();
         if !selection.is_empty() && selection.iter().all(|object| object.transform) {
@@ -275,6 +284,9 @@ impl DocumentCanvas {
     }
 
     pub(super) fn draw_pdf_objects(&self, context: &mut DrawingContext, rect: Rect) {
+        if self.draw_pdf_nodes(context, rect) {
+            return;
+        }
         let scene = self.pdf_objects.borrow();
         let selection = scene.selection();
         if selection.is_empty() {
@@ -322,6 +334,11 @@ impl DocumentCanvas {
         }
         let scene = self.pdf_objects.borrow().clone();
         if event.key == Key::Escape {
+            if scene.node_mode {
+                self.cancel_drawing();
+                crate::dispatch(json!({"type":"pdf-object-path-mode","value":"object"}));
+                return true;
+            }
             if scene.selected.is_empty() && matches!(*self.gesture.borrow(), Gesture::None) {
                 return false;
             }
@@ -335,6 +352,49 @@ impl DocumentCanvas {
         let primary = event
             .key_modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::META);
+        if scene.node_mode {
+            if let Some((object, node)) = scene.selected_path().zip(scene.node) {
+                if matches!(event.key, Key::Delete | Key::Back) {
+                    if node.handle == crate::pdf_path_geometry::Handle::Anchor
+                        && object.path.as_ref().is_some_and(|path| {
+                            crate::pdf_path_geometry::anchor_count(&path.segments, node.segment) > 2
+                        })
+                    {
+                        crate::dispatch(
+                            json!({"type":"pdf-object-node-delete","segment":node.segment}),
+                        );
+                    }
+                    return true;
+                }
+                if !primary && !event.key_modifiers.contains(KeyModifiers::ALT) {
+                    let step = if event.key_modifiers.contains(KeyModifiers::SHIFT) {
+                        10.0
+                    } else {
+                        1.0
+                    };
+                    let delta = match event.key {
+                        Key::Left => Some((-step, 0.0)),
+                        Key::Right => Some((step, 0.0)),
+                        Key::Up => Some((0.0, -step)),
+                        Key::Down => Some((0.0, step)),
+                        _ => None,
+                    };
+                    if let Some((dx, dy)) = delta {
+                        crate::dispatch(json!({"type":"pdf-object-node-nudge","dx":dx,"dy":dy}));
+                        return true;
+                    }
+                }
+            }
+            // Node mode must never reinterpret a missing/stale node as an
+            // instruction to delete or move the entire PDF object.
+            if matches!(event.key, Key::Delete | Key::Back)
+                || (!primary
+                    && !event.key_modifiers.contains(KeyModifiers::ALT)
+                    && matches!(event.key, Key::Left | Key::Right | Key::Up | Key::Down))
+            {
+                return true;
+            }
+        }
         let selected = scene.selection();
         let has_selection = !selected.is_empty();
         if primary {

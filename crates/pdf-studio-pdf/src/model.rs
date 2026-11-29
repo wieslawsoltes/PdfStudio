@@ -364,6 +364,14 @@ pub struct PageObject {
     pub visible: bool,
     pub capabilities: ObjectCapabilities,
     pub unsupported_reason: Option<String>,
+    #[serde(default)]
+    pub path: Option<crate::PathGeometry>,
+    #[serde(default)]
+    pub text_runs: Vec<crate::RichTextRun>,
+    #[serde(default)]
+    pub text_frame: Option<crate::TextFrame>,
+    #[serde(default)]
+    pub text_frame_matrix: Option<[f32; 6]>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -377,6 +385,16 @@ pub struct ObjectCapabilities {
     pub replace_image: bool,
     pub clip: bool,
     pub copy: bool,
+    #[serde(default)]
+    pub group: bool,
+    #[serde(default)]
+    pub ungroup: bool,
+    #[serde(default)]
+    pub edit_path: bool,
+    #[serde(default)]
+    pub promote_inline_image: bool,
+    #[serde(default)]
+    pub reflow_text: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -398,6 +416,17 @@ pub enum ObjectOrder {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectEdit {
+    ReplaceTextFrame {
+        frame: crate::TextFrame,
+        #[serde(default)]
+        matrix: Option<[f32; 6]>,
+    },
+    Group,
+    Ungroup,
+    ReplacePath {
+        path: crate::PathGeometry,
+    },
+    PromoteInlineImage,
     /// A delta in page space, not a replacement of an object's local CTM.
     Transform {
         matrix: [f32; 6],
@@ -448,6 +477,13 @@ pub struct ObjectTransform {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    AddTextFrame {
+        page: usize,
+        frame: crate::TextFrame,
+    },
+    SelectPages {
+        pages: Vec<usize>,
+    },
     EditObjects {
         page: usize,
         targets: Vec<ObjectTarget>,

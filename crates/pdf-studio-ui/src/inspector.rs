@@ -227,11 +227,21 @@ fn scan_report(state: &UiSnapshot) -> Element {
 pub fn export_panel(state: &UiSnapshot) -> Element {
     let available = !state.busy;
     let has_pages = !state.pages.is_empty();
+    let notices = state
+        .export_notices
+        .iter()
+        .filter(|notice| !notice.trim().is_empty())
+        .map(|notice| caption(notice.clone()))
+        .collect::<Vec<_>>();
     rsx! {
         StackPanel { spacing: 16.0,
             {section_header("PDF document","Export your current edits and annotations to a PDF you can share.")}
             {caption(format!("{} pages · {}",state.pages.len(),if state.export.paper=="original"{"Original page sizes".to_string()}else{format!("{} · {} DPI",state.export.paper,state.export.dpi as u32)}))}
             {panel_button("export-panel","Export PDF","export",has_pages&&available,true,||command("export"))}
+            Expander{name:"export-notices",header:format!("Last export notices ({})",notices.len()),is_visible:!notices.is_empty(),
+                horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                StackPanel{spacing:8.0,margin:(0.0,10.0),{notices}}
+            }
             {panel_action_rows([
                 panel_action("Selected pages", "export-selected", state.selection_count > 0 && available),
                 panel_action("Page as PNG", "export-png", state.selected_id.is_some() && available),

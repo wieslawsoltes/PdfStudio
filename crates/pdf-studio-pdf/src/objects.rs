@@ -14,6 +14,7 @@ use lopdf::{
     dictionary, Dictionary, Document, Object, ObjectId, Stream,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 type Matrix = [f32; 6];
 const IDENTITY: Matrix = [1., 0., 0., 1., 0., 0.];
@@ -139,6 +140,7 @@ struct State {
     // Font selection is part of graphics state. Keep the selected font object,
     // since a called Form can omit or shadow the caller's resource name.
     font: Option<Object>,
+    decoder: Option<Arc<crate::text_cmap::FontDecoder>>,
     size: f32,
     char_space: f32,
     word_space: f32,
@@ -161,6 +163,7 @@ impl Default for State {
             line: 1.,
             opacity: 1.,
             font: None,
+            decoder: None,
             size: 12.,
             char_space: 0.,
             word_space: 0.,
@@ -186,6 +189,15 @@ struct TextData {
     clipping: bool,
     paint: bool,
     uncertain: bool,
+    runs: Vec<crate::RichTextRun>,
+    decoded_exact: bool,
+}
+struct MarkedScope {
+    id: Option<String>,
+    start: usize,
+    before: State,
+    first_node: usize,
+    frame: Option<crate::TextFrame>,
 }
 #[derive(Clone)]
 struct Node {
@@ -193,6 +205,9 @@ struct Node {
     path: Vec<usize>,
     start: usize,
     end: usize,
+    paint_start: usize,
+    paint_end: usize,
+    owner_matrix: Matrix,
     state: State,
     marker: Option<String>,
     text: Option<TextData>,
@@ -210,6 +225,7 @@ struct Scope {
 }
 struct Scan {
     nodes: Vec<Node>,
+    cmaps: crate::CMapRegistry,
     // The renderer's initial page clip bounds unbounded shading only. Keep it
     // separate from explicit object clipping so off-page objects retain their
     // full editing geometry when moved partly outside the displayed CropBox.
@@ -344,14 +360,19 @@ fn fingerprint(scope_hash: u64, state: &State, start: usize, end: usize) -> Resu
     Ok(format!("{:016x}", h.0))
 }
 
-pub(crate) fn inspect(doc: &Document, page: ObjectId, limit: usize) -> Result<Vec<PageObject>> {
-    Ok(scan(doc, page, limit)?
+pub(crate) fn inspect(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<Vec<PageObject>> {
+    Ok(scan(doc, page, limit, cmaps)?
         .nodes
         .into_iter()
         .map(|n| n.info)
         .collect())
 }
-fn scan(doc: &Document, page: ObjectId, limit: usize) -> Result<Scan> {
+fn scan(doc: &Document, page: ObjectId, limit: usize, cmaps: &crate::CMapRegistry) -> Result<Scan> {
     let content = content::decode(doc, page, limit)?;
     let decoded = Content {
         operations: content.operations.clone(),
@@ -360,6 +381,7 @@ fn scan(doc: &Document, page: ObjectId, limit: usize) -> Result<Scan> {
     .len();
     let mut scan = Scan {
         nodes: vec![],
+        cmaps: cmaps.clone(),
         page_clip: intersect(pages::media_box(doc, page)?, pages::crop_box(doc, page)?),
         decoded,
         forms: HashSet::new(),
@@ -482,7 +504,7 @@ fn font_width(
     };
     Ok((width, ascent, descent, exact))
 }
-fn text_show(
+fn legacy_text_show(
     doc: &Document,
     state: &mut State,
     bytes: &[u8],
@@ -563,19 +585,154 @@ fn text_show(
     state.text_matrix = mul(state.text_matrix, translate(advance, 0.));
     Ok(())
 }
+fn text_show(
+    doc: &Document,
+    state: &mut State,
+    bytes: &[u8],
+    text: &mut TextData,
+    limit: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<()> {
+    let selected = state
+        .font
+        .as_ref()
+        .ok_or_else(|| invalid("text paint has no current font"))?;
+    let font = util::dict(doc, selected)?;
+    if state.decoder.is_none() {
+        match crate::text_cmap::FontDecoder::with_registry(doc, font, limit, cmaps) {
+            Ok(decoder) => state.decoder = Some(Arc::new(decoder)),
+            Err(PdfError::Unsupported(_)) => {
+                text.uncertain = true;
+                text.decoded_exact = false;
+                return legacy_text_show(doc, state, bytes, text, limit);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let decoder = state.decoder.as_ref().unwrap().clone();
+    let glyphs = decoder.decode(bytes)?;
+    let mut logical = String::new();
+    let first_transform = mul(state.matrix, state.text_matrix);
+    if text.first.is_none() {
+        text.first = Some(mul(
+            first_transform,
+            [state.hscale, 0., 0., 1., 0., state.rise],
+        ));
+        text.first_size = Some(state.size);
+    }
+    for glyph in glyphs {
+        let transform = mul(state.matrix, state.text_matrix);
+        let spacing = state.char_space
+            + if glyph.word_space {
+                state.word_space
+            } else {
+                0.
+            };
+        let (rect, advance) = if let Some([advance, vx, vy]) = glyph.vertical {
+            (
+                [
+                    -vx * state.size * state.hscale,
+                    (glyph.descent.min(-0.25) - vy) * state.size + state.rise,
+                    (glyph.width - vx) * state.size * state.hscale,
+                    (glyph.ascent.max(1.) - vy) * state.size + state.rise,
+                ],
+                [0., advance * state.size + spacing],
+            )
+        } else {
+            let advance = (glyph.width * state.size + spacing) * state.hscale;
+            (
+                [
+                    0f32.min(advance),
+                    glyph.descent.min(-0.25) * state.size + state.rise,
+                    0f32.max(advance).max(0.01),
+                    glyph.ascent.max(1.) * state.size + state.rise,
+                ],
+                [advance, 0.],
+            )
+        };
+        text.bounds = union(text.bounds, bounds(transform, rect));
+        text.uncertain |= !glyph.exact;
+        if let Some(value) = glyph.text {
+            logical.push_str(&value)
+        } else {
+            logical.push('�');
+            text.decoded_exact = false;
+        }
+        state.text_matrix = mul(state.text_matrix, translate(advance[0], advance[1]));
+    }
+    if !bytes.is_empty() {
+        text.paint |= state.render != 3 && state.render != 7;
+        text.clipping |= state.render >= 4;
+    }
+    text.text.push_str(&logical);
+    if !logical.is_empty() {
+        let base = font
+            .get(b"BaseFont")
+            .and_then(Object::as_name)
+            .unwrap_or(b"");
+        let base = String::from_utf8_lossy(base);
+        let key = selected
+            .as_reference()
+            .ok()
+            .map(|id| format!("pdf:{}:{}", id.0, id.1))
+            .or_else(|| (!base.is_empty()).then(|| base.to_string()));
+        text.runs.push(crate::RichTextRun {
+            text: logical,
+            font: key,
+            size: state.size,
+            color: state.fill.unwrap_or([0.; 3]),
+            weight: if base.contains("Bold") { 700 } else { 400 },
+            italic: base.contains("Italic") || base.contains("Oblique"),
+            letter_spacing: state.char_space,
+            word_spacing: state.word_space,
+            baseline_shift: state.rise,
+            ..Default::default()
+        });
+    }
+    Ok(())
+}
+
 fn text_array(
     doc: &Document,
     state: &mut State,
     values: &[Object],
     text: &mut TextData,
     limit: usize,
+    cmaps: &crate::CMapRegistry,
 ) -> Result<()> {
+    if state.decoder.is_none() {
+        if let Some(font) = state.font.as_ref() {
+            match crate::text_cmap::FontDecoder::with_registry(
+                doc,
+                util::dict(doc, font)?,
+                limit,
+                cmaps,
+            ) {
+                Ok(decoder) => state.decoder = Some(Arc::new(decoder)),
+                Err(PdfError::Unsupported(_)) => {
+                    text.uncertain = true;
+                    text.decoded_exact = false;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
     for value in values {
         match value {
-            Object::String(bytes, _) => text_show(doc, state, bytes, text, limit)?,
+            Object::String(bytes, _) => text_show(doc, state, bytes, text, limit, cmaps)?,
             Object::Integer(_) | Object::Real(_) => {
-                let amount = -util::number(value)? / 1000. * state.size * state.hscale;
-                state.text_matrix = mul(state.text_matrix, translate(amount, 0.));
+                let vertical = state.decoder.as_ref().is_some_and(|d| d.vertical());
+                let amount = -util::number(value)? / 1000.
+                    * state.size
+                    * if vertical { 1. } else { state.hscale };
+                state.text_matrix = mul(
+                    state.text_matrix,
+                    if vertical {
+                        translate(0., amount)
+                    } else {
+                        translate(amount, 0.)
+                    },
+                );
             }
             _ => return Err(invalid("TJ array expects strings and numbers")),
         }
@@ -649,6 +806,11 @@ fn register(
         replace_image: safe && kind == "image",
         clip: safe,
         copy: movable,
+        group: movable,
+        ungroup: movable && kind == "form",
+        edit_path: safe && kind == "path",
+        promote_inline_image: safe && kind == "image" && resource.is_none(),
+        reflow_text: safe && kind == "text" && text.as_ref().is_some_and(|t| t.decoded_exact),
     };
     let index = scan.nodes.len();
     scan.nodes.push(Node {
@@ -671,10 +833,17 @@ fn register(
             visible,
             capabilities,
             unsupported_reason: reason,
+            path: None,
+            text_runs: text.as_ref().map(|t| t.runs.clone()).unwrap_or_default(),
+            text_frame: None,
+            text_frame_matrix: None,
         },
         path: scope.path.clone(),
         start,
         end,
+        paint_start: start,
+        paint_end: end,
+        owner_matrix: scope.base,
         state: state.clone(),
         marker,
         text,
@@ -706,7 +875,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
     state.matrix = scope.base;
     state.clip = scope.clip;
     let mut stack = vec![];
-    let mut markers: Vec<(Option<String>, usize, State, usize)> = vec![];
+    let mut markers: Vec<MarkedScope> = vec![];
     let mut path_start = None;
     let mut path_state = state.clone();
     let mut path_bounds: Option<Rect> = None;
@@ -791,6 +960,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     if a.len() == 2 {
                         util::dict(doc, &a[0])?;
                         state.font = Some(a[0].clone());
+                        state.decoder = None;
                         state.size = util::number(&a[1])?;
                     } else {
                         return Err(invalid("ExtGState Font requires a font object and size"));
@@ -817,6 +987,8 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     clipping: false,
                     paint: false,
                     uncertain: false,
+                    runs: vec![],
+                    decoded_exact: true,
                 });
             }
             "ET" => {
@@ -843,7 +1015,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         "text",
                         b,
                         &rendered,
-                        markers.iter().rev().find_map(|m| m.0.clone()),
+                        markers.iter().rev().find_map(|m| m.id.clone()),
                         Some(t),
                         None,
                         false,
@@ -859,6 +1031,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 let font = util::dict(doc, scope.resources.get(b"Font")?)?.get(name)?;
                 util::dict(doc, font)?;
                 state.font = Some(font.clone());
+                state.decoder = None;
                 state.size = util::number(&operation.operands[1])?;
             }
             "Tc" => state.char_space = nums(operation, 1)?[0],
@@ -934,6 +1107,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                             .as_array()?,
                         t,
                         scan.limit,
+                        &scan.cmaps,
                     )?;
                 } else {
                     let i = if operator == "\"" { 2 } else { 0 };
@@ -947,6 +1121,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                             .as_str()?,
                         t,
                         scan.limit,
+                        &scan.cmaps,
                     )?;
                 }
             }
@@ -1003,7 +1178,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         paint.stroke = state.stroke;
                         paint.line = state.line;
                         paint.opacity = state.opacity;
-                        register(
+                        let node_index = register(
                             &scope,
                             scan,
                             scope_hash,
@@ -1012,12 +1187,19 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                             "path",
                             b,
                             &paint,
-                            markers.iter().rev().find_map(|m| m.0.clone()),
+                            markers.iter().rev().find_map(|m| m.id.clone()),
                             None,
                             None,
                             path_clip,
                             None,
                         )?;
+                        match crate::vector::inspect(
+                            &scope.ops[start..index + 1],
+                            path_state.matrix,
+                        ) {
+                            Ok(geometry) => scan.nodes[node_index].info.path = Some(geometry),
+                            Err(_) => scan.nodes[node_index].info.capabilities.edit_path = false,
+                        }
                     }
                     if path_clip {
                         state.clip = Some(state.clip.map(|c| intersect(c, b)).unwrap_or(b));
@@ -1049,7 +1231,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     .get(b"Subtype")
                     .and_then(Object::as_name)
                     .unwrap_or(b"");
-                let marker = markers.iter().rev().find_map(|m| m.0.clone());
+                let marker = markers.iter().rev().find_map(|m| m.id.clone());
                 if subtype == b"Image" {
                     register(
                         &scope,
@@ -1105,6 +1287,12 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         false,
                         None,
                     )?;
+                    if stream.dict.has(b"Group")
+                        || stream.dict.has(b"OC")
+                        || stream.dict.has(b"Ref")
+                    {
+                        scan.nodes[node_index].info.capabilities.ungroup = false;
+                    }
                     let parent = scan.nodes[node_index].info.id.clone();
                     let id = value.as_reference().ok();
                     let cycle = id.is_some_and(|id| scan.forms.contains(&id));
@@ -1122,13 +1310,19 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         return Err(PdfError::Limit("nested Form content bytes".into()));
                     }
                     let ops = Content::decode_strict(&bytes)?.operations;
-                    let resources = stream
-                        .dict
-                        .get(b"Resources")
-                        .ok()
-                        .map(|v| util::dict(doc, v).cloned())
-                        .transpose()?
-                        .unwrap_or_else(|| scope.resources.clone());
+                    let resources = form_resources(doc, stream, &scope.resources)?;
+                    if let Some(reason) = color_space_conflict(
+                        doc,
+                        &scope.resources,
+                        &resources,
+                        ResourceMerge::Flatten,
+                    )? {
+                        scan.nodes[node_index].info.capabilities.ungroup = false;
+                        scan.nodes[node_index]
+                            .info
+                            .unsupported_reason
+                            .get_or_insert(reason);
+                    }
                     let mut path = scope.path.clone();
                     path.push(index);
                     let mut initial = state.clone();
@@ -1153,6 +1347,14 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     )?;
                     if let Some(id) = id {
                         scan.forms.remove(&id);
+                    }
+                    if !bounded_children
+                        || scan.nodes[node_index + 1..].iter().any(|child| {
+                            child.info.parent_id.as_deref() == Some(parent.as_str())
+                                && !child.info.capabilities.copy
+                        })
+                    {
+                        scan.nodes[node_index].info.capabilities.ungroup = false;
                     }
                     if bounded_children {
                         let visible_bounds = scan.nodes[node_index + 1..]
@@ -1209,7 +1411,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     "image",
                     bounds(state.matrix, [0., 0., 1., 1.]),
                     &state,
-                    markers.iter().rev().find_map(|m| m.0.clone()),
+                    markers.iter().rev().find_map(|m| m.id.clone()),
                     None,
                     None,
                     false,
@@ -1230,7 +1432,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     "shading",
                     b,
                     &state,
-                    markers.iter().rev().find_map(|m| m.0.clone()),
+                    markers.iter().rev().find_map(|m| m.id.clone()),
                     None,
                     operation
                         .operands
@@ -1256,12 +1458,102 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 } else {
                     None
                 };
-                markers.push((marker, index, state.clone(), scan.nodes.len()));
+                let frame = if operator == "BDC"
+                    && operation.operands.first().and_then(|v| v.as_name().ok())
+                        == Some(b"PdfStudioTextFrame")
+                {
+                    let data = operation
+                        .operands
+                        .get(1)
+                        .ok_or_else(|| invalid("text-frame metadata dictionary missing"))?
+                        .as_dict()?
+                        .get(b"Frame")?
+                        .as_str()?;
+                    if data.len() > scan.limit {
+                        return Err(PdfError::Limit("text-frame metadata bytes".into()));
+                    }
+                    let frame: crate::TextFrame = serde_json::from_slice(data)?;
+                    crate::text_layout::validate(&frame)?;
+                    Some(frame)
+                } else {
+                    None
+                };
+                markers.push(MarkedScope {
+                    id: marker,
+                    start: index,
+                    before: state.clone(),
+                    first_node: scan.nodes.len(),
+                    frame,
+                });
             }
             "EMC" => {
-                let (marker, start, before, first_node) = markers
+                let MarkedScope {
+                    id: marker,
+                    start,
+                    before,
+                    first_node,
+                    frame,
+                } = markers
                     .pop()
                     .ok_or_else(|| invalid("unbalanced marked content"))?;
+                if let Some(frame) = frame {
+                    if scan.nodes[first_node..].iter().any(|n| {
+                        n.path != scope.path
+                            || !matches!(n.info.kind.as_str(), "text" | "path")
+                            || n.clipped_path
+                            || n.text.as_ref().is_some_and(|t| t.clipping)
+                    }) {
+                        return Err(PdfError::Unsupported(
+                            "text-frame metadata encloses unsupported paint or clipping content"
+                                .into(),
+                        ));
+                    }
+                    let b = bounds(before.matrix, frame.rect);
+                    let size = frame.runs.first().map(|r| r.size).unwrap_or(12.);
+                    let text = TextData {
+                        entry: before.matrix,
+                        text: frame.runs.iter().map(|r| r.text.as_str()).collect(),
+                        bounds: Some(b),
+                        first: Some(mul(
+                            before.matrix,
+                            translate(frame.rect[0], frame.rect[3] - size),
+                        )),
+                        first_size: Some(size),
+                        clipping: false,
+                        paint: true,
+                        uncertain: false,
+                        runs: frame.runs.clone(),
+                        decoded_exact: true,
+                    };
+                    let mut appearance = before.clone();
+                    appearance.fill = frame.runs.first().map(|r| r.color);
+                    if let Some(painted) = scan.nodes[first_node..]
+                        .iter()
+                        .find(|n| n.info.kind == "text")
+                        .or_else(|| scan.nodes[first_node..].first())
+                    {
+                        appearance.opacity = painted.info.opacity;
+                        appearance.line = painted.info.stroke_width;
+                    }
+                    scan.nodes.truncate(first_node);
+                    let new = register(
+                        &scope,
+                        scan,
+                        scope_hash,
+                        start,
+                        index + 1,
+                        "text",
+                        b,
+                        &appearance,
+                        markers.iter().rev().find_map(|m| m.id.clone()),
+                        Some(text),
+                        None,
+                        false,
+                        None,
+                    )?;
+                    scan.nodes[new].info.text_frame = Some(frame);
+                    scan.nodes[new].info.text_frame_matrix = Some(before.matrix);
+                }
                 if let Some(marker) = marker {
                     let mut painted = scan.nodes[first_node..]
                         .iter_mut()
@@ -1302,11 +1594,17 @@ fn state_only(operations: &[Operation]) -> Vec<Operation> {
     for operation in operations {
         match operation.operator.as_str() {
             "BDC" => {
-                let own = operation.operands.first().and_then(|x| x.as_name().ok())
-                    == Some(b"PdfStudioObject");
+                let own = matches!(
+                    operation.operands.first().and_then(|x| x.as_name().ok()),
+                    Some(b"PdfStudioObject" | b"PdfStudioTextFrame")
+                );
                 markers.push(own);
                 if !own {
-                    output.push(operation.clone());
+                    let mut replay = operation.clone();
+                    if let Some(Object::Dictionary(properties)) = replay.operands.get_mut(1) {
+                        properties.remove(b"ActualText");
+                    }
+                    output.push(replay);
                 }
             }
             "BMC" => {
@@ -1377,8 +1675,10 @@ fn isolated_prefix(ops: &[Operation], node: &Node) -> Result<Vec<Operation>> {
             "q" => open.push("Q"),
             "BMC" | "BDC" => {
                 let own = operation.operator == "BDC"
-                    && operation.operands.first().and_then(|x| x.as_name().ok())
-                        == Some(b"PdfStudioObject");
+                    && matches!(
+                        operation.operands.first().and_then(|x| x.as_name().ok()),
+                        Some(b"PdfStudioObject" | b"PdfStudioTextFrame")
+                    );
                 marker_stack.push(own);
                 if !own {
                     open.push("EMC");
@@ -1420,6 +1720,92 @@ fn tag(marker: &str, body: Vec<Operation>) -> Vec<Operation> {
     result.extend(body);
     result.push(op("EMC"));
     result
+}
+fn text_frame_tag(frame: &crate::TextFrame, body: Vec<Operation>) -> Result<Vec<Operation>> {
+    let mut result = vec![Operation::new(
+        "BDC",
+        vec![
+            Object::Name(b"PdfStudioTextFrame".to_vec()),
+            dictionary! {"Frame"=>Object::string_literal(serde_json::to_string(frame)?)}.into(),
+        ],
+    )];
+    result.extend(body);
+    result.push(op("EMC"));
+    Ok(result)
+}
+fn replace_frame_body(
+    doc: &mut Document,
+    fonts: &mut FontState,
+    resources: &mut Dictionary,
+    original: &[Operation],
+    node: &Node,
+    frame: &crate::TextFrame,
+    matrix: Matrix,
+    limit: usize,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Operation>> {
+    let mut current = node.state.matrix;
+    let mut stack = vec![];
+    let mut range = None;
+    for (index, operation) in original.iter().enumerate() {
+        if operation.operator == "BDC"
+            && operation.operands.first().and_then(|v| v.as_name().ok())
+                == Some(b"PdfStudioTextFrame")
+        {
+            let mut depth = 1usize;
+            let mut end = index + 1;
+            while end < original.len() {
+                match original[end].operator.as_str() {
+                    "BDC" | "BMC" => depth += 1,
+                    "EMC" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+            }
+            if depth != 0 {
+                return Err(invalid("unbalanced text-frame metadata"));
+            }
+            range = Some((index, end + 1, current));
+            break;
+        }
+        if node.info.text_frame.is_none() && node.start + index == node.paint_start {
+            range = Some((index, node.paint_end - node.start, current));
+            break;
+        }
+        match operation.operator.as_str() {
+            "q" => stack.push(current),
+            "Q" => {
+                current = stack
+                    .pop()
+                    .ok_or_else(|| invalid("unbalanced object graphics state"))?
+            }
+            "cm" => current = mul(current, mat(operation)?),
+            _ => {}
+        }
+    }
+    let (start, end, entry) =
+        range.ok_or_else(|| invalid("text object content range disappeared"))?;
+    let rendered = crate::text_layout::render(doc, fonts, frame, resources, limit)?;
+    warnings.extend(rendered.layout.warnings);
+    let mut replacement = vec![op("q"), number_op("cm", &mul(inv(entry)?, matrix))];
+    if node.info.opacity != 1. {
+        let id = doc.add_object(
+            dictionary! {"Type"=>"ExtGState","ca"=>node.info.opacity,"CA"=>node.info.opacity},
+        );
+        let name = add_resource(doc, resources, b"ExtGState", "PSOpacity", id)?;
+        replacement.push(Operation::new("gs", vec![Object::Name(name)]));
+    }
+    replacement.extend(text_frame_tag(&rendered.frame, rendered.operations)?);
+    replacement.push(op("Q"));
+    let mut result = original[..start].to_vec();
+    result.extend(replacement);
+    result.extend_from_slice(&original[end..]);
+    Ok(strip_object_markers(&result))
 }
 fn draw_isolated(body: &[Operation], relative: Option<Matrix>) -> Vec<Operation> {
     let mut result = vec![op("q")];
@@ -1493,6 +1879,374 @@ fn changed_stream(
     Ok(Stream::new(dict, data))
 }
 
+fn default_color_space(name: &[u8]) -> Option<&'static [u8]> {
+    match name {
+        b"DefaultGray" => Some(b"DeviceGray"),
+        b"DefaultRGB" => Some(b"DeviceRGB"),
+        b"DefaultCMYK" => Some(b"DeviceCMYK"),
+        _ => None,
+    }
+}
+
+fn form_resources(doc: &Document, form: &Stream, caller: &Dictionary) -> Result<Dictionary> {
+    let Some(resources) = form.dict.get(b"Resources").ok() else {
+        return Ok(caller.clone());
+    };
+    let mut resources = util::dict(doc, resources)?.clone();
+    let Some(inherited) = caller.get(b"ColorSpace").ok() else {
+        return Ok(resources);
+    };
+    let inherited = util::dict(doc, inherited)?;
+    let mut colors = resources
+        .get(b"ColorSpace")
+        .ok()
+        .map(|v| util::dict(doc, v).cloned())
+        .transpose()?
+        .unwrap_or_default();
+    let mut changed = false;
+    for key in [b"DefaultGray".as_slice(), b"DefaultRGB", b"DefaultCMYK"] {
+        if !colors.has(key) {
+            if let Ok(value) = inherited.get(key) {
+                colors.set(key.to_vec(), value.clone());
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        resources.set("ColorSpace", colors);
+    }
+    Ok(resources)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ResourceMerge {
+    NewGroup,
+    GroupMember,
+    Flatten,
+}
+
+fn same_color_space(doc: &Document, left: &Object, right: &Object) -> Result<bool> {
+    fn same(
+        doc: &Document,
+        left: &Object,
+        right: &Object,
+        depth: usize,
+        work: &mut usize,
+    ) -> Result<bool> {
+        *work += 1;
+        if depth > 64 || *work > 100_000 {
+            return Err(PdfError::Limit("color-space resource comparison".into()));
+        }
+        if let (Object::Reference(a), Object::Reference(b)) = (left, right) {
+            if a == b {
+                return Ok(true);
+            }
+        }
+        let left = util::resolve(doc, left)?;
+        let right = util::resolve(doc, right)?;
+        Ok(match (left, right) {
+            (Object::Array(a), Object::Array(b)) if a.len() == b.len() => {
+                for (a, b) in a.iter().zip(b) {
+                    if !same(doc, a, b, depth + 1, work)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Object::Dictionary(a), Object::Dictionary(b)) if a.len() == b.len() => {
+                for (key, value) in a.iter() {
+                    let Ok(other) = b.get(key) else {
+                        return Ok(false);
+                    };
+                    if !same(doc, value, other, depth + 1, work)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Object::Integer(_) | Object::Real(_), Object::Integer(_) | Object::Real(_)) => {
+                util::number(left)? == util::number(right)?
+            }
+            // Stream equality is conservative: profiles encoded differently can
+            // retain their own scope even when their decoded colours are equal.
+            (Object::Stream(a), Object::Stream(b)) => {
+                if a.content.len().max(b.content.len()) > 1024 * 1024 {
+                    return Ok(false);
+                }
+                a == b
+            }
+            _ => left == right,
+        })
+    }
+    same(doc, left, right, 0, &mut 0)
+}
+
+fn color_space_conflict(
+    doc: &Document,
+    target: &Dictionary,
+    source: &Dictionary,
+    mode: ResourceMerge,
+) -> Result<Option<String>> {
+    let source = source
+        .get(b"ColorSpace")
+        .ok()
+        .map(|value| util::dict(doc, value))
+        .transpose()?;
+    let target = target
+        .get(b"ColorSpace")
+        .ok()
+        .map(|v| util::dict(doc, v))
+        .transpose()?;
+    if mode == ResourceMerge::GroupMember {
+        for key in [b"DefaultGray".as_slice(), b"DefaultRGB", b"DefaultCMYK"] {
+            let device = Object::Name(default_color_space(key).unwrap().to_vec());
+            let from = source.and_then(|d| d.get(key).ok()).unwrap_or(&device);
+            let into = target.and_then(|d| d.get(key).ok()).unwrap_or(&device);
+            if !same_color_space(doc, from, into)? {
+                return Ok(Some(format!("Grouping requires separate default-color scopes for /{}; the members have different effective device colours.", String::from_utf8_lossy(key))));
+            }
+        }
+    }
+    let Some(source) = source else {
+        return Ok(None);
+    };
+    for (name, value) in source.iter() {
+        let existing = target.and_then(|dict| dict.get(name).ok());
+        let compatible = match existing {
+            Some(existing) => same_color_space(doc, value, existing)?,
+            None if mode != ResourceMerge::NewGroup => match default_color_space(name) {
+                Some(device) => same_color_space(doc, value, &Object::Name(device.to_vec()))?,
+                None => true,
+            },
+            None => true,
+        };
+        if !compatible {
+            let name = String::from_utf8_lossy(name);
+            return Ok(Some(if default_color_space(name.as_bytes()).is_some() {
+                format!("Ungrouping requires a separate default-color scope for /{name}; flattening would change device, image or shading colours.")
+            } else {
+                format!("Ungrouping requires a separate named color-space scope for /{name}; image or shading resources can depend on its original name.")
+            }));
+        }
+    }
+    Ok(None)
+}
+
+fn merge_resources(
+    doc: &mut Document,
+    target: &mut Dictionary,
+    source: &Dictionary,
+    operations: &mut [Operation],
+    mode: ResourceMerge,
+) -> Result<()> {
+    if let Some(reason) = color_space_conflict(doc, target, source, mode)? {
+        return Err(PdfError::Unsupported(reason));
+    }
+    // Color-space names can be referenced implicitly by device operators and
+    // inside image/shading dictionaries, not only by CS/cs. Keep those bindings
+    // intact; incompatible scopes must remain separate Forms.
+    if let Ok(value) = source.get(b"ColorSpace") {
+        let source_colors = util::dict(doc, value)?.clone();
+        let mut target_colors = target
+            .get(b"ColorSpace")
+            .ok()
+            .map(|v| util::dict(doc, v).cloned())
+            .transpose()?
+            .unwrap_or_default();
+        for (name, value) in source_colors.iter() {
+            if !target_colors.has(name)
+                && (mode == ResourceMerge::NewGroup || default_color_space(name).is_none())
+            {
+                target_colors.set(name.clone(), value.clone());
+            }
+        }
+        if !target_colors.is_empty() {
+            target.set("ColorSpace", target_colors);
+        }
+    }
+    let mut mappings: HashMap<Vec<u8>, HashMap<Vec<u8>, Vec<u8>>> = HashMap::new();
+    for category in [
+        b"Font".as_slice(),
+        b"XObject",
+        b"ExtGState",
+        b"Pattern",
+        b"Shading",
+        b"Properties",
+    ] {
+        if let Ok(entries) = source.get(category) {
+            let entries = util::dict(doc, entries)?.clone();
+            let mut mapping = HashMap::new();
+            for (name, value) in entries.iter() {
+                let id = match value {
+                    Object::Reference(id) => *id,
+                    _ => doc.add_object(value.clone()),
+                };
+                mapping.insert(
+                    name.clone(),
+                    add_resource(doc, target, category, "PSResource", id)?,
+                );
+            }
+            mappings.insert(category.to_vec(), mapping);
+        }
+    }
+    for operation in operations {
+        let (category, index) = match operation.operator.as_str() {
+            "Tf" => (b"Font".as_slice(), 0),
+            "Do" => (b"XObject".as_slice(), 0),
+            "gs" => (b"ExtGState".as_slice(), 0),
+            "sh" => (b"Shading".as_slice(), 0),
+            "CS" | "cs" => (b"ColorSpace".as_slice(), 0),
+            "SCN" | "scn" => (
+                b"Pattern".as_slice(),
+                operation.operands.len().saturating_sub(1),
+            ),
+            "BDC" | "DP" => (b"Properties".as_slice(), 1),
+            "BI" => {
+                if let Some(Object::Stream(stream)) = operation.operands.first_mut() {
+                    for key in [b"CS".as_slice(), b"ColorSpace"] {
+                        if let Ok(Object::Name(name)) = stream.dict.get(key) {
+                            if let Some(new) = mappings
+                                .get(b"ColorSpace".as_slice())
+                                .and_then(|m| m.get(name))
+                            {
+                                stream.dict.set(key, Object::Name(new.clone()));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if let Some(Object::Name(name)) = operation.operands.get_mut(index) {
+            if let Some(new) = mappings.get(category).and_then(|m| m.get(name)) {
+                *name = new.clone();
+            }
+        }
+    }
+    Ok(())
+}
+fn form_prefix(doc: &Document, form: &Stream) -> Result<Vec<Operation>> {
+    if form.dict.has(b"Group") || form.dict.has(b"OC") || form.dict.has(b"Ref") {
+        return Err(PdfError::Unsupported("ungrouping a transparency, optional-content, or reference Form would change its rendering semantics".into()));
+    }
+    let mut prefix = vec![op("q")];
+    if let Ok(matrix) = form.dict.get(b"Matrix") {
+        let values = util::resolve(doc, matrix)?.as_array()?;
+        if values.len() != 6 {
+            return Err(invalid("Form matrix needs six numbers"));
+        }
+        prefix.push(Operation::new("cm", values.clone()));
+    }
+    let b = util::rect(doc, form.dict.get(b"BBox")?)?;
+    prefix.extend([
+        number_op("re", &[b[0], b[1], b[2] - b[0], b[3] - b[1]]),
+        op("W"),
+        op("n"),
+    ]);
+    Ok(prefix)
+}
+fn promoted_image(
+    doc: &Document,
+    stream: &Stream,
+    resources: &Dictionary,
+    limit: usize,
+) -> Result<Stream> {
+    if stream.content.len() > limit {
+        return Err(PdfError::Limit("inline image bytes".into()));
+    }
+    let mut dict = Dictionary::new();
+    for (key, value) in stream.dict.iter() {
+        let full: &[u8] = match key.as_slice() {
+            b"W" => b"Width",
+            b"H" => b"Height",
+            b"BPC" => b"BitsPerComponent",
+            b"CS" => b"ColorSpace",
+            b"D" => b"Decode",
+            b"DP" => b"DecodeParms",
+            b"F" => b"Filter",
+            b"IM" => b"ImageMask",
+            b"I" => b"Interpolate",
+            other => other,
+        };
+        dict.set(full, value.clone());
+    }
+    fn color(doc: &Document, value: &Object, res: &Dictionary) -> Result<Object> {
+        Ok(match value {
+            Object::Name(name) => match name.as_slice() {
+                b"G" | b"Gray" => Object::Name(b"DeviceGray".to_vec()),
+                b"RGB" => Object::Name(b"DeviceRGB".to_vec()),
+                b"CMYK" => Object::Name(b"DeviceCMYK".to_vec()),
+                b"I" => Object::Name(b"Indexed".to_vec()),
+                b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Indexed" => value.clone(),
+                b"RGBA" | b"DeviceRGBA" => {
+                    return Err(PdfError::Unsupported(
+                        "DeviceRGBA inline images are not a PDF image color space".into(),
+                    ))
+                }
+                _ => util::dict(doc, res.get(b"ColorSpace")?)?.get(name)?.clone(),
+            },
+            Object::Array(a) => {
+                let mut a = a.clone();
+                if let Some(first) = a.first_mut() {
+                    *first = color(doc, first, res)?;
+                }
+                if matches!(a.first().and_then(|v| v.as_name().ok()), Some(b"Indexed")) {
+                    if let Some(base) = a.get_mut(1) {
+                        *base = color(doc, base, res)?;
+                    }
+                }
+                Object::Array(a)
+            }
+            _ => value.clone(),
+        })
+    }
+    if let Ok(value) = dict.get(b"ColorSpace") {
+        let value = color(doc, value, resources)?;
+        dict.set("ColorSpace", value);
+    }
+    dict.set("Type", "XObject");
+    dict.set("Subtype", "Image");
+    Ok(Stream::new(dict, stream.content.clone()))
+}
+
+fn replace_path_body(
+    original: &[Operation],
+    node: &Node,
+    path: &crate::PathGeometry,
+) -> Result<Vec<Operation>> {
+    let mut matrix = node.state.matrix;
+    let mut stack = vec![];
+    let mut out = vec![];
+    for (offset, operation) in original.iter().enumerate() {
+        match operation.operator.as_str() {
+            "q" => stack.push(matrix),
+            "Q" => {
+                matrix = stack
+                    .pop()
+                    .ok_or_else(|| invalid("unbalanced object graphics state"))?
+            }
+            "cm" => matrix = mul(matrix, mat(operation)?),
+            _ => {}
+        }
+        let index = node.start + offset;
+        if index >= node.paint_start && index < node.paint_end {
+            if index + 1 == node.paint_end {
+                out.extend(crate::vector::operations(path, inv(matrix)?)?);
+                continue;
+            }
+            if matches!(
+                operation.operator.as_str(),
+                "m" | "l" | "c" | "v" | "y" | "h" | "re"
+            ) {
+                continue;
+            }
+        }
+        out.push(operation.clone());
+    }
+    Ok(strip_object_markers(&out))
+}
+
 struct EditContext<'a> {
     nodes: &'a [Node],
     selected: BTreeSet<String>,
@@ -1500,9 +2254,11 @@ struct EditContext<'a> {
     nonce: String,
     next: usize,
     markers: Vec<String>,
+    warnings: Vec<String>,
     limit: usize,
     fonts: &'a mut FontState,
     image: Option<ObjectId>,
+    group: Option<ObjectId>,
 }
 impl EditContext<'_> {
     fn marker(&mut self) -> String {
@@ -1546,6 +2302,11 @@ fn selected_nodes(nodes: &[Node], targets: &[ObjectTarget]) -> Result<BTreeSet<S
 fn check_edit(node: &Node, edit: &ObjectEdit) -> Result<()> {
     let c = &node.info.capabilities;
     let enabled = match edit {
+        ObjectEdit::Group => c.group,
+        ObjectEdit::Ungroup => c.ungroup,
+        ObjectEdit::ReplacePath { .. } => c.edit_path,
+        ObjectEdit::PromoteInlineImage => c.promote_inline_image,
+        ObjectEdit::ReplaceTextFrame { .. } => c.reflow_text,
         ObjectEdit::Transform { .. } | ObjectEdit::TransformEach { .. } => c.transform,
         ObjectEdit::Delete => c.delete,
         ObjectEdit::Duplicate { .. } => c.duplicate,
@@ -1566,6 +2327,24 @@ fn check_edit(node: &Node, edit: &ObjectEdit) -> Result<()> {
 }
 fn validate_edit(edit: &ObjectEdit, selected: &BTreeSet<String>) -> Result<()> {
     match edit {
+        ObjectEdit::ReplaceTextFrame { frame, matrix } => {
+            crate::text_layout::validate(frame)?;
+            if let Some(matrix) = matrix {
+                valid_matrix(*matrix)?;
+            }
+            if selected.len() != 1 {
+                return Err(invalid("select one text object to reflow"));
+            }
+        }
+        ObjectEdit::Group if selected.len() < 2 => {
+            return Err(invalid("select at least two objects to group"))
+        }
+        ObjectEdit::ReplacePath { path } => {
+            if selected.len() != 1 {
+                return Err(invalid("select one path to replace its nodes"));
+            }
+            crate::vector::validate(path)?;
+        }
         ObjectEdit::Transform { matrix }
         | ObjectEdit::Duplicate { matrix }
         | ObjectEdit::CopyToPage { matrix, .. } => valid_matrix(*matrix)?,
@@ -1646,13 +2425,7 @@ fn rewrite_scope(
         let original = util::resolve(doc, xobjects.get(&name)?)?
             .as_stream()?
             .clone();
-        let child_resources = original
-            .dict
-            .get(b"Resources")
-            .ok()
-            .map(|v| util::dict(doc, v).cloned())
-            .transpose()?
-            .unwrap_or_else(|| resources.clone());
+        let child_resources = form_resources(doc, &original, &resources)?;
         let bytes = original.get_plain_content_with_limit(context.limit)?;
         let child_ops = Content::decode_strict(&bytes)?.operations;
         let mut child_path = path.to_vec();
@@ -1688,6 +2461,44 @@ fn rewrite_scope(
                 "interleaved paint objects cannot be edited independently".into(),
             ));
         }
+    }
+    if matches!(context.edit, ObjectEdit::Group) {
+        let group = context
+            .group
+            .ok_or_else(|| invalid("group content is missing"))?;
+        if own.iter().any(|n| !n.info.capabilities.copy) {
+            return Err(PdfError::Unsupported(
+                "grouping in this scope requires independently bounded clipping and graphics state"
+                    .into(),
+            ));
+        }
+        let last = own
+            .iter()
+            .rposition(|n| context.selected.contains(&n.info.id))
+            .unwrap();
+        let name = add_resource(doc, &mut resources, b"XObject", "PSGroup", group)?;
+        let mut output = vec![];
+        for (index, node) in own.iter().enumerate() {
+            if context.selected.contains(&node.info.id) {
+                if index == last {
+                    let marker = context.marker();
+                    output.extend(tag(
+                        &marker,
+                        vec![
+                            op("q"),
+                            number_op("cm", &inv(node.owner_matrix)?),
+                            Operation::new("Do", vec![Object::Name(name.clone())]),
+                            op("Q"),
+                        ],
+                    ));
+                }
+            } else {
+                output.extend(isolated_prefix(&ops, node)?);
+            }
+        }
+        output.extend(state_only(&ops));
+        encode(output.clone(), context.limit)?;
+        return Ok((output, resources));
     }
     if let ObjectEdit::Arrange { position } = context.edit {
         if own.iter().any(|n| {
@@ -1747,10 +2558,129 @@ fn rewrite_scope(
             cursor = node.end;
             continue;
         }
+        if matches!(context.edit, ObjectEdit::Ungroup) {
+            let paint = &ops[node.paint_start];
+            let name = paint
+                .operands
+                .first()
+                .ok_or_else(|| invalid("Form name missing"))?
+                .as_name()?;
+            let source =
+                util::resolve(doc, util::dict(doc, resources.get(b"XObject")?)?.get(name)?)?
+                    .as_stream()?
+                    .clone();
+            let mut prefix = form_prefix(doc, &source)?;
+            let child_ops =
+                Content::decode_strict(&source.get_plain_content_with_limit(context.limit)?)?
+                    .operations;
+            let child_resources = form_resources(doc, &source, &resources)?;
+            let mut child_path = node.path.clone();
+            child_path.push(node.paint_start);
+            let children = context
+                .nodes
+                .iter()
+                .filter(|child| child.path == child_path)
+                .cloned()
+                .collect::<Vec<_>>();
+            if children.is_empty() {
+                return Err(PdfError::Unsupported(
+                    "Form has no independently editable direct children".into(),
+                ));
+            }
+            let mut flattened = vec![];
+            for child in children {
+                if !child.info.capabilities.copy {
+                    return Err(PdfError::Unsupported(
+                        "a Form child depends on unsupported clipping or graphics state".into(),
+                    ));
+                }
+                let marker = context.marker();
+                flattened.extend(tag(&marker, isolated_prefix(&child_ops, &child)?));
+            }
+            merge_resources(
+                doc,
+                &mut resources,
+                &child_resources,
+                &mut flattened,
+                ResourceMerge::Flatten,
+            )?;
+            prefix.extend(flattened);
+            prefix.push(op("Q"));
+            let mut body = original.to_vec();
+            body.splice(
+                node.paint_start - node.start..node.paint_start - node.start + 1,
+                prefix,
+            );
+            // Drop only the outer parent's marker; retain fresh child identities.
+            let mut old_markers = vec![];
+            let mut flat = vec![];
+            for operation in body {
+                match operation.operator.as_str() {
+                    "BDC" | "BMC" => {
+                        let own = operation.operator == "BDC"
+                            && operation.operands.first().and_then(|v| v.as_name().ok())
+                                == Some(b"PdfStudioObject");
+                        let id = operation
+                            .operands
+                            .get(1)
+                            .and_then(|o| o.as_dict().ok())
+                            .and_then(|d| d.get(b"ID").ok())
+                            .and_then(|o| o.as_str().ok())
+                            .map(|b| String::from_utf8_lossy(b).into_owned());
+                        let drop =
+                            own && !id.as_ref().is_some_and(|id| context.markers.contains(id));
+                        old_markers.push(drop);
+                        if !drop {
+                            flat.push(operation);
+                        }
+                    }
+                    "EMC" => {
+                        if !old_markers.pop().unwrap_or(false) {
+                            flat.push(operation);
+                        }
+                    }
+                    _ => flat.push(operation),
+                }
+            }
+            output.extend(flat);
+            output.extend(replay);
+            cursor = node.end;
+            continue;
+        }
         let mut body = strip_object_markers(original);
         let mut relative = None;
         let duplicate = matches!(context.edit, ObjectEdit::Duplicate { .. });
         match context.edit {
+            ObjectEdit::ReplaceTextFrame { frame, matrix } => {
+                body = replace_frame_body(
+                    doc,
+                    context.fonts,
+                    &mut resources,
+                    original,
+                    &node,
+                    frame,
+                    matrix.unwrap_or(IDENTITY),
+                    context.limit,
+                    &mut context.warnings,
+                )?
+            }
+            ObjectEdit::ReplacePath { path } => body = replace_path_body(original, &node, path)?,
+            ObjectEdit::PromoteInlineImage => {
+                let image = original
+                    .iter()
+                    .find(|o| o.operator == "BI")
+                    .and_then(|o| o.operands.first())
+                    .ok_or_else(|| invalid("inline image disappeared"))?
+                    .as_stream()?;
+                let promoted = promoted_image(doc, image, &resources, context.limit)?;
+                let id = doc.add_object(promoted);
+                let name = add_resource(doc, &mut resources, b"XObject", "PSInline", id)?;
+                let paint = body
+                    .iter_mut()
+                    .find(|o| o.operator == "BI")
+                    .ok_or_else(|| invalid("inline image disappeared"))?;
+                *paint = Operation::new("Do", vec![Object::Name(name)]);
+            }
             ObjectEdit::Transform { matrix } | ObjectEdit::Duplicate { matrix } => {
                 relative = Some(mul(
                     mul(inv(node.state.matrix)?, *matrix),
@@ -1771,6 +2701,28 @@ fn rewrite_scope(
                 stroke_width,
                 opacity,
             } => {
+                if let Some(color) = fill {
+                    for operation in &mut body {
+                        if operation.operator == "BDC"
+                            && operation.operands.first().and_then(|v| v.as_name().ok())
+                                == Some(b"PdfStudioTextFrame")
+                        {
+                            if let Some(Object::Dictionary(properties)) =
+                                operation.operands.get_mut(1)
+                            {
+                                let mut frame: crate::TextFrame =
+                                    serde_json::from_slice(properties.get(b"Frame")?.as_str()?)?;
+                                for run in &mut frame.runs {
+                                    run.color = *color;
+                                }
+                                properties.set(
+                                    "Frame",
+                                    Object::string_literal(serde_json::to_string(&frame)?),
+                                );
+                            }
+                        }
+                    }
+                }
                 body.retain(|o| {
                     !(fill.is_some()
                         && matches!(o.operator.as_str(), "rg" | "g" | "k" | "cs" | "sc" | "scn")
@@ -1862,50 +2814,63 @@ fn rewrite_scope(
                 body = prefix;
             }
             ObjectEdit::ReplaceText { text, size, color } => {
-                let text = text
-                    .replace('\t', "    ")
-                    .replace("\r\n", "\n")
-                    .replace('\r', "\n");
-                let font = font::prepare(doc, context.fonts, &text)?;
-                let name = add_resource(doc, &mut resources, b"Font", "PSFont", font.id)?;
-                let first = node
-                    .text
-                    .as_ref()
-                    .and_then(|t| t.first)
-                    .ok_or_else(|| invalid("text block has no baseline"))?;
-                let matrix = mul(inv(node.text.as_ref().unwrap().entry)?, first);
-                let old_body = body;
-                body = vec![
-                    number_op("rg", color),
-                    op("BT"),
-                    Operation::new("Tf", vec![Object::Name(name), Object::Real(*size)]),
-                    number_op("Tc", &[0.]),
-                    number_op("Tw", &[0.]),
-                    number_op("Tz", &[100.]),
-                    number_op("Ts", &[0.]),
-                    Operation::new("Tr", vec![Object::Integer(0)]),
-                    number_op("TL", &[*size * 1.2]),
-                ];
-                for (index, line) in text.split('\n').enumerate() {
-                    body.push(number_op(
-                        "Tm",
-                        &mul(matrix, translate(0., -(index as f32) * size * 1.2)),
-                    ));
-                    body.push(Operation::new("Tj", vec![font.encode(line)?]));
+                if let Some(mut frame) = node.info.text_frame.clone() {
+                    frame.runs = vec![crate::RichTextRun {
+                        text: text.clone(),
+                        size: *size,
+                        color: *color,
+                        ..Default::default()
+                    }];
+                    body = replace_frame_body(
+                        doc,
+                        context.fonts,
+                        &mut resources,
+                        original,
+                        &node,
+                        &frame,
+                        node.info.text_frame_matrix.unwrap_or(IDENTITY),
+                        context.limit,
+                        &mut context.warnings,
+                    )?;
+                } else {
+                    let text = text
+                        .replace('\t', "    ")
+                        .replace("\r\n", "\n")
+                        .replace('\r', "\n");
+                    let font = font::prepare(doc, context.fonts, &text)?;
+                    let name = add_resource(doc, &mut resources, b"Font", "PSFont", font.id)?;
+                    let first = node
+                        .text
+                        .as_ref()
+                        .and_then(|t| t.first)
+                        .ok_or_else(|| invalid("text block has no baseline"))?;
+                    let matrix = mul(inv(node.text.as_ref().unwrap().entry)?, first);
+                    body = vec![
+                        number_op("rg", color),
+                        op("BT"),
+                        Operation::new("Tf", vec![Object::Name(name), Object::Real(*size)]),
+                        number_op("Tc", &[0.]),
+                        number_op("Tw", &[0.]),
+                        number_op("Tz", &[100.]),
+                        number_op("Ts", &[0.]),
+                        Operation::new("Tr", vec![Object::Integer(0)]),
+                        number_op("TL", &[*size * 1.2]),
+                    ];
+                    for (index, line) in text.split('\n').enumerate() {
+                        body.push(number_op(
+                            "Tm",
+                            &mul(matrix, translate(0., -(index as f32) * size * 1.2)),
+                        ));
+                        body.push(Operation::new("Tj", vec![font.encode(line)?]));
+                    }
+                    body.push(op("ET"));
+                    let begin = node.paint_start - node.start;
+                    let end = node.paint_end - node.start;
+                    let mut replacement = original[..begin].to_vec();
+                    replacement.extend(body);
+                    replacement.extend_from_slice(&original[end..]);
+                    body = strip_object_markers(&replacement);
                 }
-                body.push(op("ET"));
-                let begin = old_body
-                    .iter()
-                    .position(|operation| operation.operator == "BT")
-                    .ok_or_else(|| invalid("selected text object lost BT"))?;
-                let end = old_body
-                    .iter()
-                    .rposition(|operation| operation.operator == "ET")
-                    .ok_or_else(|| invalid("selected text object lost ET"))?;
-                let mut replacement = old_body[..begin].to_vec();
-                replacement.extend(body);
-                replacement.extend_from_slice(&old_body[end + 1..]);
-                body = replacement;
             }
             ObjectEdit::Clip { rect } => {
                 let inverse = inv(node.state.matrix)?;
@@ -1974,13 +2939,7 @@ fn object_form(doc: &mut Document, page: ObjectId, node: &Node, limit: usize) ->
         let original = util::resolve(doc, util::dict(doc, resources.get(b"XObject")?)?.get(name)?)?
             .as_stream()?
             .clone();
-        let child_resources = original
-            .dict
-            .get(b"Resources")
-            .ok()
-            .map(|v| util::dict(doc, v).cloned())
-            .transpose()?
-            .unwrap_or_else(|| resources.clone());
+        let child_resources = form_resources(doc, &original, &resources)?;
         let bytes = original.get_plain_content_with_limit(limit)?;
         let child_ops = Content::decode_strict(&bytes)?.operations;
         let (child_ops, child_resources) = build(
@@ -2032,7 +2991,8 @@ pub(crate) fn edit(
     max_pages: usize,
     image: Option<ObjectId>,
 ) -> Result<EditOutcome> {
-    let inventory = scan(doc, page, limit)?;
+    let cmaps = fonts.cmaps.clone();
+    let inventory = scan(doc, page, limit, &cmaps)?;
     let selected = selected_nodes(&inventory.nodes, targets)?;
     validate_edit(edit, &selected)?;
     for node in &inventory.nodes {
@@ -2051,6 +3011,126 @@ pub(crate) fn edit(
         h.add(target.fingerprint.as_bytes());
     }
     let nonce = format!("ps:{:x}:{:016x}", doc.max_id + 1, h.0);
+    if matches!(edit, ObjectEdit::Group) {
+        let chosen = inventory
+            .nodes
+            .iter()
+            .filter(|n| selected.contains(&n.info.id))
+            .collect::<Vec<_>>();
+        let mut group_ops = vec![];
+        let mut group_resources = Dictionary::new();
+        let mut bbox = pages::media_box(doc, page)?;
+        for (index, node) in chosen.iter().enumerate() {
+            bbox = union(Some(bbox), node.info.bounds).unwrap();
+            let id = object_form(doc, page, node, limit)?;
+            let form = doc.get_object(id)?.as_stream()?.clone();
+            let source_resources = util::dict(doc, form.dict.get(b"Resources")?)?.clone();
+            let mut body =
+                Content::decode_strict(&form.get_plain_content_with_limit(limit)?)?.operations;
+            merge_resources(
+                doc,
+                &mut group_resources,
+                &source_resources,
+                &mut body,
+                if index == 0 {
+                    ResourceMerge::NewGroup
+                } else {
+                    ResourceMerge::GroupMember
+                },
+            )?;
+            // The artificial export wrapper's page BBox is not a new clip on
+            // selected objects. Real ancestral Form clips remain in this body.
+            group_ops.extend(tag(&format!("{nonce}:member:{index}"), body));
+        }
+        bbox = [
+            (bbox[0] - 1000.).max(-MAX_COORD),
+            (bbox[1] - 1000.).max(-MAX_COORD),
+            (bbox[2] + 1000.).min(MAX_COORD),
+            (bbox[3] + 1000.).min(MAX_COORD),
+        ];
+        let group=doc.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>util::array(&bbox),"Resources"=>group_resources},encode(group_ops,limit)?));
+        let content = content::decode(doc, page, limit)?;
+        let same_owner = chosen.iter().all(|n| n.path == chosen[0].path);
+        if same_owner {
+            let mut context = EditContext {
+                nodes: &inventory.nodes,
+                selected,
+                edit: &ObjectEdit::Group,
+                nonce: nonce.clone(),
+                next: 0,
+                markers: vec![],
+                warnings: vec![],
+                limit,
+                fonts,
+                image: None,
+                group: Some(group),
+            };
+            let (ops, resources) = rewrite_scope(
+                doc,
+                content.operations,
+                util::page_resources(doc, page)?,
+                &[],
+                &mut context,
+            )?;
+            let id = write_page(doc, page, ops, resources, limit)?;
+            let object_ids = scan(doc, page, limit, &cmaps)?
+                .nodes
+                .into_iter()
+                .filter(|n| {
+                    n.marker
+                        .as_ref()
+                        .is_some_and(|m| context.markers.contains(m))
+                })
+                .map(|n| n.info.id)
+                .collect();
+            return Ok(EditOutcome {
+                object_id: Some(id.into()),
+                object_ids,
+                warnings: vec![],
+            });
+        }
+        let mut context = EditContext {
+            nodes: &inventory.nodes,
+            selected,
+            edit: &ObjectEdit::Delete,
+            nonce: nonce.clone(),
+            next: 0,
+            markers: vec![],
+            warnings: vec![],
+            limit,
+            fonts,
+            image: None,
+            group: None,
+        };
+        let (ops, mut resources) = rewrite_scope(
+            doc,
+            content.operations,
+            util::page_resources(doc, page)?,
+            &[],
+            &mut context,
+        )?;
+        let name = add_resource(doc, &mut resources, b"XObject", "PSGroup", group)?;
+        write_page(doc, page, ops, resources, limit)?;
+        let marker = format!("{nonce}:group");
+        let id = content::append_isolated(
+            doc,
+            page,
+            encode(
+                tag(
+                    &marker,
+                    vec![Operation::new("Do", vec![Object::Name(name)])],
+                ),
+                limit,
+            )?,
+        )?;
+        let object_ids = scan(doc, page, limit, &cmaps)?
+            .nodes
+            .into_iter()
+            .filter(|n| n.marker.as_deref() == Some(marker.as_str()))
+            .map(|n| n.info.id)
+            .collect();
+        return Ok(EditOutcome{object_id:Some(id.into()),object_ids,warnings:vec!["Grouped objects retain their relative paint order and the new group is placed at the front of the page.".into()]});
+    }
     if let ObjectEdit::CopyToPage {
         page: target_page,
         matrix,
@@ -2089,9 +3169,11 @@ pub(crate) fn edit(
                 nonce: nonce.clone(),
                 next: 0,
                 markers: vec![],
+                warnings: vec![],
                 limit,
                 fonts,
                 image: None,
+                group: None,
             };
             let (ops, res) = rewrite_scope(
                 doc,
@@ -2103,7 +3185,7 @@ pub(crate) fn edit(
             write_page(doc, page, ops, res, limit)?;
         }
         let id = content::append_isolated(doc, destination, encode(draws, limit)?)?;
-        let result = scan(doc, destination, limit)?;
+        let result = scan(doc, destination, limit, &cmaps)?;
         return Ok(EditOutcome {
             object_id: Some(id.into()),
             object_ids: result
@@ -2123,9 +3205,11 @@ pub(crate) fn edit(
         nonce,
         next: 0,
         markers: vec![],
+        warnings: vec![],
         limit,
         fonts,
         image,
+        group: None,
     };
     let (ops, res) = rewrite_scope(
         doc,
@@ -2135,7 +3219,7 @@ pub(crate) fn edit(
         &mut context,
     )?;
     let id = write_page(doc, page, ops, res, limit)?;
-    let result = scan(doc, page, limit)?;
+    let result = scan(doc, page, limit, &cmaps)?;
     let ids = result
         .nodes
         .into_iter()
@@ -2146,16 +3230,191 @@ pub(crate) fn edit(
         })
         .map(|n| n.info.id)
         .collect();
+    let mut warnings = context.warnings;
+    if matches!(edit, ObjectEdit::Delete) {
+        warnings.push("Deleting a paint occurrence is not secure redaction; shared resources and previous source assets can retain its data.".into());
+    } else if matches!(edit, ObjectEdit::ReplaceText { .. }) {
+        warnings.push("The selected text object was replaced using the explicitly registered font (or the engine's Helvetica fallback). Paragraphs outside this object are not reflowed.".into());
+    }
+    warnings.sort();
+    warnings.dedup();
     Ok(EditOutcome {
         object_id: Some(id.into()),
         object_ids: ids,
-        warnings: if matches!(edit, ObjectEdit::Delete) {
-            vec!["Deleting a paint occurrence is not secure redaction; shared resources and previous source assets can retain its data.".into()]
-        } else if matches!(edit, ObjectEdit::ReplaceText { .. }) {
-            vec!["The selected text object was replaced using the explicitly registered font (or the engine's Helvetica fallback). Paragraphs outside this object are not reflowed.".into()]
-        } else {
-            vec![]
-        },
+        warnings,
+    })
+}
+
+pub(crate) fn add_text_frame(
+    doc: &mut Document,
+    fonts: &mut FontState,
+    page: ObjectId,
+    frame: &crate::TextFrame,
+    limit: usize,
+) -> Result<EditOutcome> {
+    let cmaps = fonts.cmaps.clone();
+    let mut resources = util::page_resources(doc, page)?;
+    let rendered = crate::text_layout::render(doc, fonts, frame, &mut resources, limit)?;
+    let marker = format!("ps:frame:{}", doc.max_id + 1);
+    let body = tag(
+        &marker,
+        text_frame_tag(&rendered.frame, rendered.operations)?,
+    );
+    doc.get_dictionary_mut(page)?.set("Resources", resources);
+    let id = content::append_isolated(doc, page, encode(body, limit)?)?;
+    let object_ids = scan(doc, page, limit, &cmaps)?
+        .nodes
+        .into_iter()
+        .filter(|n| n.marker.as_deref() == Some(marker.as_str()))
+        .map(|n| n.info.id)
+        .collect();
+    Ok(EditOutcome {
+        object_id: Some(id.into()),
+        object_ids,
+        warnings: rendered.layout.warnings,
+    })
+}
+
+pub(crate) fn export_objects(
+    doc: &Document,
+    page: ObjectId,
+    targets: &[ObjectTarget],
+    limit: usize,
+    max_bytes: usize,
+    max_objects: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<Vec<u8>> {
+    let inventory = scan(doc, page, limit, cmaps)?;
+    let selected = selected_nodes(&inventory.nodes, targets)?;
+    let chosen = inventory
+        .nodes
+        .iter()
+        .filter(|n| selected.contains(&n.info.id))
+        .collect::<Vec<_>>();
+    let mut source = doc.clone();
+    let mut forms = vec![];
+    for node in chosen {
+        if !node.info.capabilities.copy {
+            return Err(PdfError::Unsupported(
+                "selected object cannot be copied independently".into(),
+            ));
+        }
+        forms.push(object_form(&mut source, page, node, limit)?);
+    }
+    let mut payload = Document::with_version("1.7");
+    let copied =
+        crate::clipboard::copy_forms(&source, &mut payload, &forms, max_bytes, max_objects)?;
+    cmaps.embed_into_document(&mut payload)?;
+    let mut objects = Dictionary::new();
+    let mut draws = vec![];
+    for (index, id) in copied.forms.into_iter().enumerate() {
+        let name = format!("Object{index}");
+        objects.set(name.as_bytes(), id);
+        draws.extend(tag(
+            &format!("clipboard:{index}"),
+            vec![Operation::new("Do", vec![Object::Name(name.into_bytes())])],
+        ));
+    }
+    let contents = payload.add_object(Stream::new(Dictionary::new(), encode(draws, limit)?));
+    let pages = payload.new_object_id();
+    let page=payload.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>util::array(&pages::media_box(doc,page)?),"Resources"=>dictionary!{"XObject"=>objects},"Contents"=>contents});
+    payload.objects.insert(
+        pages,
+        dictionary! {"Type"=>"Pages","Kids"=>vec![Object::Reference(page)],"Count"=>1}.into(),
+    );
+    let catalog =
+        payload.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages,"PdfStudioClipboard"=>1});
+    payload.trailer.set("Root", catalog);
+    crate::layers::merge(&mut payload, &source, Some(&copied.remap))?;
+    if payload.objects.len() > max_objects {
+        return Err(PdfError::Limit("clipboard PDF object count".into()));
+    }
+    let mut bytes = vec![];
+    payload.save_to(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(PdfError::Limit("clipboard PDF bytes".into()));
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn import_objects(
+    doc: &mut Document,
+    page: ObjectId,
+    source: &Document,
+    matrix: Matrix,
+    limit: usize,
+    max_bytes: usize,
+    max_objects: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<EditOutcome> {
+    valid_matrix(matrix)?;
+    if source
+        .catalog()?
+        .get(b"PdfStudioClipboard")
+        .and_then(Object::as_i64)
+        .ok()
+        != Some(1)
+    {
+        return Err(invalid(
+            "object clipboard PDF version marker is missing or unsupported",
+        ));
+    }
+    let pages = pages::list(source, 2)?;
+    if pages.len() != 1 {
+        return Err(invalid("object clipboard must contain exactly one page"));
+    }
+    let source_page = pages[0];
+    let inventory = scan(source, source_page, limit, cmaps)?;
+    let roots = inventory
+        .nodes
+        .iter()
+        .filter(|n| n.path.is_empty())
+        .collect::<Vec<_>>();
+    if roots.is_empty() || roots.len() > 1000 {
+        return Err(invalid(
+            "object clipboard contains no paints or exceeds its target limit",
+        ));
+    }
+    let mut source = source.clone();
+    let mut forms = vec![];
+    for node in roots {
+        if !node.info.capabilities.copy {
+            return Err(PdfError::Unsupported(
+                "clipboard contains content that cannot be imported independently".into(),
+            ));
+        }
+        forms.push(object_form(&mut source, source_page, node, limit)?);
+    }
+    let copied = crate::clipboard::copy_forms(&source, doc, &forms, max_bytes, max_objects)?;
+    crate::layers::merge(doc, &source, Some(&copied.remap))?;
+    let nonce = format!("ps:import:{}", doc.max_id);
+    let mut markers = vec![];
+    let mut draws = vec![];
+    for (index, id) in copied.forms.into_iter().enumerate() {
+        let name = util::add_resource(doc, page, b"XObject", "PSImported", id)?;
+        let marker = format!("{nonce}:{index}");
+        markers.push(marker.clone());
+        draws.extend(tag(
+            &marker,
+            vec![
+                op("q"),
+                number_op("cm", &matrix),
+                Operation::new("Do", vec![Object::Name(name)]),
+                op("Q"),
+            ],
+        ));
+    }
+    let id = content::append_isolated(doc, page, encode(draws, limit)?)?;
+    let object_ids = scan(doc, page, limit, cmaps)?
+        .nodes
+        .into_iter()
+        .filter(|n| n.marker.as_ref().is_some_and(|m| markers.contains(m)))
+        .map(|n| n.info.id)
+        .collect();
+    Ok(EditOutcome {
+        object_id: Some(id.into()),
+        object_ids,
+        warnings: vec![],
     })
 }
 
@@ -2209,6 +3468,7 @@ pub(crate) fn add_rgba(
     bytes: &[u8],
     rect: Rect,
     limit: usize,
+    cmaps: &crate::CMapRegistry,
 ) -> Result<EditOutcome> {
     util::validate_rect(rect)?;
     let id = rgba_image(doc, width, height, bytes, limit)?;
@@ -2234,7 +3494,7 @@ pub(crate) fn add_rgba(
         ],
     );
     let stream = content::append_isolated(doc, page, encode(operations, limit)?)?;
-    let object_ids = scan(doc, page, limit)?
+    let object_ids = scan(doc, page, limit, cmaps)?
         .nodes
         .into_iter()
         .filter(|n| n.marker.as_deref() == Some(&marker))

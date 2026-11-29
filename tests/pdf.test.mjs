@@ -24,6 +24,7 @@ import { AssetStore } from '../web/lib/storage.js';
 import { paintAnnotations, burnRedactions } from '../web/lib/annotations.js';
 import { createAnnotation } from '../web/lib/annotations.js';
 import { saveOriginalPdf, originalSaveCandidate } from '../web/lib/pdf-native-save.js';
+import { StudioController } from '../web/lib/controller.js';
 
 const temporary = await mkdtemp(join(tmpdir(), 'pdf-studio-pdf-tests-'));
 await mkdir(join(temporary, 'vendor'));
@@ -417,6 +418,125 @@ test('a redacted source cannot leak shared PDF resources through another exporte
     ),
   );
 });
+
+for (const flattenAnnotations of [false, true]) {
+  test(`selected-only ${flattenAnnotations ? 'composed' : 'original-size'} export isolates omitted redactions while preserving unrelated vectors`, async () => {
+    const pdf = await PDFDocument.create(),
+      font = await pdf.embedFont(StandardFonts.Helvetica),
+      pages = [pdf.addPage([300, 400]), pdf.addPage([300, 400])],
+      secret = 'SECRET_IN_UNSELECTED_SHARED_FORM';
+    const sharedForm = pdf.context.register(
+      pdf.context.flateStream(`BT /F1 12 Tf 1 0 0 1 20 100 Tm (${secret}) Tj ET`, {
+        Type: 'XObject',
+        Subtype: 'Form',
+        BBox: [0, 0, 300, 400],
+        Resources: { Font: { F1: font.ref } },
+      }),
+    );
+    const resources = pdf.context.register(
+      pdf.context.obj({ Font: { F1: font.ref }, XObject: { SharedSecret: sharedForm } }),
+    );
+    for (const page of pages) page.node.set(PDFName.of('Resources'), resources);
+    pages[0].node.set(
+      PDFName.of('Contents'),
+      pdf.context.register(pdf.context.flateStream('/SharedSecret Do')),
+    );
+    // The selected sibling never paints the secret, but its shared resource
+    // dictionary still makes that Form reachable to a native/vector exporter.
+    pages[1].node.set(
+      PDFName.of('Contents'),
+      pdf.context.register(pdf.context.flateStream('0 0 1 rg 20 20 40 40 re f')),
+    );
+    const assets = new AssetStore(),
+      sourceId = await assets.put(new Blob([await pdf.save()], { type: 'application/pdf' }));
+    const sources = pages.map((_, index) =>
+      newPage(`preview-${index}`, `Source ${index}`, 300, 400, {
+        pdfSourceId: sourceId,
+        pdfPage: index,
+        pdfWidth: 300,
+        pdfHeight: 400,
+        pdfAnnotationBaseline: '[]',
+        pdfImportedAnnotationIds: [],
+      }),
+    );
+    sources[0].annotations = [
+      {
+        kind: 'redact',
+        points: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+    ];
+    const unrelated = await vectorSource();
+    unrelated.source.pdfSourceId = await assets.put(
+      await unrelated.assets.get(unrelated.source.pdfSourceId),
+    );
+    unrelated.source.pdfAnnotationBaseline = '[]';
+    const document = documentFor(sources[0], { dpi: 72, format: 'png', flattenAnnotations });
+    document.pages.push(sources[1], unrelated.source);
+    const before = structuredClone(document),
+      selectedIds = [sources[1].id, unrelated.source.id];
+    let rasterCalls = 0;
+    const studio = {
+      document,
+      assets,
+      selection: new Set(selectedIds),
+      progressUpdate() {},
+      processor: {
+        async request() {
+          assert.fail('A source with an omitted redaction reached native page assembly');
+        },
+        async call(operation, image) {
+          assert.equal(operation, 'process');
+          rasterCalls++;
+          return image;
+        },
+      },
+    };
+    const result = await StudioController.prototype.createPdf.call(studio, true);
+    assert.deepEqual(
+      document,
+      before,
+      'Selected export must not change project or redaction history',
+    );
+    assert.deepEqual([...studio.selection], selectedIds);
+    assert.deepEqual(
+      result.document.pages.map((page) => page.id),
+      selectedIds,
+    );
+    const saved = await PDFDocument.load(await result.blob.arrayBuffer());
+    assert.equal(saved.getPageCount(), 2);
+    for (const [, object] of saved.context.enumerateIndirectObjects()) {
+      if (!(object instanceof PDFRawStream)) continue;
+      const decoded = Buffer.from(decodePDFRawStream(object).decode()).toString('latin1');
+      assert.ok(
+        !decoded.includes(secret),
+        'No reachable output stream may retain the shared secret',
+      );
+    }
+    assert.equal(rasterCalls, 1, 'Only the sibling of the redacted source needs raster isolation');
+    assert.match(
+      await textOf(result.blob),
+      /VECTOR SOURCE/,
+      'Unrelated source content stays native',
+    );
+    const raster = [...saved.context.enumerateIndirectObjects()]
+      .map(([, object]) => object)
+      .find(
+        (object) =>
+          object instanceof PDFRawStream &&
+          object.dict.get(PDFName.of('Subtype'))?.toString() === '/Image',
+      );
+    assert.ok(raster, 'The selected sibling is saved as a new raster');
+    const width = raster.dict.lookup(PDFName.of('Width'), PDFNumber).asNumber(),
+      pixels = decodePDFRawStream(raster).decode();
+    assert.deepEqual(
+      [...pixels.slice((370 * width + 30) * 3, (370 * width + 30) * 3 + 3)],
+      [0, 0, 255],
+    );
+  });
+}
 
 test('quarter-rotated flattened overlays preserve text baselines, local axes and stroke dimensions', async () => {
   const { source, assets } = await vectorSource({ empty: true });

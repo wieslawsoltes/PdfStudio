@@ -128,8 +128,13 @@ the displayed page. `selectedObjectIds`, `objectSelectionBounds`, `objectRevisio
 `sourceId`, and `pageIndex` identify the current selection. `documentId` and
 `modelPageId` distinguish project references to the same original PDF page.
 `fontName` describes
-the replacement font; `canPaste`, `clipboardPage`, and `clipboardCut` describe the
-same-PDF object clipboard. These values are ephemeral UI state, not project history.
+the replacement font; `canPaste`, `clipboardPage`, `clipboardCut`, `clipboardCount`,
+`clipboardSourceDocument`, and `clipboardLabel` describe the portable object clipboard.
+The clipboard owns a self-contained PDF resource graph, survives source revisions and
+project switches, and is independent of asset lifetime. Cut exports successfully before
+committing its immediate undoable deletion. Paste is a new destination-project revision;
+paste-in-place omits the usual 12-point display-space offset. These values are ephemeral
+UI state, not project history.
 
 The native canvas emits a single `pdf-object-transform` on gesture completion:
 
@@ -156,6 +161,32 @@ text, crop, duplicate, delete, arrange, align, distribute, copy/cut/paste, and f
 actions are routed by `web/lib/pdf-objects.js`. Native capability checks and host
 validation both remain required. The complete native snapshot supplies all
 occurrences, while the object list mounts at most 128 records per list page.
+
+Path objects additionally supply a native `path` and normalized `viewPath`. The draft's
+`objectPathMode` switches object/node interaction. `pdf-object-node-select`, move, nudge,
+insert, delete, and convert operate on anchors/control points; move commands carry the
+original point and gesture identity/fingerprint guards. Anchor movement carries adjacent
+controls, and insertion subdivides the cubic exactly. Control linkage is measured in PDF
+space so rotation and non-square page viewports do not distort tangent lengths.
+`pdf-object-group`, `pdf-object-ungroup`, and `pdf-object-promote-inline-image` route to native
+transactional object edits, subject to per-occurrence capability flags.
+
+`textFrame` exposes the staged rich-run frame; `textFonts` exposes reusable font identities
+and labels. `pdf-object-run-select/add/delete/apply` changes only this draft.
+`pdf-object-text-frame` commits it as one PDF revision. The reusable frame stores its local
+rectangle/runs separately from `text_frame_matrix`; style-only changes preserve the exact
+matrix, and changing frame width reflows text without scaling glyphs. The drawer uses
+physical points from the displayed page's top-left anchor. Font IDs may be stable
+`embedded:<sha256>` or `standard:<BaseFont>` identities and remain usable after copy/paste.
+See [text editing](../../docs/pdf-text-editing.md) for the complete native data contract.
+
+Worker operations `pdf-export-objects`, `pdf-layout-text`, and `pdf-edit` use typed binary
+buffers for portable object graphs and registered fonts. Native page assembly uses
+`pdf-native-begin`, `pdf-native-merge`, `pdf-native-finish`, and `pdf-native-abort`; the host
+always aborts a failed session, limits cumulative input bytes, and never mutates project
+assets while saving. The successful export returns `warnings`; the transient top-level
+`exportNotices` array is scoped to the current document and shown by the native Save &
+export drawer. It is not written into project history.
 
 After `pdf-edit`, `revisePdf` rerenders affected source pages and reuses untouched
 preview assets while rebinding all project references to the new immutable PDF.

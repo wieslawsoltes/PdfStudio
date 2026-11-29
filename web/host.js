@@ -127,10 +127,25 @@ export async function setupHost(runtime, { appearance } = {}) {
           objects.editable &&
           selected &&
           selectedObjects.every((object) => object.capabilities?.[capability]);
+      const nodes =
+        selectedObjects.length === 1 &&
+        objects.draft.objectPathMode === 'nodes' &&
+        can('edit_path');
       let objectCommand = null;
-      if (can('delete') && ['Delete', 'Backspace'].includes(event.key))
+      if (nodes && ['Delete', 'Backspace'].includes(event.key)) {
+        event.preventDefault();
+        if (objects.draft.objectNodeHandle === 'anchor')
+          dispatch({
+            type: 'pdf-object-node-delete',
+            segment: Number(objects.draft.objectNodeSegment),
+          });
+        return;
+      } else if (can('delete') && ['Delete', 'Backspace'].includes(event.key))
         objectCommand = { type: 'pdf-object-delete' };
-      else if (selected && event.key === 'Escape') objectCommand = { type: 'pdf-object-clear' };
+      else if (selected && event.key === 'Escape')
+        objectCommand = nodes
+          ? { type: 'pdf-object-path-mode', value: 'object' }
+          : { type: 'pdf-object-clear' };
       else if (
         can('transform') &&
         !modifier &&
@@ -138,7 +153,7 @@ export async function setupHost(runtime, { appearance } = {}) {
       ) {
         const distance = event.shiftKey ? 10 : 1;
         objectCommand = {
-          type: 'pdf-object-nudge',
+          type: nodes ? 'pdf-object-node-nudge' : 'pdf-object-nudge',
           dx: event.key === 'ArrowLeft' ? -distance : event.key === 'ArrowRight' ? distance : 0,
           dy: event.key === 'ArrowUp' ? -distance : event.key === 'ArrowDown' ? distance : 0,
         };
@@ -153,7 +168,10 @@ export async function setupHost(runtime, { appearance } = {}) {
           objectCommand = {
             type: `pdf-object-${key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'duplicate'}`,
           };
-        else if (key === 'v' && objects.canPaste) objectCommand = { type: 'pdf-object-paste' };
+        else if (key === 'v' && objects.canPaste)
+          objectCommand = {
+            type: event.shiftKey ? 'pdf-object-paste-in-place' : 'pdf-object-paste',
+          };
       }
       if (objectCommand) {
         event.preventDefault();

@@ -230,7 +230,7 @@ pub fn Workspace() -> Element {
                 if matches!(kind, "project-open" | "project-new") {
                     next.show_document(true);
                 }
-                if kind == "pdf-object-mode"
+                if matches!(kind, "pdf-object-mode" | "pdf-object-path-mode")
                     || (kind == "tool" && command["tool"].as_str() == Some("pdf-object"))
                 {
                     next.task = Pane::Edit;

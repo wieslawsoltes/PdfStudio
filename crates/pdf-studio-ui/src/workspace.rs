@@ -255,9 +255,12 @@ impl Workspace {
             "sample" | "import" | "open-project" | "add-blank" => {
                 self.show_document(true);
             }
-            "tool" | "pdf-object-mode" | "auto-crop" | "page-layout" | "view-cover" => {
-                self.show_document(temporary_panes)
-            }
+            "tool"
+            | "pdf-object-mode"
+            | "pdf-object-path-mode"
+            | "auto-crop"
+            | "page-layout"
+            | "view-cover" => self.show_document(temporary_panes),
             "select-page" if temporary_panes && self.pane == Some(Pane::Pages) => {
                 self.pane = None;
             }
@@ -737,15 +740,17 @@ mod tests {
 
     #[test]
     fn pdf_object_selection_reveals_the_phone_canvas_and_retains_desktop_properties() {
-        for temporary in [false, true] {
-            let mut workspace = Workspace::default();
-            workspace.open(Pane::Edit);
-            workspace.before_command("pdf-object-mode", temporary);
-            assert_eq!(workspace.destination, Destination::Document);
-            assert_eq!(
-                workspace.pane,
-                if temporary { None } else { Some(Pane::Edit) }
-            );
+        for command in ["pdf-object-mode", "pdf-object-path-mode"] {
+            for temporary in [false, true] {
+                let mut workspace = Workspace::default();
+                workspace.open(Pane::Edit);
+                workspace.before_command(command, temporary);
+                assert_eq!(workspace.destination, Destination::Document);
+                assert_eq!(
+                    workspace.pane,
+                    if temporary { None } else { Some(Pane::Edit) }
+                );
+            }
         }
     }
 

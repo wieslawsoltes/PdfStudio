@@ -280,7 +280,13 @@ function originalPhysicalSize(source, width, height) {
 }
 
 /** Preserve source vectors unless pixel edits/redactions/unsupported appearances require rasterization. */
-export async function assemblePdf(document, assets, renderPage, onProgress = () => {}) {
+export async function assemblePdf(
+  document,
+  assets,
+  renderPage,
+  onProgress = () => {},
+  { redactedSourceIds = [] } = {},
+) {
   if (!document.pages.length) throw new Error('Add at least one page before exporting.');
   const options = document.export,
     pdf = await PDFDocument.create();
@@ -301,13 +307,15 @@ export async function assemblePdf(document, assets, renderPage, onProgress = () 
   const originalPdfs = new Map();
   // Page resource dictionaries can reference hidden objects shared with another
   // page. Once any page of a source is redacted, no original object from that
-  // source may be copied indirectly through a different exported page.
-  const redactedSources = new Set(
-    document.pages
+  // source may be copied indirectly through a different exported page. Callers
+  // exporting a selection carry the full project's source IDs into this scope.
+  const redactedSources = new Set([
+    ...redactedSourceIds,
+    ...document.pages
       .filter(hasRedactions)
       .map((page) => page.pdfSourceId)
       .filter(Boolean),
-  );
+  ]);
   for (let index = 0; index < document.pages.length; index++) {
     const source = document.pages[index];
     validateAnnotations(source.annotations);

@@ -14,6 +14,7 @@ pub mod page_layout;
 mod pages;
 mod pdf_object_geometry;
 mod pdf_objects;
+mod pdf_path_geometry;
 mod projects;
 mod review;
 mod settings;

@@ -35,6 +35,50 @@ impl PdfEditorSession {
     pub fn objects(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.objects(page).map_err(js_error)?).map_err(js_error)
     }
+    #[wasm_bindgen(js_name = exportObjects)]
+    pub fn export_objects(&self, page: usize, targets: &str) -> Result<Vec<u8>, JsValue> {
+        let targets: Vec<pdf_studio_pdf::ObjectTarget> =
+            parse_json(targets, 4 * 1024 * 1024, "PDF object clipboard targets")?;
+        self.editor.export_objects(page, &targets).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = importObjects)]
+    pub fn import_objects(
+        &mut self,
+        page: usize,
+        bytes: &[u8],
+        matrix: &str,
+    ) -> Result<String, JsValue> {
+        let matrix: [f32; 6] = parse_json(matrix, 1024, "PDF object clipboard placement")?;
+        serde_json::to_string(
+            &self
+                .editor
+                .import_objects(page, bytes, matrix)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = registerFont)]
+    pub fn register_font(&mut self, name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        self.editor.register_font(name, bytes).map_err(js_error)
+    }
+    pub fn fonts(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.fonts().map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = registerCMap)]
+    pub fn register_cmap(&mut self, name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+        self.editor.register_cmap(name, bytes).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = requiredCMaps)]
+    pub fn required_cmaps(&self) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.required_cmaps().map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = layoutTextFrame)]
+    pub fn layout_text_frame(&self, frame: &str) -> Result<String, JsValue> {
+        let frame: pdf_studio_pdf::TextFrame =
+            parse_json(frame, 4 * 1024 * 1024, "PDF text frame")?;
+        serde_json::to_string(&self.editor.layout_text_frame(&frame).map_err(js_error)?)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = addRgba)]
     pub fn add_rgba(
         &mut self,

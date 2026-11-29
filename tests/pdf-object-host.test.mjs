@@ -190,6 +190,17 @@ function harness(
     },
     publish() {},
     status: '',
+    assets: {
+      async get() {
+        return new Blob(['%PDF-source']);
+      },
+    },
+    processor: {
+      async request(operation) {
+        assert.equal(operation, 'pdf-export-objects');
+        return { bytes: new Uint8Array([37, 80, 68, 70]) };
+      },
+    },
   };
   const calls = [];
   const editing = {
@@ -202,8 +213,8 @@ function harness(
       ],
     },
     loaded: () => true,
-    async apply(commands, label) {
-      calls.push({ commands, label });
+    async apply(commands, label, binary = {}) {
+      calls.push({ commands, label, binary });
       return {
         outcomes: commands.map((command) => ({
           object_ids: command.targets.map((target) => target.id),
@@ -295,24 +306,22 @@ test('Form groups and their descendants cannot be selected for a double transfor
   assert.deepEqual([...workspace.ids], ['other', 'form']);
 });
 
-test('clipboard transfers preserve physical placement across rotated pages and bind to the exact PDF revision', async () => {
+test('portable clipboard retains physical placement across rotated pages and survives source revision/project changes', async () => {
   const { studio, workspace, calls } = harness();
   workspace.select(['a']);
-  workspace.copy(true);
+  await workspace.copy(true);
+  assert.equal(calls[0].commands[0].edit.type, 'delete');
   const sourceGeometry = workspace.geometry();
   studio.selectedId = 'page-b';
   workspace.inspect([], 2);
   assert.equal(workspace.snapshot(true).canPaste, true);
   const targetGeometry = workspace.geometry();
   await workspace.action('pdf-object-paste', {});
-  const command = calls[0].commands[0];
-  assert.equal(command.page, 0);
-  assert.equal(command.edit.page, 1);
-  assert.equal(command.edit.type, 'copy_to_page');
-  assert.equal(command.edit.remove_original, true);
+  const command = calls[1].binary;
+  assert.deepEqual([...command.clipboardBytes], [37, 80, 68, 70]);
   const original = [10, 100],
     sourceView = point(sourceGeometry.pdfToView, original);
-  const targetView = point(targetGeometry.pdfToView, point(command.edit.matrix, original));
+  const targetView = point(targetGeometry.pdfToView, point(command.clipboardMatrix, original));
   near(
     [targetView[0] * targetGeometry.width, targetView[1] * targetGeometry.height],
     [sourceView[0] * sourceGeometry.width + 12, sourceView[1] * sourceGeometry.height + 12],
@@ -320,11 +329,13 @@ test('clipboard transfers preserve physical placement across rotated pages and b
   studio.selectedId = 'page-a';
   workspace.inspect([object('a', [10, 100, 40, 120])], 3);
   workspace.select(['a']);
-  workspace.copy(false);
+  await workspace.copy(false);
   studio.page.pdfSourceId = 'new-source';
+  studio.document.id = 'another-project';
   workspace.inspect([object('a', [10, 100, 40, 120])], 4);
-  assert.equal(workspace.snapshot(true).canPaste, false);
-  await assert.rejects(workspace.action('pdf-object-paste', {}), /current PDF revision/);
+  assert.equal(workspace.snapshot(true).canPaste, true);
+  await workspace.action('pdf-object-paste-in-place', {});
+  near(calls.at(-1).binary.clipboardMatrix, [1, 0, 0, 1, 0, 0]);
 });
 
 test('per-object capabilities reject unsupported changes before a PDF revision is created', async () => {

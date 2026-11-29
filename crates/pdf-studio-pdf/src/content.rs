@@ -59,6 +59,7 @@ fn runs(
     page: ObjectId,
     content: &Content,
     limit: usize,
+    cmaps: &crate::text_cmap::CMapRegistry,
 ) -> Result<Vec<(TextRun, RunLocation)>> {
     let resources = util::page_resources(doc, page)?;
     let fonts = resources
@@ -73,6 +74,7 @@ fn runs(
     let mut current: Option<(Vec<u8>, f32)> = None;
     let mut stack = vec![];
     let mut result = vec![];
+    let mut decoders = std::collections::BTreeMap::new();
     for (operation_index, operation) in content.operations.iter().enumerate() {
         match operation.operator.as_str() {
             "q" => stack.push(current.clone()),
@@ -98,9 +100,16 @@ fn runs(
                     .map(|value| util::dict(doc, value))
                     .transpose()?;
                 let editable_font = font_dict.is_some_and(can_edit_font);
-                let font_encoding = font_dict
-                    .map(|font| font.get_font_encoding_with_limit(doc, limit))
-                    .transpose();
+                if let (Some(name), Some(dictionary)) = (font, font_dict) {
+                    if !decoders.contains_key(name) {
+                        decoders.insert(
+                            name.clone(),
+                            crate::text_cmap::FontDecoder::with_registry(
+                                doc, dictionary, limit, cmaps,
+                            ),
+                        );
+                    }
+                }
                 let slots = if operation.operator == "TJ" {
                     let values = operation
                         .operands
@@ -134,11 +143,15 @@ fn runs(
                             .map(font::win_ansi_decode)
                             .collect::<Option<String>>()
                     } else {
-                        font_encoding
-                            .as_ref()
-                            .ok()
-                            .and_then(|v| v.as_ref())
-                            .and_then(|encoding| Document::decode_text(encoding, bytes).ok())
+                        font.and_then(|name| decoders.get(name))
+                            .and_then(|decoder| decoder.as_ref().ok())
+                            .and_then(|decoder| decoder.decode(bytes).ok())
+                            .and_then(|glyphs| {
+                                glyphs
+                                    .into_iter()
+                                    .map(|glyph| glyph.text)
+                                    .collect::<Option<String>>()
+                            })
                     };
                     let reason = if unparsed_image {
                         Some("page contains an inline image the parser cannot round-trip".into())
@@ -204,9 +217,14 @@ fn can_edit_font(font: &Dictionary) -> bool {
     )
 }
 
-pub(crate) fn inspect(doc: &Document, page: ObjectId, limit: usize) -> Result<Vec<TextRun>> {
+pub(crate) fn inspect(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+    cmaps: &crate::text_cmap::CMapRegistry,
+) -> Result<Vec<TextRun>> {
     let content = decode(doc, page, limit)?;
-    Ok(runs(doc, page, &content, limit)?
+    Ok(runs(doc, page, &content, limit, cmaps)?
         .into_iter()
         .map(|(run, _)| run)
         .collect())
@@ -222,7 +240,13 @@ pub(crate) fn replace(
 ) -> Result<EditOutcome> {
     util::validate_text(text)?;
     let mut content = decode(doc, page, limit)?;
-    let locations = runs(doc, page, &content, limit)?;
+    let locations = runs(
+        doc,
+        page,
+        &content,
+        limit,
+        &crate::text_cmap::CMapRegistry::default(),
+    )?;
     let (run, location) = locations
         .get(index)
         .ok_or_else(|| PdfError::NotFound(format!("text run {index}")))?;

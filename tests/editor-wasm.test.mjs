@@ -371,10 +371,13 @@ if (binary) {
     }
   });
 
-  test('actual worker exposes native PDF edits and releases bounded signing reservations', async () => {
-    const source = (
-      await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8')
-    ).replace("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href));
+  test('actual worker exposes native editing and assembly and releases bounded sessions', async () => {
+    const source = (await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8'))
+      .replace("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href))
+      .replace(
+        "'./lib/pdf-native-assembly.js'",
+        JSON.stringify(new URL('../web/lib/pdf-native-assembly.js', import.meta.url).href),
+      );
     const worker = join(temporary, 'editing-worker.mjs');
     await writeFile(worker, source);
     const previousSelf = globalThis.self,
@@ -416,6 +419,64 @@ if (binary) {
           .getTextField('customer')
           .getText(),
         'Worker roundtrip',
+      );
+      const first = (await call({ operation: 'pdf-native-begin', bytes, pages: [0] })).message
+        .result;
+      const second = (await call({ operation: 'pdf-native-begin', bytes, pages: [0] })).message
+        .result;
+      assert.equal(first.pageCount, 1);
+      assert.match(
+        (await call({ operation: 'pdf-native-begin', bytes, pages: [0] })).message.error,
+        /Finish or cancel/,
+      );
+      const merged = await call({
+        operation: 'pdf-native-merge',
+        assemblyId: first.assemblyId,
+        bytes,
+        pages: [0],
+      });
+      assert.equal(merged.message.result.pageCount, 2);
+      const assembled = await call({
+        operation: 'pdf-native-finish',
+        assemblyId: first.assemblyId,
+        pages: [1, 0, 1],
+      });
+      assert.equal(assembled.transfer[0], assembled.message.result.bytes.buffer);
+      assert.equal((await PDFDocument.load(assembled.message.result.bytes)).getPageCount(), 3);
+      assert.match(
+        (await call({ operation: 'pdf-native-abort', assemblyId: first.assemblyId })).message.error,
+        /session has ended/,
+      );
+      assert.equal(
+        (await call({ operation: 'pdf-native-abort', assemblyId: second.assemblyId })).message
+          .result,
+        true,
+      );
+      assert.ok(
+        (await call({ operation: 'pdf-native-begin', bytes, pages: [9999] })).message.error,
+      );
+      const invalidFinish = (await call({ operation: 'pdf-native-begin', bytes, pages: [0] }))
+        .message.result;
+      assert.ok(
+        (
+          await call({
+            operation: 'pdf-native-finish',
+            assemblyId: invalidFinish.assemblyId,
+            pages: [9999],
+          })
+        ).message.error,
+      );
+      assert.match(
+        (await call({ operation: 'pdf-native-abort', assemblyId: invalidFinish.assemblyId }))
+          .message.error,
+        /session has ended/,
+      );
+      const restarted = (await call({ operation: 'pdf-native-begin', bytes, pages: [0] })).message
+        .result;
+      assert.equal(
+        (await call({ operation: 'pdf-native-abort', assemblyId: restarted.assemblyId })).message
+          .result,
+        true,
       );
       const a = (await call({ operation: 'signature-prepare', bytes })).message.result;
       const b = (await call({ operation: 'signature-prepare', bytes })).message.result;
