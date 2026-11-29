@@ -118,7 +118,7 @@ export class PdfEditingWorkspace {
     this.draft.metadataTitle = result.info.metadata.Title || '';
     this.draft.metadataAuthor = result.info.metadata.Author || '';
     this.draft.metadataSubject = result.info.metadata.Subject || '';
-    this.studio.status = `PDF details · ${this.runs.length} text segments · ${this.info.fields.length} form fields`;
+    this.studio.status = `PDF details · ${this.runs.length} text ${this.runs.length === 1 ? 'segment' : 'segments'} · ${this.info.fields.length} form ${this.info.fields.length === 1 ? 'field' : 'fields'}`;
     this.studio.publish();
     return result;
   }
