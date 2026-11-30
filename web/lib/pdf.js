@@ -34,6 +34,7 @@ import {
 import { pageGeometry, exportRasterSize, resizeRaster, MAX_EXPORT_PIXELS } from './pdf-layout.js';
 import {
   loadVectorSource,
+  vectorPageForView,
   visibleBox,
   nativePageSize,
   pageNeedsRaster,
@@ -870,15 +871,19 @@ export async function assemblePdf(
           source.pdfPage >= original.document.getPageCount()
         )
           throw new Error('The original PDF page is missing.');
-        originalPage = original.document.getPage(source.pdfPage);
-        stripManagedAnnotations(originalPage, source.pdfImportedAnnotationIds);
+        originalPage = vectorPageForView(original, source.pdfPage, source.pdfImportedAnnotationIds);
         vector = !pageNeedsRaster(originalPage);
-        if (vector) {
+        try {
           box = visibleBox(originalPage);
           physical = nativePageSize(originalPage);
           if (odd) physical.reverse();
           [width, height] = physical;
           rotation = (((originalPage.getRotation().angle + source.rotation) % 360) + 360) % 360;
+        } catch (error) {
+          if (vector) throw error;
+          // PDF.js may render malformed native geometry. Copy links only when
+          // the source-to-output coordinate transform can be established.
+          box = null;
         }
       }
     }
@@ -915,7 +920,6 @@ export async function assemblePdf(
           rotate: degrees(-rotation),
         });
       }
-      copyUriLinks(originalPage, page, box, rotation, g);
     } else {
       // Redacted pages contain only newly rasterized appearances. All overlays
       // are painted before the masks, and no OCR/source stream is copied.
@@ -945,6 +949,9 @@ export async function assemblePdf(
         canvas.width = canvas.height = 1;
       }
     }
+    // A pristine native page may need a raster for an unsupported appearance.
+    // Its links still have the same known native transform and remain usable.
+    if (originalPage && box) copyUriLinks(originalPage, page, box, rotation, g);
     if (!redacted) {
       if (source.annotations.length) {
         if (options.flattenAnnotations)

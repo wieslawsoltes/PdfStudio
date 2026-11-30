@@ -112,7 +112,7 @@ reopens the saved PDF with both PDF-lib and PDF.js. Timing samples are diagnosti
 the regression assertions concern correctness and avoided work rather than
 machine-specific latency thresholds.
 
-The final local run used Chromium Headless Shell 156.0.8078.108 and the optimized
+The recorded local run used Chromium Headless Shell 156.0.8078.108 and the optimized
 FerroUI browser build. These are complete application observations, measured from
 file selection to the first native preview and around the public edit call:
 

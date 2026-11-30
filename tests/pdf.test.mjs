@@ -18,7 +18,13 @@ import {
   degrees,
   StandardFonts,
 } from 'pdf-lib';
-import { assemblePdf, importPdf, pageGeometry, exportRasterSize } from '../web/lib/pdf.js';
+import {
+  assemblePdf,
+  importPdf,
+  rasterizePdfPage,
+  pageGeometry,
+  exportRasterSize,
+} from '../web/lib/pdf.js';
 import { newDocument, newPage, rotatePage } from '../web/lib/model.js';
 import { AssetStore } from '../web/lib/storage.js';
 import { paintAnnotations, burnRedactions } from '../web/lib/annotations.js';
@@ -227,6 +233,230 @@ test('NeedAppearances refreshes stale widget appearances from canonical field va
   const { source, assets } = await vectorSource({ form: true, staleForm: true }),
     output = await assemblePdf(documentFor(source), assets, noRaster);
   assert.match(await textOf(output), /UPDATED FIELD/);
+});
+
+async function directRelayoutSource({
+  form = false,
+  secondSquare = false,
+  foreignAppearance = false,
+} = {}) {
+  const pdf = await PDFDocument.create(),
+    page = pdf.addPage([200, 300]),
+    key = PDFName.of;
+  if (form) {
+    const field = pdf.getForm().createTextField('reviewer');
+    field.setText('FORM VALUE SURVIVES');
+    field.addToPage(page, { x: 20, y: 240, width: 160, height: 25 });
+  }
+  const annotations = page.node.Annots() || pdf.context.obj([]),
+    square = (x, name) =>
+      pdf.context.obj({
+        Type: 'Annot',
+        Subtype: 'Square',
+        Rect: [x, 40, x + 50, 80],
+        C: [0, 0, 1],
+        IC: [0, 0, 1],
+        F: 4,
+        NM: PDFString.of(name),
+      });
+  annotations.push(square(20, 'first-square'));
+  if (secondSquare) annotations.push(square(110, 'second-square'));
+  if (foreignAppearance) {
+    const appearance = pdf.context.register(
+      pdf.context.flateStream('0 1 0 rg 0 0 50 50 re f', {
+        Type: 'XObject',
+        Subtype: 'Form',
+        BBox: [0, 0, 50, 50],
+        Resources: {},
+      }),
+    );
+    annotations.push(
+      pdf.context.obj({
+        Type: 'Annot',
+        Subtype: 'Stamp',
+        Rect: [100, 130, 150, 180],
+        F: 4,
+        NM: PDFString.of('foreign-artwork'),
+        AP: { N: appearance },
+      }),
+    );
+  }
+  annotations.push(
+    pdf.context.obj({
+      Type: 'Annot',
+      Subtype: 'Link',
+      Rect: [100, 200, 180, 220],
+      Border: [0, 0, 0],
+      A: { S: 'URI', URI: PDFString.of('https://example.com/preserved-direct-link') },
+    }),
+  );
+  page.node.set(key('Annots'), annotations);
+  const bytes = await pdf.save(),
+    assets = new AssetStore(),
+    [source] = await importPdf(new File([bytes], 'direct-relayout.pdf'), assets, () => {}, 100, {
+      lazy: true,
+    });
+  assert.equal(source.annotations.length, secondSquare ? 2 : 1);
+  return { source, assets, bytes };
+}
+
+function nativePixel(image, options, x, y) {
+  const geometry = pageGeometry(200, 300, options, [200, 300]);
+  return pixel(
+    image,
+    Math.round(geometry.left + (x / 200) * geometry.width),
+    Math.round(geometry.pageHeight - geometry.bottom - (y / 300) * geometry.height),
+  );
+}
+
+function directLinks(page) {
+  return (page.node.Annots()?.asArray() || [])
+    .map((raw) => page.doc.context.lookup(raw))
+    .filter((annotation) => annotation.get(PDFName.of('Subtype'))?.toString() === '/Link')
+    .map((annotation) =>
+      annotation.lookup(PDFName.of('A'), PDFDict).get(PDFName.of('URI')).decodeText(),
+    );
+}
+
+function nativeRasterPixel(page, x, y) {
+  const images = page.node
+    .Resources()
+    .lookup(PDFName.of('XObject'), PDFDict)
+    .values()
+    .map((raw) => page.doc.context.lookup(raw))
+    .filter(
+      (object) =>
+        object instanceof PDFRawStream &&
+        object.dict.get(PDFName.of('Subtype'))?.toString() === '/Image',
+    );
+  assert.equal(images.length, 1);
+  const image = images[0],
+    width = image.dict.get(PDFName.of('Width')).asNumber(),
+    height = image.dict.get(PDFName.of('Height')).asNumber(),
+    pixels = decodePDFRawStream(image).decode(),
+    offset = (Math.floor(((300 - y) / 300) * height) * width + Math.floor((x / 200) * width)) * 3;
+  assert.equal(image.dict.get(PDFName.of('ColorSpace')).toString(), '/DeviceRGB');
+  assert.equal(pixels.length, width * height * 3);
+  return [...pixels.slice(offset, offset + 3)];
+}
+
+for (const form of [false, true]) {
+  test(`relayout preserves direct review overlays and links in duplicate views${form ? ' after flattening a leading widget' : ''}`, async () => {
+    const { source, assets, bytes } = await directRelayoutSource({ form }),
+      document = documentFor(source, { paper: 'A4', dpi: 72 });
+    assert.deepEqual(source.pdfImportedAnnotationIds, [form ? 'direct:1' : 'direct:0']);
+    const duplicate = structuredClone(source);
+    duplicate.id = crypto.randomUUID();
+    document.pages.push(duplicate);
+    for (const [index, page] of document.pages.entries())
+      page.annotations[0] = {
+        ...page.annotations[0],
+        fill: '#ff0000',
+        color: '#ff0000',
+        contents: `View ${index + 1}`,
+      };
+    const before = structuredClone(document),
+      output = await assemblePdf(document, assets, noRaster),
+      parsed = await PDFDocument.load(await output.arrayBuffer());
+    assert.equal(parsed.getForm().getFields().length, 0);
+    for (let index = 0; index < 2; index++) {
+      const page = parsed.getPage(index),
+        annots = page.node
+          .Annots()
+          .asArray()
+          .map((raw) => parsed.context.lookup(raw));
+      assert.deepEqual(directLinks(page), ['https://example.com/preserved-direct-link']);
+      assert.equal(annots.length, 2, 'one regenerated review and one preserved direct link');
+      assert.equal(
+        annots
+          .find((dict) => dict.get(PDFName.of('Subtype'))?.toString() === '/Square')
+          .get(PDFName.of('Contents'))
+          .decodeText(),
+        `View ${index + 1}`,
+      );
+      assert.deepEqual(
+        nativePixel(await render(output, index + 1), document.export, 40, 60),
+        [255, 0, 0, 255],
+      );
+    }
+    if (form) assert.equal((await textOf(output)).match(/FORM VALUE SURVIVES/g)?.length, 2);
+    assert.deepEqual(document, before);
+    assert.deepEqual(
+      new Uint8Array(await (await assets.get(source.pdfSourceId)).arrayBuffer()),
+      bytes,
+    );
+  });
+}
+
+test('relayout retains unsupported direct artwork and URI links in every duplicate view', async () => {
+  const { source, assets } = await directRelayoutSource({ foreignAppearance: true }),
+    document = documentFor(source, { paper: 'A4', dpi: 72, format: 'png' }),
+    duplicate = structuredClone(source);
+  duplicate.id = crypto.randomUUID();
+  document.pages.push(duplicate);
+  let rasterized = 0;
+  const output = await assemblePdf(document, assets, async (page, { dpi }) => {
+      rasterized++;
+      return rasterizePdfPage(page, assets, dpi);
+    }),
+    parsed = await PDFDocument.load(await output.arrayBuffer());
+  assert.equal(
+    rasterized,
+    2,
+    'both views retain the custom appearance and require raster fallback',
+  );
+  for (let index = 0; index < 2; index++) {
+    assert.deepEqual(directLinks(parsed.getPage(index)), [
+      'https://example.com/preserved-direct-link',
+    ]);
+    assert.deepEqual(nativeRasterPixel(parsed.getPage(index), 125, 155), [0, 255, 0]);
+  }
+});
+
+test('relayout keeps different managed direct-annotation subsets independent of duplicate view order', async () => {
+  const { source, assets } = await directRelayoutSource({ form: true, secondSquare: true }),
+    document = documentFor(source, { paper: 'A4', dpi: 72, format: 'png' }),
+    originals = source.annotations;
+  document.pages = [0, 1, 0].map((managed) => ({
+    ...structuredClone(source),
+    id: crypto.randomUUID(),
+    pdfImportedAnnotationIds: [originals[managed].sourceAnnotationId],
+    annotations: [{ ...structuredClone(originals[managed]), fill: '#ff0000', color: '#ff0000' }],
+  }));
+  let rasterized = 0;
+  const output = await assemblePdf(document, assets, async (page, { dpi }) => {
+      rasterized++;
+      return rasterizePdfPage(page, assets, dpi);
+    }),
+    parsed = await PDFDocument.load(await output.arrayBuffer());
+  assert.equal(rasterized, 3, 'each view retains its own unmanaged native square');
+  for (const [index, managed] of [0, 1, 0].entries()) {
+    const page = parsed.getPage(index);
+    assert.deepEqual(directLinks(parsed.getPage(index)), [
+      'https://example.com/preserved-direct-link',
+    ]);
+    assert.deepEqual(
+      nativeRasterPixel(page, 40, 60),
+      managed === 0 ? [255, 255, 255] : [0, 0, 255],
+    );
+    assert.deepEqual(
+      nativeRasterPixel(page, 135, 60),
+      managed === 1 ? [255, 255, 255] : [0, 0, 255],
+    );
+    const overlay = page.node
+      .Annots()
+      .asArray()
+      .map((raw) => parsed.context.lookup(raw))
+      .find((annotation) => annotation.get(PDFName.of('Subtype'))?.toString() === '/Square');
+    assert.equal(overlay.get(PDFName.of('NM')).decodeText(), originals[managed].id);
+    assert.deepEqual(
+      overlay
+        .get(PDFName.of('IC'))
+        .asArray()
+        .map((value) => value.asNumber()),
+      [1, 0, 0],
+    );
+  }
 });
 
 test('empty source pages export without a missing Contents error', async () => {

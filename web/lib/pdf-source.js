@@ -1,5 +1,6 @@
-import { PDFDocument, PDFName, PDFDict } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import { stripManagedAnnotations } from './pdf-annotations.js';
 
 /** Use the visible page bounds, including nonzero MediaBox/CropBox origins. */
 export function visibleBox(page) {
@@ -19,6 +20,10 @@ export async function loadVectorSource(blob, fontBytes) {
   const document = await PDFDocument.load(await blob.arrayBuffer());
   const form = document.getForm();
   if (form.hasXFA()) return { document, reason: 'XFA forms require a rendered appearance' };
+  // Direct source identities refer to the original /Annots slots. Flattening
+  // removes widgets and changes those slots; retain only shallow raw-object
+  // snapshots, without copying dictionaries, streams or appearance data.
+  const annotationSources = document.getPages().map((page) => page.node.Annots()?.clone());
   const fields = form.getFields();
   if (fields.length) {
     if (form.acroForm.dict.get(PDFName.of('NeedAppearances'))?.asBoolean?.())
@@ -41,7 +46,34 @@ export async function loadVectorSource(blob, fontBytes) {
         if (!document.context.lookup(annotations.get(i))) annotations.remove(i);
     }
   }
-  return { document, reason: null };
+  return { document, annotationSources, reason: null };
+}
+
+/** Build one independent project view from the cached flattened source. Strip
+ * against original slots, then retain only objects that survived flattening.
+ * Neither this view nor duplicate views may mutate the cached annotation list. */
+export function vectorPageForView(source, index, importedIds) {
+  const page = source.document.getPage(index),
+    view = PDFPage.of(page.node.clone(), page.ref, page.doc),
+    original = source.annotationSources[index];
+  if (!original) return view;
+  view.node.set(PDFName.of('Annots'), original.clone());
+  stripManagedAnnotations(view, importedIds);
+  const survivors = new Map();
+  for (const raw of page.node.Annots()?.asArray() || [])
+    survivors.set(raw, (survivors.get(raw) || 0) + 1);
+  const retained = view.node
+    .Annots()
+    .asArray()
+    .filter((raw) => {
+      const count = survivors.get(raw) || 0;
+      if (!count) return false;
+      survivors.set(raw, count - 1);
+      return true;
+    });
+  if (retained.length) view.node.set(PDFName.of('Annots'), page.doc.context.obj(retained));
+  else view.node.delete(PDFName.of('Annots'));
+  return view;
 }
 
 /** Link actions are preserved separately; other annotations need PDF.js flattening. */
