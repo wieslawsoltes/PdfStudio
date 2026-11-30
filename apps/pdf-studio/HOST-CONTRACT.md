@@ -120,6 +120,15 @@ or history transition can initiate a new request. Active original-object selecti
 requests inspection when the phone properties sheet is closed. Global destinations do
 not initiate inspection, and late results remain subject to the host's document/page/source/epoch checks.
 
+PDF and document-tool inspection share one native coordinator because the host
+has one document-operation slot. It observes both loaded states, both busy flags,
+the inspectors' monotonic `inspectionEpoch` values and completion/error status,
+and schedules one read at a time. Loaded-to-invalid
+cache transitions rearm a read even when source IDs are unchanged. Failed reads
+retain explicit retry behavior; a failed inspector does not consume the other
+inspector's request. This prevents coalesced busy publications from leaving Forms
+stale after undo or redo.
+
 ### Native document tools
 
 `UiSnapshot.documentTools` is a transient inspection/workflow snapshot. It contains

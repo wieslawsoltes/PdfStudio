@@ -183,6 +183,7 @@ export class DocumentToolsWorkspace {
     return {
       available: !!page?.pdfSourceId,
       loaded,
+      inspectionEpoch: this.epoch,
       editable: loaded && !isEdited(page) && !this.data?.document?.has_signatures,
       documentId: s.document.id,
       sourceId: page?.pdfSourceId || '',

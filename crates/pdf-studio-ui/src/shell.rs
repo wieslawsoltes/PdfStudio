@@ -4,8 +4,8 @@
 
 use crate::canvas::DocumentCanvas;
 use crate::workspace::{
-    AdaptiveLayout, Destination, InspectionGate, NavigationPresentation, Pane,
-    Workspace as WorkspaceState,
+    AdaptiveLayout, Destination, InspectionCoordinator, InspectionNeed, InspectionRequest,
+    NavigationPresentation, Pane, Workspace as WorkspaceState,
 };
 use crate::{
     catalog, document_tools, edit, files, home, icons, inspector, pages, review, settings, signing,
@@ -131,71 +131,38 @@ pub fn Workspace() -> Element {
         },
     );
 
-    let inspection_gate = use_hook(|| Rc::new(RefCell::new(InspectionGate::default())));
-    let tools_gate = use_hook(|| Rc::new(RefCell::new(InspectionGate::default())));
+    let inspections = use_hook(|| Rc::new(RefCell::new(InspectionCoordinator::default())));
+    // One effect owns both lazy reads. A successful read changes its loaded flag
+    // even if the host's busy true/false publications coalesce into one render;
+    // Each attempt also advances an epoch, so identical repeated failures still
+    // wake the deferred inspector without depending on a changed error message.
     use_effect_with(
         (
-            pane,
-            state.document_tools["documentId"].clone(),
-            state.document_tools["sourceId"].clone(),
-            state.document_tools["modelPageId"].clone(),
-            state.document_tools["loaded"].clone(),
-            state.busy,
-        ),
-        move |(visible_pane, _, _, _, _, _)| {
-            let latest = crate::snapshot();
-            let tools = &latest.document_tools;
-            let active = visible_pane.is_some_and(Pane::document_tools);
-            let request = tools_gate.borrow_mut().should_request(
-                (
-                    tools["documentId"].as_str().unwrap_or_default(),
-                    tools["modelPageId"].as_str().unwrap_or_default(),
-                    tools["sourceId"].as_str().unwrap_or_default(),
-                    tools["pageIndex"].as_u64().unwrap_or(0),
-                ),
-                active && tools["available"].as_bool().unwrap_or(false),
-                tools["loaded"].as_bool().unwrap_or(false),
-                latest.busy,
-            );
-            if request {
-                crate::command("doc-tools-inspect");
-            }
-        },
-    );
-    use_effect_with(
-        state.document_tools["unlockEpoch"].as_u64().unwrap_or(0),
-        move |epoch| {
-            if *epoch > 0
-                && crate::snapshot().document_tools["pendingUnlock"]
-                    .as_array()
-                    .is_some_and(|items| !items.is_empty())
-            {
-                workspace.update(|w| w.open(Pane::Protect));
-            }
-        },
-    );
-    use_effect_with(
-        (
-            pane,
-            state.tool.clone(),
-            destination,
-            state.pdf_editing["documentId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            state.pdf_editing["modelPageId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            state.pdf_editing["sourceId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            state.pdf_editing["pageIndex"].as_u64().unwrap_or(0),
-            state.pdf_editing["available"].as_bool().unwrap_or(false),
-            state.pdf_editing["loaded"].as_bool().unwrap_or(false),
-            state.busy,
-            state.storage.busy,
+            (pane, state.tool.clone(), destination, state.camera_open),
+            (
+                state.pdf_editing["documentId"].clone(),
+                state.pdf_editing["modelPageId"].clone(),
+                state.pdf_editing["sourceId"].clone(),
+                state.pdf_editing["pageIndex"].clone(),
+                state.pdf_editing["available"].clone(),
+                state.pdf_editing["loaded"].clone(),
+                state.pdf_editing["inspectionEpoch"].clone(),
+            ),
+            (
+                state.document_tools["documentId"].clone(),
+                state.document_tools["modelPageId"].clone(),
+                state.document_tools["sourceId"].clone(),
+                state.document_tools["pageIndex"].clone(),
+                state.document_tools["available"].clone(),
+                state.document_tools["loaded"].clone(),
+                state.document_tools["inspectionEpoch"].clone(),
+            ),
+            (
+                state.busy,
+                state.storage.busy,
+                state.error.clone(),
+                state.status.clone(),
+            ),
         ),
         move |_| {
             let latest = crate::snapshot();
@@ -217,23 +184,52 @@ pub fn Workspace() -> Element {
                 live_layout,
             );
             let editing = &latest.pdf_editing;
-            let request = inspection_gate.borrow_mut().should_request(
-                (
-                    editing["documentId"].as_str().unwrap_or_default(),
-                    editing["modelPageId"].as_str().unwrap_or_default(),
-                    editing["sourceId"].as_str().unwrap_or_default(),
-                    editing["pageIndex"].as_u64().unwrap_or(0),
-                ),
-                (matches!(visible, Some(Pane::Edit | Pane::Forms))
-                    || (current.destination == Destination::Document
-                        && latest.tool == "pdf-object"))
-                    && editing["available"].as_bool().unwrap_or(false),
-                editing["loaded"].as_bool().unwrap_or(false),
+            let tools = &latest.document_tools;
+            let request = inspections.borrow_mut().next(
+                InspectionNeed {
+                    binding: (
+                        editing["documentId"].as_str().unwrap_or_default(),
+                        editing["modelPageId"].as_str().unwrap_or_default(),
+                        editing["sourceId"].as_str().unwrap_or_default(),
+                        editing["pageIndex"].as_u64().unwrap_or(0),
+                    ),
+                    active: (matches!(visible, Some(Pane::Edit | Pane::Forms))
+                        || (current.destination == Destination::Document
+                            && latest.tool == "pdf-object"))
+                        && editing["available"].as_bool().unwrap_or(false),
+                    loaded: editing["loaded"].as_bool().unwrap_or(false),
+                },
+                InspectionNeed {
+                    binding: (
+                        tools["documentId"].as_str().unwrap_or_default(),
+                        tools["modelPageId"].as_str().unwrap_or_default(),
+                        tools["sourceId"].as_str().unwrap_or_default(),
+                        tools["pageIndex"].as_u64().unwrap_or(0),
+                    ),
+                    active: visible.is_some_and(Pane::document_tools)
+                        && tools["available"].as_bool().unwrap_or(false),
+                    loaded: tools["loaded"].as_bool().unwrap_or(false),
+                },
                 latest.busy || latest.storage.busy,
             );
-            // Release the request guard before a synchronous host publication.
-            if request {
-                crate::command("pdf-inspect");
+            // Release the coordinator borrow before any synchronous host update.
+            if let Some(request) = request {
+                crate::command(match request {
+                    InspectionRequest::Pdf => "pdf-inspect",
+                    InspectionRequest::DocumentTools => "doc-tools-inspect",
+                });
+            }
+        },
+    );
+    use_effect_with(
+        state.document_tools["unlockEpoch"].as_u64().unwrap_or(0),
+        move |epoch| {
+            if *epoch > 0
+                && crate::snapshot().document_tools["pendingUnlock"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+            {
+                workspace.update(|w| w.open(Pane::Protect));
             }
         },
     );

@@ -86,6 +86,7 @@ export class PdfEditingWorkspace {
     return {
       available: !!page?.pdfSourceId,
       loaded,
+      inspectionEpoch: this.epoch,
       editable: loaded && !this.info.has_signatures && !isEdited(page),
       documentId: this.studio.document.id,
       modelPageId: page?.id || '',

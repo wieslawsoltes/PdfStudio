@@ -99,6 +99,25 @@ test('a delayed document inspection cannot attach to a changed page or project',
   }
 });
 
+test('failed document inspections publish a new epoch even when their error repeats', async () => {
+  const { tools, studio } = fixture();
+  const { inspectionEpoch: initialEpoch, ...before } = tools.snapshot();
+  assert.equal(initialEpoch, 0);
+  let attempts = 0;
+  studio.processor.request = async (operation) => {
+    assert.equal(operation, 'pdf-tools');
+    attempts++;
+    throw new Error('Malformed PDF structure');
+  };
+  for (let expected = 1; expected <= 2; expected++) {
+    await assert.rejects(tools.refresh(), /Malformed PDF structure/);
+    const { inspectionEpoch, ...after } = tools.snapshot();
+    assert.equal(inspectionEpoch, expected);
+    assert.deepEqual(after, before);
+  }
+  assert.equal(attempts, 2);
+});
+
 test('password-field authoring accepts only the public boolean flag and never a secret draft value', () => {
   const { tools } = fixture();
   tools.option('formPassword', true);

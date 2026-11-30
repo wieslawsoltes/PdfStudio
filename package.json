@@ -6,7 +6,7 @@
   "scripts": {
     "build:host": "node scripts/build-host.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:browser": "node tests/browser-smoke.mjs && node tests/browser-scroll.mjs && node tests/browser-storage.mjs && node tests/browser-objects.mjs && node tests/browser-document-tools.mjs",
+    "test:browser": "node scripts/test-browser.mjs",
     "test:browser:objects": "node tests/browser-objects.mjs",
     "test:browser:storage": "node tests/browser-storage.mjs",
     "test:browser:scroll": "node tests/browser-scroll.mjs",

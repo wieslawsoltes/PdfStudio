@@ -128,6 +128,26 @@ const nativeCommand = {
   },
 };
 
+test('failed PDF inspections publish a new epoch even when their error repeats', async () => {
+  const { studio, editing, history } = await workspace();
+  const { inspectionEpoch: initialEpoch, ...before } = editing.snapshot();
+  assert.equal(initialEpoch, 0);
+  let attempts = 0;
+  studio.processor.request = async (operation) => {
+    assert.equal(operation, 'pdf-inspect');
+    attempts++;
+    throw new Error('Malformed PDF content');
+  };
+  for (let expected = 1; expected <= 2; expected++) {
+    await assert.rejects(editing.refresh(), /Malformed PDF content/);
+    const { inspectionEpoch, ...after } = editing.snapshot();
+    assert.equal(inspectionEpoch, expected);
+    assert.deepEqual(after, before);
+  }
+  assert.equal(attempts, 2);
+  assert.equal(history.length, 0);
+});
+
 test('password form fields never retain an editable secret draft or submit persisted values', async () => {
   const { editing, requests } = await workspace();
   await editing.refresh();

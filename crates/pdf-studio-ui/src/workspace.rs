@@ -330,12 +330,14 @@ pub enum NavigationPresentation {
 }
 
 /// Lazily inspect the currently selected immutable PDF revision. Failed reads
-/// require an explicit retry; returning through history resets the request only
-/// when the source/page identity has actually changed in between.
+/// require an explicit retry. A changed identity or an observed invalidation of
+/// previously loaded details rearms the request; a failed false-to-false read
+/// never does so by itself.
 #[derive(Debug, Default)]
 pub struct InspectionGate {
     identity: Option<(String, String, String, u64)>,
     requested: bool,
+    loaded: bool,
 }
 
 impl InspectionGate {
@@ -358,12 +360,66 @@ impl InspectionGate {
         if identity != self.identity {
             self.identity = identity;
             self.requested = false;
+        } else if self.loaded && !loaded {
+            self.requested = false;
         }
+        self.loaded = loaded;
         if active && self.identity.is_some() && !loaded && !busy && !self.requested {
             self.requested = true;
             true
         } else {
             false
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct InspectionNeed<'a> {
+    pub binding: (&'a str, &'a str, &'a str, u64),
+    pub active: bool,
+    pub loaded: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InspectionRequest {
+    Pdf,
+    DocumentTools,
+}
+
+/// Both inspectors share the host's single document-operation slot. Select one
+/// request per observed state, rather than consuming both gates before a queued
+/// host command has had the opportunity to publish its busy state.
+#[derive(Debug, Default)]
+pub struct InspectionCoordinator {
+    pdf: InspectionGate,
+    tools: InspectionGate,
+}
+
+impl InspectionCoordinator {
+    pub fn next(
+        &mut self,
+        pdf: InspectionNeed<'_>,
+        tools: InspectionNeed<'_>,
+        busy: bool,
+    ) -> Option<InspectionRequest> {
+        let pdf_request = self
+            .pdf
+            .should_request(pdf.binding, pdf.active, pdf.loaded, busy);
+        // Observe both identities even while busy or while the PDF read wins.
+        // This keeps undo/redo invalidation correct without consuming a deferred
+        // document-tools request that the busy host would otherwise discard.
+        let tools_request = self.tools.should_request(
+            tools.binding,
+            tools.active,
+            tools.loaded,
+            busy || pdf_request,
+        );
+        if pdf_request {
+            Some(InspectionRequest::Pdf)
+        } else if tools_request {
+            Some(InspectionRequest::DocumentTools)
+        } else {
+            None
         }
     }
 }
@@ -879,5 +935,138 @@ mod tests {
         let project_copy = ("document-b", "page-a", "same-source", 0);
         assert!(gate.should_request(project_copy, true, false, false));
         assert!(!gate.should_request(project_copy, true, false, false));
+    }
+
+    fn inspection_need(source: &str, loaded: bool) -> InspectionNeed<'_> {
+        InspectionNeed {
+            binding: ("document", "page", source, 0),
+            active: true,
+            loaded,
+        }
+    }
+
+    #[test]
+    fn forms_inspection_serializes_two_reads_when_busy_transitions_are_coalesced() {
+        let mut coordinator = InspectionCoordinator::default();
+        let missing = inspection_need("original", false);
+        let loaded = inspection_need("original", true);
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::Pdf)
+        );
+        // No intermediate busy=true observation: the PDF's loaded flag is the
+        // completion signal and must wake the deferred tools read exactly once.
+        assert_eq!(
+            coordinator.next(loaded, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+        assert_eq!(coordinator.next(loaded, loaded, false), None);
+        assert_eq!(coordinator.next(loaded, loaded, false), None);
+    }
+
+    #[test]
+    fn failed_inspection_does_not_consume_or_starve_the_other_inspector() {
+        let mut coordinator = InspectionCoordinator::default();
+        let missing = inspection_need("original", false);
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::Pdf)
+        );
+        // The effect observes the attempt epoch even when busy, loaded and the
+        // error text are unchanged after failure. Run the other first attempt.
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+        assert_eq!(coordinator.next(missing, missing, false), None);
+        let loaded = inspection_need("original", true);
+        assert_eq!(coordinator.next(missing, loaded, false), None);
+
+        let mut coordinator = InspectionCoordinator::default();
+        let inactive = InspectionNeed {
+            active: false,
+            ..missing
+        };
+        assert_eq!(
+            coordinator.next(inactive, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+        // A failed tools read cannot prevent opening the basic Forms inspector.
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::Pdf)
+        );
+        assert_eq!(coordinator.next(missing, missing, false), None);
+    }
+
+    #[test]
+    fn inspection_coordinator_follows_undo_redo_and_observes_busy_identity_changes() {
+        let mut coordinator = InspectionCoordinator::default();
+        for source in ["original", "edited", "original", "edited"] {
+            let missing = inspection_need(source, false);
+            let loaded = inspection_need(source, true);
+            // Either document work or storage can own the shared busy slot.
+            assert_eq!(coordinator.next(missing, missing, true), None);
+            assert_eq!(
+                coordinator.next(missing, missing, false),
+                Some(InspectionRequest::Pdf)
+            );
+            assert_eq!(coordinator.next(loaded, missing, true), None);
+            assert_eq!(
+                coordinator.next(loaded, missing, false),
+                Some(InspectionRequest::DocumentTools)
+            );
+            assert_eq!(coordinator.next(loaded, loaded, false), None);
+        }
+    }
+
+    #[test]
+    fn inspection_rearms_loaded_details_after_a_model_edit_without_an_identity_change() {
+        let mut coordinator = InspectionCoordinator::default();
+        let missing = inspection_need("original", false);
+        let loaded = inspection_need("original", true);
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::Pdf)
+        );
+        assert_eq!(
+            coordinator.next(loaded, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+        assert_eq!(coordinator.next(loaded, loaded, false), None);
+        // A title or annotation edit replaces History.document while retaining
+        // the PDF source ID. The tools snapshot explicitly invalidates its read.
+        assert_eq!(
+            coordinator.next(loaded, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+        assert_eq!(coordinator.next(loaded, missing, false), None);
+        // A successful manual retry may subsequently be invalidated again.
+        assert_eq!(coordinator.next(loaded, loaded, false), None);
+        assert_eq!(
+            coordinator.next(loaded, missing, false),
+            Some(InspectionRequest::DocumentTools)
+        );
+    }
+
+    #[test]
+    fn inactive_or_storage_busy_inspection_does_not_consume_a_request() {
+        let mut coordinator = InspectionCoordinator::default();
+        let missing = inspection_need("original", false);
+        let inactive = InspectionNeed {
+            active: false,
+            ..missing
+        };
+        assert_eq!(coordinator.next(inactive, inactive, false), None);
+        for (document_busy, storage_busy) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                coordinator.next(missing, missing, document_busy || storage_busy),
+                None
+            );
+        }
+        assert_eq!(
+            coordinator.next(missing, missing, false),
+            Some(InspectionRequest::Pdf)
+        );
     }
 }
