@@ -8,7 +8,7 @@ import {
 /** Persistent, image-free document model. Original blobs live in AssetStore. */
 import { budgetPipeline, pipelineDimensions } from './processing-geometry.js';
 export const PROJECT_VERSION = 1;
-export const MAX_PAGES = 500;
+export const MAX_PAGES = 10000;
 export const DEFAULT_ADJUSTMENTS = Object.freeze({
   preset: 'original',
   brightness: 0,
@@ -203,6 +203,16 @@ export function validateDocument(value) {
       throw new Error('Invalid page identity.');
     ids.add(p.id);
     if (
+      p.pdfLazyRaster != null &&
+      (typeof p.pdfLazyRaster !== 'boolean' ||
+        (p.pdfLazyRaster &&
+          (typeof p.pdfSourceId !== 'string' ||
+            p.sourceId !== p.pdfSourceId ||
+            !Number.isSafeInteger(p.pdfPage) ||
+            p.pdfPage < 0)))
+    )
+      throw new Error('Invalid PDF page backing.');
+    if (
       !Number.isInteger(p.width) ||
       !Number.isInteger(p.height) ||
       p.width < 1 ||
@@ -323,7 +333,12 @@ export class History {
     const next = clone(this.document);
     mutator(next);
     if (JSON.stringify(next) === JSON.stringify(this.document)) return false;
-    next.modified = Date.now();
+    return this.commit(label, next);
+  }
+  /** Commit an immutable revision. Callers replace every container they edit. */
+  commit(label, next) {
+    if (next === this.document) return false;
+    next = { ...next, modified: Date.now() };
     this.undoStack.push({ label, document: this.document });
     if (this.undoStack.length > this.limit) this.undoStack.shift();
     this.document = next;

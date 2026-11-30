@@ -303,6 +303,9 @@ pub struct UiSnapshot {
     pub page_layout: String,
     pub show_cover: bool,
     pub preview_revision: u64,
+    /// Cached pixels survive only when the native view has this exact base.
+    pub preview_base_revision: Option<u64>,
+    pub preview_invalidated_pages: Vec<String>,
     pub crop: Option<[[f64; 2]; 4]>,
     pub crop_aspect: String,
     pub adjustments: Adjustments,
@@ -354,6 +357,8 @@ impl Default for UiSnapshot {
             page_layout: "single".into(),
             show_cover: false,
             preview_revision: 0,
+            preview_base_revision: None,
+            preview_invalidated_pages: Vec::new(),
             crop: None,
             crop_aspect: "auto".into(),
             adjustments: Adjustments::default(),

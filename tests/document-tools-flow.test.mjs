@@ -48,7 +48,12 @@ if (binary)
         "'./engine/pdf_studio_wasm.js'",
         JSON.stringify(engineScript),
       );
-      for (const name of ['pdf-native-assembly', 'certificate-worker', 'font-worker'])
+      for (const name of [
+        'pdf-native-assembly',
+        'certificate-worker',
+        'font-worker',
+        'pdf-session-cache',
+      ])
         workerSource = workerSource.replace(
           `'./lib/${name}.js'`,
           JSON.stringify(new URL(`../web/lib/${name}.js`, import.meta.url).href),

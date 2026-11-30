@@ -1,0 +1,80 @@
+{
+  "edits": 3,
+  "pages": 3000,
+  "payload_mib": 128,
+  "reads": 50,
+  "source_bytes": 134447202,
+  "stages": [
+    {
+      "count": 3,
+      "elapsed_ms": 516.541598,
+      "per_operation_ms": 172.18053266666666,
+      "stage": "open"
+    },
+    {
+      "count": 50,
+      "elapsed_ms": 0.08779200000000001,
+      "per_operation_ms": 0.0017558400000000003,
+      "stage": "page_images"
+    },
+    {
+      "count": 50,
+      "elapsed_ms": 1.6249339999999999,
+      "per_operation_ms": 0.032498679999999995,
+      "stage": "page_objects"
+    },
+    {
+      "count": 50,
+      "elapsed_ms": 0.9547899999999999,
+      "per_operation_ms": 0.0190958,
+      "stage": "standard_font_layout"
+    },
+    {
+      "count": 1,
+      "elapsed_ms": 486.61249000000004,
+      "per_operation_ms": 486.61249000000004,
+      "stage": "page_edit_batch"
+    },
+    {
+      "count": 3,
+      "elapsed_ms": 477.982338,
+      "per_operation_ms": 159.327446,
+      "stage": "unicode_edit"
+    },
+    {
+      "count": 3,
+      "elapsed_ms": 2129.970874,
+      "per_operation_ms": 709.9902913333334,
+      "stage": "reopen_edit_save"
+    },
+    {
+      "count": 3,
+      "elapsed_ms": 991.699927,
+      "per_operation_ms": 330.56664233333333,
+      "stage": "retained_edit_checkpoint"
+    }
+  ],
+  "scope": "Native retained-byte-payload benchmark comparing reopening/editing/saving with retaining/editing/checkpointing in the same Rust core. Does not measure scanned-image decoding, browser rendering, storage, or main-versus-working-tree performance.",
+  "validation": {
+    "exit_code": 0,
+    "final_outputs_byte_identical": true
+  },
+  "provenance": {
+    "executable": "/workspace/scratch/94cf7a800de1/build-cache/pdf-studio-pdf-perf-baseline/target/release/examples/editing_performance",
+    "executable_sha256": "ae3bdee4c2490c2b2b12189613414ae7a9d933a5a6322396bfc146bef65f80ee",
+    "executable_modified_at": "2026-11-30T11:02:56.467160+00:00",
+    "source_files_sha256": "0d4232f32b602e7e1b056c9587ea38342b49540edfd7170ae7d2353fdfcadba4",
+    "source_files_hashed": 34,
+    "source_hash_order": "Sorted crates/pdf-studio-pdf/src/**/*.rs, then examples/editing_performance.rs, then Cargo.toml; each entry is relative path, NUL, file bytes, NUL.",
+    "dependency_lock_sha256": "84a9a2b5c948cebf9e20c190551c1b00d7dc40e9a8c69580b5e0ac3b1e726fdd",
+    "exact_final_source_build": true,
+    "build": "Rebuilt exact final source with the isolated pdf-studio-pdf manifest, release profile, offline dependencies, and one Cargo build job. No FerroUI/workspace compilation.",
+    "result_written_at": "2026-11-30T11:03:01.627221+00:00",
+    "arguments": [
+      3000,
+      50,
+      3,
+      128
+    ]
+  }
+}

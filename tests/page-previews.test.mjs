@@ -277,3 +277,113 @@ test('late asynchronous delivery acknowledgement cannot repopulate an invalidate
   assert.equal(f.scheduler.sent.size, 0);
   assert.equal(f.scheduler.running, null);
 });
+
+test('an adjacent targeted revision retains unaffected pixels and resolution metadata', async () => {
+  const f = fixture();
+  const pages = [{ id: '0', maxSide: 1200 }, { id: '1' }, { id: '2' }];
+  await f.scheduler.request({ revision: 1, pages, cached: [] });
+  f.state = {
+    document: { pages: f.state.document.pages.map((page) => ({ ...page })) },
+    revision: 2,
+  };
+  f.scheduler.advance(f.state, ['1']);
+  assert.equal(f.scheduler.sent.get('0').revision, 2);
+  assert.equal(f.scheduler.sent.get('0').maxSide, 1200);
+  assert.equal(f.scheduler.sent.has('1'), false);
+  assert.equal(
+    f.scheduler.wanted.length,
+    0,
+    'Wait for the native view to publish its new inventory',
+  );
+  await f.scheduler.request({ revision: 2, pages, cached: ['0', '2'] });
+  assert.deepEqual(
+    f.delivered.map(([id, revision]) => [id, revision]),
+    [
+      ['0', 1],
+      ['1', 1],
+      ['2', 1],
+      ['1', 2],
+    ],
+  );
+  assert.equal(f.scheduler.indexDocument, f.state.document);
+});
+
+test('metadata-only transitions retain every delivered page but honor later native eviction', async () => {
+  const f = fixture();
+  await f.scheduler.request({ revision: 1, pages: [{ id: '0' }, { id: '1' }], cached: [] });
+  f.state = { document: { ...f.state.document, title: 'New title' }, revision: 2 };
+  f.scheduler.advance(f.state, []);
+  await f.scheduler.request({ revision: 2, pages: [{ id: '0' }, { id: '1' }], cached: ['0', '1'] });
+  assert.equal(f.delivered.length, 2);
+  await f.scheduler.request({ revision: 2, pages: [{ id: '0' }], cached: ['1'] });
+  assert.equal(f.delivered.length, 3);
+  assert.deepEqual(f.delivered.at(-1).slice(0, 2), ['0', 2]);
+});
+
+test('revision hints do not carry across skipped or unannounced document changes', async () => {
+  const f = fixture();
+  await f.scheduler.request({ revision: 1, pages: [{ id: '0' }] });
+  f.state = { document: { ...f.state.document }, revision: 3 };
+  f.scheduler.advance(f.state, []);
+  assert.equal(
+    f.scheduler.sent.size,
+    0,
+    'An unseen intermediate revision cannot be assumed unchanged',
+  );
+  await f.scheduler.request({ revision: 3, pages: [{ id: '0' }], cached: ['0'] });
+  f.state = { document: { ...f.state.document }, revision: 4 };
+  // No advance: ordinary undo, edits, and external state replacement must clear.
+  await f.scheduler.request({ revision: 4, pages: [{ id: '0' }], cached: ['0'] });
+  assert.deepEqual(
+    f.delivered.map((entry) => entry[1]),
+    [1, 3, 4],
+  );
+});
+
+test('targeted advance removes deleted page metadata and never delivers a cancelled old revision', async () => {
+  const jobs = [];
+  const f = fixture(
+    (page, maxSide, { signal }) =>
+      new Promise((resolve) => jobs.push({ id: page.id, signal, resolve })),
+  );
+  const pending = f.scheduler.request({ revision: 1, pages: [{ id: '0' }, { id: '1' }] });
+  jobs[0].resolve({});
+  await tick();
+  assert.equal(f.scheduler.sent.has('0'), true);
+  f.state = { document: { pages: [{ id: '1' }] }, revision: 2 };
+  f.scheduler.advance(f.state, ['1']);
+  assert.equal(jobs[1].signal.aborted, true);
+  assert.equal(f.scheduler.sent.has('0'), false, 'Removed pages cannot retain pixels');
+  f.scheduler.request({ revision: 2, pages: [{ id: '1' }], cached: [] });
+  jobs[1].resolve({ version: 'stale' });
+  await tick();
+  assert.equal(jobs.length, 3);
+  assert.equal(f.delivered.length, 1);
+  jobs[2].resolve({ version: 'new' });
+  await pending;
+  assert.deepEqual(
+    f.delivered.map(([id, revision]) => [id, revision]),
+    [
+      ['0', 1],
+      ['1', 2],
+    ],
+  );
+  assert.equal(f.delivered[1][2].version, 'new');
+});
+
+test('a late asynchronous acknowledgement cannot be promoted through a targeted advance', async () => {
+  let acknowledge;
+  const f = fixture();
+  f.scheduler.deliver = () =>
+    new Promise((resolve) => {
+      acknowledge = resolve;
+    });
+  const pending = f.scheduler.request({ revision: 1, pages: [{ id: '0' }] });
+  await tick();
+  f.state = { document: { ...f.state.document }, revision: 2 };
+  f.scheduler.advance(f.state, []);
+  acknowledge();
+  await pending;
+  assert.equal(f.scheduler.sent.size, 0);
+  assert.equal(f.scheduler.running, null);
+});

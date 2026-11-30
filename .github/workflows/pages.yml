@@ -55,6 +55,8 @@ jobs:
           /tmp/pdf-studio-page-layout-tests
           rustc --edition 2021 --test crates/pdf-studio-ui/src/pdf_object_geometry.rs -o /tmp/pdf-studio-object-geometry-tests
           /tmp/pdf-studio-object-geometry-tests
+          rustc --edition 2021 --test crates/pdf-studio-ui/src/thumbnail_priority.rs -o /tmp/pdf-studio-thumbnail-priority-tests
+          /tmp/pdf-studio-thumbnail-priority-tests
       - name: Verify adaptive workspace presentation
         run: |
           rustc --edition 2021 --test crates/pdf-studio-ui/src/workspace.rs -o /tmp/pdf-studio-workspace-tests
@@ -109,6 +111,8 @@ jobs:
           cp tmp/storage-access.json dist/screenshots/
           cp tmp/object-editing.json dist/screenshots/
           cp tmp/document-tools.json dist/screenshots/
+          cp tmp/pdf-browser-performance.json dist/screenshots/
+          cp tmp/pdf-browser-performance-*.png dist/screenshots/
           cp tmp/object-edited.pdf dist/screenshots/
           cp tmp/object-cross-document.pdf dist/screenshots/
       - name: Save browser verification screenshots
@@ -126,6 +130,8 @@ jobs:
             tmp/document-tools.json
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
+            tmp/pdf-browser-performance.json
+            tmp/pdf-browser-performance-*.png
             tmp/object-edited.pdf
             tmp/object-cross-document.pdf
           if-no-files-found: ignore
@@ -143,6 +149,8 @@ jobs:
             tmp/document-tools.json
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
+            tmp/pdf-browser-performance.json
+            tmp/pdf-browser-performance-*.png
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa
         with:

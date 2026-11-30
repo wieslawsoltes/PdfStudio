@@ -26,6 +26,7 @@ mod signing;
 pub mod state;
 mod structure_tools;
 mod text_tools;
+mod thumbnail_priority;
 mod toolbars;
 mod widgets;
 mod workspace;
@@ -38,7 +39,7 @@ use ferroui_controls::Control;
 use ferroui_view::{ComponentHost, Signal};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 pub use state::UiSnapshot;
@@ -46,6 +47,50 @@ pub use state::UiSnapshot;
 type CommandHandler = Rc<dyn Fn(Value)>;
 type IntentHandler = Rc<dyn Fn(&Value)>;
 type DismissHandler = Rc<dyn Fn() -> bool>;
+
+/// Thumbnails are demand-loaded by the virtual list, never retained per document page.
+#[derive(Default)]
+struct ThumbnailCache {
+    images: HashMap<String, (Rc<dyn IImage>, usize)>,
+    order: VecDeque<String>,
+    bytes: usize,
+}
+impl ThumbnailCache {
+    fn retain(&mut self, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        let removed: Vec<_> = self.images.keys().filter(|id| !keep(id)).cloned().collect();
+        for id in &removed {
+            if let Some((_, bytes)) = self.images.remove(id) {
+                self.bytes -= bytes;
+            }
+        }
+        self.order.retain(|id| self.images.contains_key(id));
+        removed
+    }
+
+    fn get(&mut self, id: &str) -> Option<Rc<dyn IImage>> {
+        let image = self.images.get(id)?.0.clone();
+        self.order.retain(|key| key != id);
+        self.order.push_back(id.to_string());
+        Some(image)
+    }
+    fn insert(&mut self, id: &str, image: Rc<dyn IImage>, bytes: usize) {
+        if let Some((_, previous)) = self.images.remove(id) {
+            self.bytes -= previous;
+        }
+        self.order.retain(|key| key != id);
+        while self.images.len() >= 128 || self.bytes + bytes > 16 * 1024 * 1024 {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, size)) = self.images.remove(&oldest) {
+                self.bytes -= size;
+            }
+        }
+        self.bytes += bytes;
+        self.images.insert(id.to_string(), (image, bytes));
+        self.order.push_back(id.to_string());
+    }
+}
 
 ferroui_base::ferro_thread_local! {
     static SNAPSHOT: RefCell<UiSnapshot> = RefCell::new(UiSnapshot::default());
@@ -60,7 +105,7 @@ ferroui_base::ferro_thread_local! {
     static UI_DISMISS: RefCell<Option<DismissHandler>> = const { RefCell::new(None) };
     static WORKSPACE_STATE: RefCell<Value> = const { RefCell::new(Value::Null) };
     static CANVAS: RefCell<Option<WeakRef<canvas::DocumentCanvas>>> = const { RefCell::new(None) };
-    static THUMBNAILS: RefCell<HashMap<String, Rc<dyn IImage>>> = RefCell::new(HashMap::new());
+    static THUMBNAILS: RefCell<ThumbnailCache> = RefCell::new(ThumbnailCache::default());
     static PAGE_IDS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -111,7 +156,22 @@ pub fn image_bounds(root: &Visual) -> Option<Rect> {
 /// Applies one complete host snapshot. Image buffers are sent separately to avoid base64 copies.
 pub fn set_state(state: UiSnapshot) {
     let page_ids: HashSet<_> = state.pages.iter().map(|page| page.id.clone()).collect();
-    THUMBNAILS.with(|slot| slot.borrow_mut().retain(|id, _| page_ids.contains(id)));
+    let previous_revision = SNAPSHOT.with(|slot| slot.borrow().preview_revision);
+    let revision_changed = previous_revision != state.preview_revision;
+    let invalidated: HashSet<_> = state
+        .preview_invalidated_pages
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let retain_revision =
+        !revision_changed || state.preview_base_revision == Some(previous_revision);
+    let removed = THUMBNAILS.with(|slot| {
+        slot.borrow_mut().retain(|id| {
+            retain_revision
+                && page_ids.contains(id)
+                && (!revision_changed || !invalidated.contains(id))
+        })
+    });
     PAGE_IDS.with(|slot| *slot.borrow_mut() = page_ids);
     SNAPSHOT.with(|slot| *slot.borrow_mut() = state.clone());
     CANVAS.with(|slot| {
@@ -127,6 +187,12 @@ pub fn set_state(state: UiSnapshot) {
             signal.set_if_changed(state);
         }
     });
+    if revision_changed {
+        for id in removed {
+            pages::thumbnail_changed(&id);
+        }
+        pages::queue_thumbnail_request();
+    }
 }
 
 pub fn resize(width: f64) {
@@ -229,9 +295,12 @@ pub fn set_thumbnail(id: &str, pixels: &[u8], width: u32, height: u32) -> Result
     if !PAGE_IDS.with(|slot| slot.borrow().contains(id)) {
         return Ok(());
     }
+    if width > 300 || height > 300 {
+        return Err("Thumbnails must not exceed 300 pixels on either side".into());
+    }
     let bitmap: Rc<dyn IImage> = Rc::new(bitmap(pixels, width, height)?);
     THUMBNAILS.with(|slot| {
-        slot.borrow_mut().insert(id.to_string(), bitmap);
+        slot.borrow_mut().insert(id, bitmap, pixels.len());
     });
     CANVAS.with(|slot| {
         if let Some(canvas) = slot.borrow().as_ref().and_then(WeakRef::upgrade) {
@@ -292,7 +361,11 @@ pub fn pages_view_state() -> Value {
 }
 
 pub(crate) fn thumbnail(id: &str) -> Option<Rc<dyn IImage>> {
-    THUMBNAILS.with(|slot| slot.borrow().get(id).cloned())
+    THUMBNAILS.with(|slot| slot.borrow_mut().get(id))
+}
+
+pub(crate) fn thumbnail_ids() -> Vec<String> {
+    THUMBNAILS.with(|slot| slot.borrow().images.keys().cloned().collect())
 }
 
 pub(crate) fn apply_crop() {

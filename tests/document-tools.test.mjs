@@ -5,6 +5,7 @@ import {
   dispatchDocumentTools,
   pageRange,
 } from '../web/lib/document-tools.js';
+import { PdfEditingWorkspace } from '../web/lib/pdf-editing.js';
 import { newDocument, newPage } from '../web/lib/model.js';
 
 function fixture() {
@@ -43,6 +44,8 @@ function fixture() {
     },
     publish() {},
   };
+  studio.pdfEditing.studio = studio;
+  studio.pdfEditing.request = PdfEditingWorkspace.prototype.request;
   const tools = new DocumentToolsWorkspace(studio);
   return { studio, tools, data, requests };
 }

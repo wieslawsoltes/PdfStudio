@@ -23,7 +23,7 @@ import {
   stroke,
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { newPage, isEdited, clamp } from './model.js';
+import { newPage, isEdited, clamp, MAX_PAGES } from './model.js';
 import { makeCanvas, canvasBlob, imageDataCanvas } from './images.js';
 import {
   paintAnnotations,
@@ -40,6 +40,9 @@ import {
   copyUriLinks,
 } from './pdf-source.js';
 import { browserPixelBudget } from './processing-geometry.js';
+import { PdfRenderCache } from './pdf-render-cache.js';
+import { SharedPdfWorker } from './pdf-render-worker.js';
+import { rebasePdfReviewPages } from './pdf-review-rebase.js';
 import {
   drawPdfAnnotations,
   writeNativeAnnotations,
@@ -49,186 +52,690 @@ import {
 export { pageGeometry, exportRasterSize } from './pdf-layout.js';
 
 let rendererPromise;
+const rendererWorker = new SharedPdfWorker(async () => {
+  const pdfjs = await pdfRenderer();
+  return new pdfjs.PDFWorker({ name: 'Pdf Studio previews' });
+});
+const renderStates = new WeakMap();
+const PREVIEW_CACHE_BYTES = 32 * 1024 * 1024;
+const PREVIEW_CACHE_PAGES = 8;
+function renderState(assets) {
+  let state = renderStates.get(assets);
+  if (!state) {
+    state = {
+      documents: new PdfRenderCache(),
+      reviews: new Map(),
+      projectReviews: new Map(),
+      images: new Map(),
+      imageBytes: 0,
+      imageJobs: new Map(),
+      generation: 0,
+      renders: 0,
+      renderedPixels: 0,
+      previewHits: 0,
+      metadataPages: 0,
+      pngAssets: 0,
+      reviewParses: 0,
+      strippedSources: 0,
+    };
+    renderStates.set(assets, state);
+  }
+  return state;
+}
+function checkAbort(signal) {
+  if (signal?.aborted)
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : new DOMException('PDF processing was cancelled.', 'AbortError');
+}
+function waitForPreview(promise, signal) {
+  if (!signal) return promise;
+  checkAbort(signal);
+  // A waiting thumbnail/viewport owns its cancellation, never the render that
+  // another caller started. Release the waiter immediately on navigation.
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      try {
+        checkAbort(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    promise.then(
+      (image) => {
+        signal.removeEventListener('abort', cancel);
+        resolve(image);
+      },
+      (error) => {
+        signal.removeEventListener('abort', cancel);
+        reject(error);
+      },
+    );
+    if (signal.aborted) cancel();
+  });
+}
+export function pdfRenderStatistics(assets) {
+  const s = renderState(assets);
+  return {
+    ...s.documents.snapshot(),
+    ...rendererWorker.snapshot(),
+    renders: s.renders,
+    renderedPixels: s.renderedPixels,
+    previewHits: s.previewHits,
+    metadataPages: s.metadataPages,
+    pngAssets: s.pngAssets,
+    reviewParses: s.reviewParses,
+    strippedSources: s.strippedSources,
+    previewPages: s.images.size,
+    previewBytes: s.imageBytes,
+  };
+}
+export async function clearPdfRenderCache(assets) {
+  const s = renderStates.get(assets);
+  if (!s) return;
+  s.generation++;
+  s.images.clear();
+  s.imageBytes = 0;
+  s.imageJobs.clear();
+  s.reviews.clear();
+  s.projectReviews.clear();
+  await s.documents.clear();
+}
 export async function pdfRenderer() {
   if (!rendererPromise)
-    rendererPromise = import(new URL('vendor/pdf.mjs', document.baseURI).href).then((pdfjs) => {
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.mjs', document.baseURI).href;
-      return pdfjs;
-    });
+    rendererPromise = import(new URL('vendor/pdf.mjs', document.baseURI).href)
+      .then((pdfjs) => {
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+          'vendor/pdf.worker.mjs',
+          document.baseURI,
+        ).href;
+        return pdfjs;
+      })
+      .catch((error) => {
+        rendererPromise = null;
+        throw error;
+      });
   return rendererPromise;
 }
-async function openRenderedPdf(blob) {
+async function openRenderedPdf(blob, signal) {
+  checkAbort(signal);
   const pdfjs = await pdfRenderer();
+  checkAbort(signal);
+  const data = new Uint8Array(await blob.arrayBuffer());
+  checkAbort(signal);
+  // Cancellation abandons this caller's wait, not the worker used by other
+  // cached documents and immutable source revisions.
+  const worker = await waitForPreview(rendererWorker.get(), signal);
+  checkAbort(signal);
   const task = pdfjs.getDocument({
-    data: new Uint8Array(await blob.arrayBuffer()),
+    data,
+    worker,
     isEvalSupported: false,
     cMapUrl: new URL('vendor/cmaps/', document.baseURI).href,
     cMapPacked: true,
     standardFontDataUrl: new URL('vendor/standard_fonts/', document.baseURI).href,
     wasmUrl: new URL('vendor/pdfjs-wasm/', document.baseURI).href,
   });
+  const cancel = () => {
+    void task.destroy().catch(() => {});
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
   try {
-    return await task.promise;
+    const pdf = await task.promise;
+    checkAbort(signal);
+    return pdf;
   } catch (error) {
     await task.destroy();
+    checkAbort(signal);
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 }
-async function renderSourcePage(source, dpi) {
-  const natural = source.getViewport({ scale: 1 });
+function resource(blob, pdf) {
+  return { blob, pdf, bytes: blob.size, destroy: () => pdf.loadingTask.destroy() };
+}
+async function sourceResource(blob, signal) {
+  return resource(blob, await openRenderedPdf(blob, signal));
+}
+function sourceSize(natural, dpi = 200, maxSide = 0) {
   const scale = Math.min(
     dpi / 72,
+    maxSide > 0 ? maxSide / Math.max(natural.width, natural.height) : Infinity,
     Math.sqrt(Math.min(MAX_EXPORT_PIXELS, browserPixelBudget()) / (natural.width * natural.height)),
   );
+  return [
+    Math.max(1, Math.floor(natural.width * scale)),
+    Math.max(1, Math.floor(natural.height * scale)),
+    scale,
+  ];
+}
+async function renderSourcePage(source, dpi, { maxSide = 0, signal, state } = {}) {
+  checkAbort(signal);
+  const natural = source.getViewport({ scale: 1 });
+  const [width, height, scale] = sourceSize(natural, dpi, maxSide);
   const viewport = source.getViewport({ scale }),
-    canvas = makeCanvas(
-      Math.max(1, Math.floor(viewport.width)),
-      Math.max(1, Math.floor(viewport.height)),
-    );
+    canvas = makeCanvas(width, height);
+  let task;
+  const cancel = () => task?.cancel();
   try {
-    await source.render({
+    task = source.render({
       canvasContext: canvas.getContext('2d'),
       canvas,
       viewport,
       background: '#fff',
-    }).promise;
+    });
+    signal?.addEventListener('abort', cancel, { once: true });
+    if (signal?.aborted) cancel();
+    await task.promise;
+    checkAbort(signal);
+    if (state) {
+      state.renders++;
+      state.renderedPixels += width * height;
+    }
     return {
-      width: canvas.width,
-      height: canvas.height,
-      pixels: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data,
+      width,
+      height,
+      pixels: canvas.getContext('2d').getImageData(0, 0, width, height).data,
       natural,
     };
+  } catch (error) {
+    checkAbort(signal);
+    throw error;
   } finally {
+    signal?.removeEventListener('abort', cancel);
     source.cleanup();
     canvas.width = canvas.height = 1;
   }
 }
-export async function importPdf(file, assets, onProgress = () => {}, remaining = 500) {
-  return (await readPdf(file, assets, onProgress, remaining)).pages;
+function reviewRecord(reviews) {
+  const pages = new Map(
+    [...reviews]
+      .filter(([, review]) => review.importedIds?.length)
+      .map(([index, review]) => [index, [...review.importedIds]]),
+  );
+  return { token: crypto.randomUUID(), pages };
+}
+function recordReviews(state, sourceId, reviews) {
+  state.reviews.delete(sourceId);
+  state.reviews.set(sourceId, reviewRecord(reviews));
+  while (state.reviews.size > 6) state.reviews.delete(state.reviews.keys().next().value);
+}
+/** Restore review grouping from persisted page metadata without parsing a PDF.
+ * Only appearances recorded as imported are removed; editable overlay changes
+ * never expand the set. The active project's descriptors have its page count
+ * bound, separately from the six most recent imported/edited source revisions. */
+export function registerPdfRenderSources(assets, pages) {
+  const state = renderState(assets),
+    sources = new Map();
+  state.projectReviews.clear();
+  for (const page of pages) {
+    if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0) continue;
+    const ids = page.pdfImportedAnnotationIds;
+    if (!Array.isArray(ids) || !ids.length) continue;
+    const keys = new Set([page.pdfSourceId, ...(page.pdfLazyRaster ? [page.sourceId] : [])]);
+    for (const sourceId of keys) {
+      if (!sourceId) continue;
+      let reviews = sources.get(sourceId);
+      if (!reviews) sources.set(sourceId, (reviews = new Map()));
+      reviews.set(page.pdfPage, { importedIds: ids });
+    }
+  }
+  for (const [sourceId, reviews] of sources)
+    state.projectReviews.set(sourceId, reviewRecord(reviews));
+}
+function renderSelection(state, page, sourceId) {
+  const ids = page.pdfImportedAnnotationIds || [];
+  if (!ids.length) return { key: sourceId, strips: null };
+  const record = state.reviews.get(sourceId) || state.projectReviews.get(sourceId);
+  if (record && JSON.stringify(record.pages.get(page.pdfPage) || []) === JSON.stringify(ids))
+    return { key: `${sourceId}:review:${record.token}`, strips: record.pages };
+  return {
+    key: `${sourceId}:page:${page.pdfPage}:${JSON.stringify(ids)}`,
+    strips: new Map([[page.pdfPage, ids]]),
+  };
+}
+async function renderedSource(assets, sourceId, selection, action) {
+  const state = renderState(assets);
+  return state.documents.with(
+    selection.key,
+    async () => {
+      let blob = await assets.get(sourceId);
+      if (selection.strips) {
+        const editable = await PDFDocument.load(await blob.arrayBuffer());
+        state.reviewParses++;
+        for (const [index, ids] of selection.strips) {
+          if (!Number.isInteger(index) || index < 0 || index >= editable.getPageCount())
+            throw new Error('The original PDF page is missing.');
+          stripManagedAnnotations(editable.getPage(index), ids);
+        }
+        blob = new Blob([await editable.save({ updateFieldAppearances: false })], {
+          type: 'application/pdf',
+        });
+        state.strippedSources++;
+      }
+      return sourceResource(blob);
+    },
+    ({ pdf }) => action(pdf, state),
+  );
+}
+function pageModel(sourceId, file, index, viewport, review, lazy, rasterId = sourceId) {
+  const [width, height] = sourceSize(viewport);
+  return newPage(
+    rasterId,
+    `${String(file.name || 'Document').replace(/\.pdf$/i, '')} · ${index + 1}`,
+    width,
+    height,
+    {
+      pdfSourceId: sourceId,
+      pdfPage: index,
+      ...(lazy ? { pdfLazyRaster: true } : {}),
+      pdfWidth: viewport.width,
+      pdfHeight: viewport.height,
+      pdfRotation: viewport.rotation,
+      pdfViewport: {
+        width: viewport.width,
+        height: viewport.height,
+        rotation: viewport.rotation,
+        transform: [...viewport.transform],
+      },
+      annotations: review.annotations,
+      pdfAnnotationBaseline: JSON.stringify(review.annotations),
+      pdfImportedAnnotationIds: review.importedIds,
+      pdfImportWarnings: review.warnings,
+    },
+  );
+}
+const emptyReview = () => ({ annotations: [], importedIds: [], warnings: [] });
+
+export async function importPdf(
+  file,
+  assets,
+  onProgress = () => {},
+  remaining = MAX_PAGES,
+  options = {},
+) {
+  return (await readPdf(file, assets, onProgress, remaining, null, options)).pages;
 }
 
-/** Import a new immutable source revision, rasterizing only the changed source pages. */
-export async function revisePdf(file, assets, pageIndices, onProgress = () => {}) {
+/** Import one immutable revision. Lazy app callers retain PDF-backed pages;
+ * legacy callers can still request eager, durable PNG source assets. */
+export async function revisePdf(file, assets, pageIndices, onProgress = () => {}, options = {}) {
   if (
     !Array.isArray(pageIndices) ||
     pageIndices.some((index) => !Number.isInteger(index) || index < 0)
   )
     throw new Error('PDF revision page indices must be nonnegative integers.');
-  return readPdf(
-    file,
-    assets,
-    onProgress,
-    500,
-    [...new Set(pageIndices)].sort((a, b) => a - b),
-  );
-}
-
-async function readPdf(file, assets, onProgress, remaining, selected = null) {
-  const original = await openRenderedPdf(file);
-  let renderedPdf = original;
-  const pages = [];
-  try {
-    if (original.isPureXfa)
-      throw new Error('This PDF uses XFA forms. Print it to a standard PDF before importing.');
-    if (original.numPages > remaining)
-      throw new Error(
-        `This PDF contains ${original.numPages} pages. A project supports up to 500 pages.`,
-      );
-    const indices = selected || Array.from({ length: original.numPages }, (_, index) => index);
-    if (indices.some((index) => index >= original.numPages))
-      throw new Error('A changed PDF page is missing from the source revision.');
-    if (!indices.length)
-      return { pdfSourceId: await assets.put(file), pages: [], pageCount: original.numPages };
-    const sourceDocument = await PDFDocument.load(await file.arrayBuffer());
-    const reviews = [];
-    for (const index of indices) {
-      const source = await original.getPage(index + 1);
-      const review = readNativeAnnotations(
-        sourceDocument.getPage(index),
-        source.getViewport({ scale: 1 }),
-      );
-      reviews[index] = review;
-      stripManagedAnnotations(sourceDocument.getPage(index), review.importedIds);
-      source.cleanup();
-    }
-    if (reviews.some((review) => review.importedIds.length))
-      renderedPdf = await openRenderedPdf(
-        new Blob([await sourceDocument.save({ updateFieldAppearances: false })], {
-          type: 'application/pdf',
-        }),
-      );
-    const pdfSourceId = await assets.put(file);
-    for (const [position, index] of indices.entries()) {
-      onProgress(
-        `Importing ${file.name || 'PDF'}: page ${index + 1} of ${renderedPdf.numPages}`,
-        position / indices.length,
-      );
-      const source = await renderedPdf.getPage(index + 1),
-        rotation = source.rotate,
-        viewport = source.getViewport({ scale: 1 });
-      const rendered = await renderSourcePage(source, 200),
-        canvas = imageDataCanvas(rendered);
-      try {
-        const sourceId = await assets.put(await canvasBlob(canvas));
-        pages.push(
-          newPage(
-            sourceId,
-            `${String(file.name || 'Document').replace(/\.pdf$/i, '')} · ${index + 1}`,
-            rendered.width,
-            rendered.height,
-            {
-              pdfSourceId,
-              pdfPage: index,
-              pdfWidth: rendered.natural.width,
-              pdfHeight: rendered.natural.height,
-              pdfRotation: rotation,
-              pdfViewport: {
-                width: viewport.width,
-                height: viewport.height,
-                rotation: viewport.rotation,
-                transform: [...viewport.transform],
-              },
-              annotations: reviews[index].annotations,
-              pdfAnnotationBaseline: JSON.stringify(reviews[index].annotations),
-              pdfImportedAnnotationIds: reviews[index].importedIds,
-              pdfImportWarnings: reviews[index].warnings,
-            },
-          ),
-        );
-      } finally {
-        canvas.width = canvas.height = 1;
-      }
-    }
-    return { pdfSourceId, pages, pageCount: original.numPages };
-  } finally {
-    if (renderedPdf !== original) await renderedPdf.loadingTask.destroy();
-    await original.loadingTask.destroy();
-  }
-}
-
-/** Re-render immutable source content, excluding editable imported appearances. */
-export async function rasterizePdfPage(page, assets, dpi) {
-  let blob = await assets.get(page.pdfSourceId);
-  if (page.pdfImportedAnnotationIds?.length) {
-    const editable = await PDFDocument.load(await blob.arrayBuffer());
+  const indices = [...new Set(pageIndices)].sort((a, b) => a - b);
+  const reviews = await rebasePdfReviewPages(file, assets, options.previousPages, {
+    refreshAnnotations: options.refreshAnnotations,
+    signal: options.signal,
+    onParse: () => renderState(assets).reviewParses++,
+  });
+  options = { ...options, previousPages: reviews.pages };
+  const complete = (result) =>
+    reviews.rebased.size ? { ...result, reviewRebases: reviews.rebased } : result;
+  if (options.lazy && options.info?.pages?.length && Array.isArray(options.previousPages)) {
+    const pages = options.info.pages;
+    const previous = new Map(options.previousPages.map((page) => [page.pdfPage, page]));
+    const refresh = new Set(options.refreshAnnotations || []);
+    // Geometry is authoritative native worker output from this exact revision.
+    // Missing/partial external inspection data falls back to a real PDF read.
     if (
-      !Number.isInteger(page.pdfPage) ||
-      page.pdfPage < 0 ||
-      page.pdfPage >= editable.getPageCount()
-    )
-      throw new Error('The original PDF page is missing.');
-    stripManagedAnnotations(editable.getPage(page.pdfPage), page.pdfImportedAnnotationIds);
-    blob = new Blob([await editable.save({ updateFieldAppearances: false })], {
-      type: 'application/pdf',
-    });
+      indices.every(
+        (index) =>
+          previous.has(index) &&
+          !refresh.has(index) &&
+          pages[index]?.media_box?.length === 4 &&
+          pages[index]?.crop_box?.length === 4,
+      )
+    ) {
+      checkAbort(options.signal);
+      const sourceId = await assets.put(file, options.sourceId);
+      checkAbort(options.signal);
+      const reviews = new Map(
+        options.previousPages.map((page) => [
+          page.pdfPage,
+          { ...emptyReview(), importedIds: page.pdfImportedAnnotationIds || [] },
+        ]),
+      );
+      const result = indices.map((index) => {
+        const old = previous.get(index);
+        const review = {
+          annotations: JSON.parse(old.pdfAnnotationBaseline || '[]'),
+          importedIds: old.pdfImportedAnnotationIds || [],
+          warnings: old.pdfImportWarnings || [],
+        };
+        return pageModel(sourceId, file, index, nativeViewport(pages[index]), review, true);
+      });
+      recordReviews(renderState(assets), sourceId, reviews);
+      return complete({ pdfSourceId: sourceId, pages: result, pageCount: pages.length });
+    }
   }
-  const pdf = await openRenderedPdf(blob);
+  return complete(await readPdf(file, assets, onProgress, MAX_PAGES, indices, options));
+}
+
+/** Equivalent to PDF.js' scale-one PageViewport for native page inspection.
+ * Crop origins, inherited rotation and UserUnit all affect the transformation. */
+export function nativeViewport(info) {
+  const media = info.media_box,
+    crop = info.crop_box;
+  if (
+    ![media, crop].every(
+      (box) => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite),
+    )
+  )
+    throw new Error('The PDF page has invalid visible bounds.');
+  const normalize = ([x1, y1, x2, y2]) => [
+    Math.min(x1, x2),
+    Math.min(y1, y2),
+    Math.max(x1, x2),
+    Math.max(y1, y2),
+  ];
+  const mediaBounds = normalize(media),
+    cropBounds = normalize(crop),
+    intersection = [
+      Math.max(mediaBounds[0], cropBounds[0]),
+      Math.max(mediaBounds[1], cropBounds[1]),
+      Math.min(mediaBounds[2], cropBounds[2]),
+      Math.min(mediaBounds[3], cropBounds[3]),
+    ];
+  // PDF.js falls back to MediaBox for an empty/outside CropBox. Keep an
+  // existing interoperable PDF editable even when its producer wrote that box.
+  const box =
+    intersection[2] > intersection[0] && intersection[3] > intersection[1]
+      ? intersection
+      : mediaBounds;
+  const unit = info.user_unit ?? 1,
+    rotation = (((info.rotation || 0) % 360) + 360) % 360;
+  if (
+    box[2] <= box[0] ||
+    box[3] <= box[1] ||
+    !Number.isFinite(unit) ||
+    unit <= 0 ||
+    ![0, 90, 180, 270].includes(rotation)
+  )
+    throw new Error('Unsupported PDF page transform.');
+  const [a, b, c, d] = {
+    0: [1, 0, 0, -1],
+    90: [0, 1, 1, 0],
+    180: [-1, 0, 0, 1],
+    270: [0, -1, -1, 0],
+  }[rotation];
+  const cx = (box[0] + box[2]) / 2,
+    cy = (box[1] + box[3]) / 2;
+  const width = (rotation % 180 ? box[3] - box[1] : box[2] - box[0]) * unit;
+  const height = (rotation % 180 ? box[2] - box[0] : box[3] - box[1]) * unit;
+  return {
+    width,
+    height,
+    rotation,
+    transform: [
+      a * unit,
+      b * unit,
+      c * unit,
+      d * unit,
+      width / 2 - a * unit * cx - c * unit * cy,
+      height / 2 - b * unit * cx - d * unit * cy,
+    ],
+  };
+}
+
+async function readPdf(file, assets, onProgress, remaining, selected, options) {
+  checkAbort(options.signal);
+  const state = renderState(assets),
+    sourceId = options.sourceId || crypto.randomUUID();
+  const key = sourceId;
   try {
+    return await state.documents.with(
+      key,
+      () => sourceResource(file, options.signal),
+      async ({ pdf: original }) => {
+        checkAbort(options.signal);
+        if (original.isPureXfa)
+          throw new Error('This PDF uses XFA forms. Print it to a standard PDF before importing.');
+        if (original.numPages > remaining)
+          throw new Error(
+            `This PDF contains ${original.numPages} pages. The current project has room for ${remaining} more pages.`,
+          );
+        const indices = selected || Array.from({ length: original.numPages }, (_, index) => index);
+        if (indices.some((index) => index >= original.numPages))
+          throw new Error('A changed PDF page is missing from the source revision.');
+        const reviews = new Map(),
+          viewports = new Map();
+        let sourceDocument,
+          lastMetadataProgress = -Infinity;
+        for (const [position, index] of indices.entries()) {
+          checkAbort(options.signal);
+          const now = performance.now();
+          // Metadata is much cheaper than a host/UI publication. Publish at a
+          // human-readable rate instead of serializing the whole project once
+          // for each page of a large document.
+          if (
+            position === 0 ||
+            position === indices.length - 1 ||
+            now - lastMetadataProgress >= 60
+          ) {
+            lastMetadataProgress = now;
+            onProgress(
+              `Reading ${file.name || 'PDF'}: page ${index + 1} of ${original.numPages}`,
+              position / Math.max(1, indices.length),
+            );
+          }
+          const source = await original.getPage(index + 1);
+          try {
+            const viewport = source.getViewport({ scale: 1 });
+            viewports.set(index, viewport);
+            let review = emptyReview();
+            // Most PDFs contain no annotations. Avoid a second parser and full
+            // byte copy entirely for these documents, retaining exact review
+            // import for pages that do have annotations (including unsupported).
+            const annotations = await source.getAnnotations({ intent: 'any' });
+            if (annotations.length) {
+              if (!sourceDocument) {
+                sourceDocument = await PDFDocument.load(await file.arrayBuffer());
+                state.reviewParses++;
+              }
+              review = readNativeAnnotations(sourceDocument.getPage(index), viewport);
+            }
+            reviews.set(index, review);
+            state.metadataPages++;
+          } finally {
+            source.cleanup();
+          }
+          // Yield between bounded metadata batches; never block input while
+          // enumerating a very large page tree.
+          if (position % 32 === 31) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        checkAbort(options.signal);
+        const storedId = await assets.put(file, sourceId);
+        if (storedId !== sourceId)
+          throw new Error('The PDF asset store changed an immutable source identity.');
+        const allReviews = new Map(
+          (options.previousPages || []).map((page) => [
+            page.pdfPage,
+            { ...emptyReview(), importedIds: page.pdfImportedAnnotationIds || [] },
+          ]),
+        );
+        for (const [index, review] of reviews) allReviews.set(index, review);
+        recordReviews(state, sourceId, allReviews);
+        const pages = [];
+        if (options.lazy) {
+          for (const index of indices)
+            pages.push(
+              pageModel(sourceId, file, index, viewports.get(index), reviews.get(index), true),
+            );
+        } else {
+          // Legacy eager consumers still receive the same PNG-backed model.
+          let renderedPdf = original;
+          if ([...reviews.values()].some((review) => review.importedIds.length)) {
+            for (const [index, review] of reviews)
+              stripManagedAnnotations(sourceDocument.getPage(index), review.importedIds);
+            renderedPdf = await openRenderedPdf(
+              new Blob([await sourceDocument.save({ updateFieldAppearances: false })], {
+                type: 'application/pdf',
+              }),
+            );
+          }
+          try {
+            for (const [position, index] of indices.entries()) {
+              checkAbort(options.signal);
+              onProgress(
+                `Importing ${file.name || 'PDF'}: page ${index + 1} of ${original.numPages}`,
+                position / Math.max(1, indices.length),
+              );
+              const rendered = await renderSourcePage(await renderedPdf.getPage(index + 1), 200, {
+                signal: options.signal,
+                state,
+              });
+              const canvas = imageDataCanvas(rendered);
+              try {
+                const rasterId = await assets.put(await canvasBlob(canvas));
+                state.pngAssets++;
+                pages.push(
+                  pageModel(
+                    sourceId,
+                    file,
+                    index,
+                    viewports.get(index),
+                    reviews.get(index),
+                    false,
+                    rasterId,
+                  ),
+                );
+              } finally {
+                canvas.width = canvas.height = 1;
+              }
+            }
+          } finally {
+            if (renderedPdf !== original) await renderedPdf.loadingTask.destroy();
+          }
+        }
+        checkAbort(options.signal);
+        return { pdfSourceId: sourceId, pages, pageCount: original.numPages };
+      },
+    );
+  } catch (error) {
+    await state.documents.delete(key);
+    throw error;
+  } finally {
+    // Eager consumers predate the explicit render-cache lifecycle. Preserve
+    // their import-and-release behavior; lazy app sessions own retained docs.
+    if (!options.lazy) await state.documents.delete(key);
+  }
+}
+
+/** Re-render current source content for export, excluding editable imported
+ * appearances. Consecutive pages share one parsed PDF.js document. */
+export async function rasterizePdfPage(page, assets, dpi, { signal } = {}) {
+  checkAbort(signal);
+  const sourceId = page.pdfSourceId,
+    state = renderState(assets);
+  const selection = renderSelection(state, page, sourceId);
+  return renderedSource(assets, sourceId, selection, async (pdf) => {
+    checkAbort(signal);
     if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
       throw new Error('The original PDF page is missing.');
-    return await renderSourcePage(await pdf.getPage(page.pdfPage + 1), clamp(dpi, 72, 600));
+    return renderSourcePage(await pdf.getPage(page.pdfPage + 1), clamp(dpi, 72, 600), {
+      signal,
+      state,
+    });
+  });
+}
+function copiedPreview(image, maxSide, originalWidth, originalHeight) {
+  const scale = maxSide > 0 ? Math.min(1, maxSide / Math.max(image.width, image.height)) : 1;
+  if (scale === 1) return { ...image, pixels: image.pixels.slice(), originalWidth, originalHeight };
+  const source = imageDataCanvas(image),
+    target = makeCanvas(
+      Math.max(1, Math.floor(image.width * scale)),
+      Math.max(1, Math.floor(image.height * scale)),
+    );
+  try {
+    const context = target.getContext('2d');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(source, 0, 0, target.width, target.height);
+    return {
+      width: target.width,
+      height: target.height,
+      pixels: context.getImageData(0, 0, target.width, target.height).data,
+      natural: image.natural,
+      originalWidth,
+      originalHeight,
+    };
   } finally {
-    await pdf.loadingTask.destroy();
+    source.width = source.height = target.width = target.height = 1;
+  }
+}
+/** Preview the immutable visual backing at the requested display resolution.
+ * Returned pixels are owned by the caller and may safely be transferred. */
+export async function renderPdfPagePreview(page, assets, maxSide = 0, { signal } = {}) {
+  if (!Number.isFinite(maxSide) || maxSide < 0) throw new Error('Invalid PDF preview size.');
+  checkAbort(signal);
+  const state = renderState(assets),
+    sourceId = page.sourceId;
+  const selection = renderSelection(state, page, sourceId),
+    key = `${selection.key}:page:${page.pdfPage}`;
+  const required = maxSide || Math.max(page.width, page.height),
+    generation = state.generation;
+  let cached = state.images.get(key);
+  if (cached && cached.resolution >= required) {
+    state.images.delete(key);
+    state.images.set(key, cached);
+    state.previewHits++;
+    return copiedPreview(cached.image, maxSide, page.width, page.height);
+  }
+  // Deduplicate concurrent requests for this immutable page; a larger request
+  // can follow the smaller result without duplicating identical work.
+  const pending = state.imageJobs.get(key);
+  if (pending) {
+    try {
+      const image = await waitForPreview(pending.promise, signal);
+      checkAbort(signal);
+      if (pending.resolution >= required) {
+        // Share the completed work even when it exceeds the retained-pixel
+        // budget or its project was retired while it ran. Every caller gets a
+        // transferable copy; no retired cache is reopened or repopulated.
+        state.previewHits++;
+        return copiedPreview(image, maxSide, page.width, page.height);
+      }
+    } catch (error) {
+      checkAbort(signal);
+      // A cancelled offscreen request must not poison a new visible request
+      // that happened to share its in-flight render.
+      if (!pending.signal?.aborted) throw error;
+    }
+    if (generation !== state.generation)
+      throw new DOMException('The PDF preview session was closed.', 'AbortError');
+    return renderPdfPagePreview(page, assets, maxSide, { signal });
+  }
+  const job = renderedSource(assets, sourceId, selection, async (pdf) => {
+    checkAbort(signal);
+    if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
+      throw new Error('The original PDF page is missing.');
+    return renderSourcePage(await pdf.getPage(page.pdfPage + 1), 200, { maxSide, signal, state });
+  });
+  state.imageJobs.set(key, { promise: job, signal, resolution: required });
+  try {
+    const image = await job;
+    checkAbort(signal);
+    const bytes = image.pixels.byteLength;
+    if (generation === state.generation && bytes <= PREVIEW_CACHE_BYTES) {
+      const old = state.images.get(key);
+      if (old) state.imageBytes -= old.image.pixels.byteLength;
+      state.images.delete(key);
+      state.images.set(key, { image, resolution: required });
+      state.imageBytes += bytes;
+      while (state.images.size > PREVIEW_CACHE_PAGES || state.imageBytes > PREVIEW_CACHE_BYTES) {
+        const oldest = state.images.keys().next().value;
+        state.imageBytes -= state.images.get(oldest).image.pixels.byteLength;
+        state.images.delete(oldest);
+      }
+    }
+    return copiedPreview(image, maxSide, page.width, page.height);
+  } finally {
+    if (state.imageJobs.get(key)?.promise === job) state.imageJobs.delete(key);
   }
 }
 function position(g, p) {

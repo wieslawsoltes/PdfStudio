@@ -367,8 +367,26 @@ impl DocumentCanvas {
             self.cancel_object_gesture();
             self.page_geometry.borrow_mut().take();
         }
-        if self.preview_revision.replace(state.preview_revision) != state.preview_revision {
-            self.page_images.borrow_mut().clear();
+        let previous_revision = self.preview_revision.replace(state.preview_revision);
+        if previous_revision != state.preview_revision {
+            let invalidated: std::collections::HashSet<_> = state
+                .preview_invalidated_pages
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let retain_revision = state.preview_base_revision == Some(previous_revision);
+            let indices = self.page_indices.borrow();
+            self.page_images.borrow_mut().retain(|id, _| {
+                retain_revision && indices.contains_key(id) && !invalidated.contains(id.as_str())
+            });
+            if retain_revision
+                && state
+                    .selected_id
+                    .as_ref()
+                    .is_some_and(|id| invalidated.contains(id.as_str()))
+            {
+                self.image.borrow_mut().take();
+            }
             self.preview_request.borrow_mut().take();
         }
         if mode_changed {

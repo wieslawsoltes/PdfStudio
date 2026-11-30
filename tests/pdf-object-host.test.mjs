@@ -13,6 +13,7 @@ import {
   rotationTransform,
   viewDeltaToPdf,
 } from '../web/lib/pdf-objects-geometry.js';
+import { PdfEditingWorkspace } from '../web/lib/pdf-editing.js';
 import { PdfObjectWorkspace, OBJECT_DRAFT } from '../web/lib/pdf-objects.js';
 
 const near = (actual, expected, message = '') =>
@@ -205,6 +206,11 @@ function harness(
   const calls = [];
   const editing = {
     studio,
+    registeredFonts: new Map(),
+    async fontBytes() {
+      return new Uint8Array([1]);
+    },
+    request: PdfEditingWorkspace.prototype.request,
     draft: { ...OBJECT_DRAFT },
     info: {
       pages: [

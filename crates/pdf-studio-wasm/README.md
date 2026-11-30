@@ -84,10 +84,12 @@ A successful finish releases all retained inputs and closes the session;
 another export requires a new composer. Properties `totalPages`,
 `suppliedPages`, and `retainedBytes` expose progress and memory use.
 
-Browser limits are 500 pages, 16 MiB of document JSON, 64 KiB of export options,
+This image composer has separate limits of 500 pages, 16 MiB of document JSON, 64 KiB of export options,
 and 256 MiB of retained processed image data. JPEG inputs often use less memory
 than RGBA. This bridge currently retains all page inputs until final PDF
 assembly; it does not claim disk-backed streaming export of unbounded jobs.
+These image-composition limits do not cap the native PDF workspace, which can
+open up to 10,000 source-backed pages using the original-PDF editor and assembly path.
 
 ## Worker protocol
 

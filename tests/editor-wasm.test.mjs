@@ -385,6 +385,10 @@ if (binary) {
       .replace(
         "'./lib/font-worker.js'",
         JSON.stringify(new URL('../web/lib/font-worker.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/pdf-session-cache.js'",
+        JSON.stringify(new URL('../web/lib/pdf-session-cache.js', import.meta.url).href),
       );
     const worker = join(temporary, 'editing-worker.mjs');
     await writeFile(worker, source);
@@ -424,6 +428,200 @@ if (binary) {
       assert.equal(selectedFace.message.result.faces.length, 1);
       assert.equal(selectedFace.message.result.faces[0].name, faces.message.result.faces[1].name);
       const bytes = await fixture();
+      await t.test(
+        'immutable worker revisions reuse parsing and inspection without changing undo or rollback',
+        async () => {
+          await call({ operation: 'pdf-cache-clear' });
+          const before = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          const first = (
+            await call({
+              operation: 'pdf-inspect',
+              sourceKey: 'cached-original',
+              bytes,
+              font,
+              page: 0,
+            })
+          ).message.result;
+          const repeated = (
+            await call({
+              operation: 'pdf-inspect',
+              sourceKey: 'cached-original',
+              font,
+              page: 0,
+            })
+          ).message.result;
+          assert.deepEqual(repeated, first);
+          const inspectedStats = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          assert.equal(inspectedStats.opens - before.opens, 1);
+          assert.equal(inspectedStats.inspections - before.inspections, 5);
+          assert.equal(inspectedStats.inspectionHits - before.inspectionHits, 5);
+          assert.equal(inspectedStats.fontRegistrations - before.fontRegistrations, 1);
+          const run = first.runs.find((run) => run.text === 'Original invoice text');
+          assert.ok(run?.editable);
+          const edit = await call({
+            operation: 'pdf-edit',
+            sourceKey: 'cached-original',
+            resultSourceKey: 'cached-edit-one',
+            font,
+            page: 0,
+            commands: [
+              {
+                type: 'replace_text_run',
+                page: 0,
+                run: run.index,
+                expected_text: run.text,
+                text: 'First cached edit',
+              },
+            ],
+          });
+          assert.equal(edit.message.error, undefined, edit.message.error);
+          const result = edit.message.result;
+          assert.equal(result.info.dirty, false);
+          assert.equal(result.info.original_bytes, result.bytes.length);
+          const reopened = new engine.PdfEditorSession(result.bytes, '{}');
+          try {
+            reopened.setFont(font);
+            assert.deepEqual(result.info, JSON.parse(reopened.inspect()));
+            assert.deepEqual(result.runs, JSON.parse(reopened.textRuns(0)));
+            assert.deepEqual(result.objects, JSON.parse(reopened.objects(0)));
+            assert.deepEqual(result.fonts, JSON.parse(reopened.fonts()));
+          } finally {
+            reopened.free();
+          }
+          const afterEdit = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          const loaded = (
+            await call({
+              operation: 'pdf-inspect',
+              sourceKey: 'cached-edit-one',
+              font,
+              page: 0,
+            })
+          ).message.result;
+          assert.deepEqual(loaded.objects, result.objects);
+          assert.deepEqual(loaded.runs, result.runs);
+          const afterRead = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          assert.equal(afterRead.opens, afterEdit.opens);
+          assert.equal(afterRead.inspections, afterEdit.inspections);
+          assert.equal(afterRead.inspectionHits - afterEdit.inspectionHits, 5);
+
+          // Enqueue a mutation and a dependent read without awaiting the first.
+          // The worker's own queue must serialize the lease even when callers do not.
+          const secondRun = result.runs.find((run) => run.text === 'First cached edit');
+          const queuedAt = messages.length;
+          await Promise.all([
+            globalThis.self.onmessage({
+              data: {
+                id: 'queued-edit',
+                operation: 'pdf-edit',
+                sourceKey: 'cached-edit-one',
+                resultSourceKey: 'cached-edit-two',
+                font,
+                page: 0,
+                commands: [
+                  {
+                    type: 'replace_text_run',
+                    page: 0,
+                    run: secondRun.index,
+                    expected_text: secondRun.text,
+                    text: 'Second cached edit',
+                  },
+                ],
+              },
+            }),
+            globalThis.self.onmessage({
+              data: {
+                id: 'queued-read',
+                operation: 'pdf-inspect',
+                sourceKey: 'cached-edit-two',
+                font,
+                page: 0,
+              },
+            }),
+          ]);
+          const queued = messages.slice(queuedAt);
+          assert.deepEqual(
+            queued.map(({ message }) => message.id),
+            ['queued-edit', 'queued-read'],
+          );
+          assert.ok(
+            queued.every(({ message }) => !message.error),
+            JSON.stringify(queued),
+          );
+          const second = queued[0].message.result;
+          assert.deepEqual(queued[1].message.result.objects, second.objects);
+          assert.match(await extractedText(second.bytes), /Second cached edit/);
+          assert.equal(
+            (await PDFDocument.load(second.bytes)).catalog
+              .get(PDFName.of('PdfStudioPreservationFixture'))
+              .decodeText(),
+            'keep this unknown catalog entry',
+          );
+          const sequentialStats = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          assert.equal(sequentialStats.opens - before.opens, 1);
+          assert.equal(sequentialStats.checkpoints - before.checkpoints, 2);
+          assert.equal(sequentialStats.fontRegistrations - before.fontRegistrations, 1);
+
+          const consumed = await call({
+            operation: 'pdf-inspect',
+            sourceKey: 'cached-original',
+            font,
+            page: 0,
+          });
+          assert.equal(consumed.message.code, 'PDF_SOURCE_CACHE_MISS');
+          const undone = (
+            await call({
+              operation: 'pdf-inspect',
+              sourceKey: 'cached-original',
+              bytes,
+              font,
+              page: 0,
+            })
+          ).message.result;
+          assert.ok(undone.runs.some((run) => run.text === 'Original invoice text'));
+          const mismatch = await call({
+            operation: 'pdf-inspect',
+            sourceKey: 'cached-original',
+            bytes: second.bytes,
+            font,
+            page: 0,
+          });
+          assert.equal(mismatch.message.code, 'PDF_SOURCE_KEY_MISMATCH');
+
+          const failed = await call({
+            operation: 'pdf-edit',
+            sourceKey: 'cached-edit-two',
+            resultSourceKey: 'failed-edit',
+            font,
+            page: 0,
+            commands: [{ type: 'set_metadata', metadata: { title: 'Must be rolled back' } }],
+            imageBytes: new Uint8Array([1]),
+            imageFormat: 'rgba',
+            imageWidth: 2,
+            imageHeight: 2,
+            imageRect: [40, 40, 60, 60],
+          });
+          assert.match(failed.message.error, /RGBA|pixel|image|bytes/i);
+          assert.equal(failed.message.result, undefined);
+          assert.equal(
+            (await call({ operation: 'pdf-inspect', sourceKey: 'failed-edit', font, page: 0 }))
+              .message.code,
+            'PDF_SOURCE_CACHE_MISS',
+          );
+          const restored = (
+            await call({
+              operation: 'pdf-inspect',
+              sourceKey: 'cached-edit-two',
+              bytes: second.bytes,
+              font,
+              page: 0,
+            })
+          ).message.result;
+          assert.deepEqual(restored.info.metadata, second.info.metadata);
+          assert.deepEqual(restored.objects, second.objects);
+          await call({ operation: 'pdf-cache-clear' });
+          assert.equal((await call({ operation: 'pdf-cache-stats' })).message.result.entries, 0);
+        },
+      );
       await t.test('all named preflight profiles use their distinct native checks', async () => {
         const expected = {
           general: [],

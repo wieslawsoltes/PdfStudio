@@ -374,7 +374,7 @@ try {
     const host=globalThis.pdfStudioHost,dispatch=host.dispatch;
     host.dispatch=function(command){
       const data=typeof command==='string'?JSON.parse(command):command;
-      if(data?.type!=='view-pages')return dispatch.call(host,command);
+      if(!['view-pages','view-thumbnails'].includes(data?.type))return dispatch.call(host,command);
       probe.pendingPreviews++;
       let result;try{result=dispatch.call(host,command);}catch(error){probe.pendingPreviews--;throw error;}
       Promise.resolve(result).then(()=>probe.pendingPreviews--,()=>probe.pendingPreviews--);
@@ -418,11 +418,15 @@ try {
     30_000,
   );
   if (report.observation.thumbnailObservable) {
-    await page.waitFor('globalThis.__scrollProbe.thumbnailIds.size===500', 120_000);
-    report.thumbnailCalls = await page.evaluate('globalThis.__scrollProbe.thumbnailCalls');
-    console.log(
-      `ok  all 500 real project thumbnails delivered (${report.thumbnailCalls} native calls)`,
+    await previewsIdle();
+    const initialThumbnails = await page.evaluate('globalThis.__scrollProbe.thumbnailIds.size');
+    assert(
+      initialThumbnails > 0 && initialThumbnails <= 33,
+      `Initial rendering generated ${initialThumbnails} thumbnails instead of visible demand`,
     );
+    report.initialThumbnails = initialThumbnails;
+    report.thumbnailCalls = await page.evaluate('globalThis.__scrollProbe.thumbnailCalls');
+    console.log(`ok  500-page project opened with ${initialThumbnails} demand-loaded thumbnails`);
   }
   await previewsIdle();
   const baseline = content(await state());
@@ -634,7 +638,15 @@ try {
   await dragScrollbar('pages-scroll', 0.8);
   await page.waitFor(`${pagesExpression}.firstRealizedIndex>300`, 15_000);
   const targetRow = (await visibleRows())[0];
+  await previewsIdle();
   const beforeThumbnail = await checkList('before targeted thumbnail');
+  assert(beforeThumbnail.cachedThumbnails <= 128, 'Native thumbnail retention exceeded its bound');
+  if (report.observation.thumbnailObservable) {
+    const loaded = await page.evaluate(
+      `globalThis.__scrollProbe.thumbnailIds.has(${JSON.stringify(targetRow.id)})`,
+    );
+    assert(loaded, 'A newly visible recycled page row did not request its thumbnail');
+  }
   const canvasBeforeThumbnail = await canvas();
   await page.evaluate(`(async()=>{
     const bytes=Uint8Array.from(atob(${JSON.stringify(png.toString('base64'))}),c=>c.charCodeAt(0));

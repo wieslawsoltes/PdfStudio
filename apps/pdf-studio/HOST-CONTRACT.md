@@ -244,11 +244,26 @@ assets while saving. The successful export returns `warnings`; the transient top
 `exportNotices` array is scoped to the current document and shown by the native Save &
 export drawer. It is not written into project history.
 
-After `pdf-edit`, `revisePdf` rerenders affected source pages and reuses untouched
-preview assets while rebinding all project references to the new immutable PDF.
+After `pdf-edit`, `revisePdf` installs source-backed metadata for affected pages without
+encoding new PNG assets. The host adopts the returned inspection and rebinds project
+references to the new immutable PDF; only demanded changed pages are rasterized.
 Content edits invalidate affected OCR; unrelated pending review edits remain.
 See [PDF object editing](../../docs/pdf-object-editing.md) for binary image APIs,
 resource isolation, font behavior, save semantics, and unsupported cases.
+
+Worker requests may carry `sourceKey` and omit `bytes` for a resident immutable revision.
+`PDF_SOURCE_CACHE_MISS` means the host must retry with that source's original bytes.
+`Processor.requestSource` owns this retry inside its serial queue. A mutation uses a new
+`resultSourceKey`; an old key must never be rebound to changed bytes. Nondefault open
+policies, including password options, use uncached leases. `pdf-cache-clear` releases
+retained editors, and `pdf-cache-stats` reports counters and retention budgets.
+
+`await pdfStudioHost.pdf.performance()` returns `{render, editor, lastEdit}` diagnostics for the
+current host. Render counters include document opens, rasterizations, metadata pages,
+PNG writes, and retained preview bytes; editor counters include parses, cache hits,
+checkpoints, inspection work, and configured limits. Counters describe observed work,
+not a latency guarantee or total browser/Wasm heap usage. They expose no document text
+or source bytes. See [performance](../../docs/pdf-performance.md) for reproducible probes.
 
 ### Viewport and coordinate ownership
 
@@ -302,6 +317,20 @@ The host processes requests sequentially, prioritizes the most recently requeste
 and delivers RGBA through `studioSetPagePreview`. The reference `PagePreviewScheduler` discards
 late results from old documents and retains bounded resolution metadata, not a second RGBA
 cache. Gallery thumbnails remain the immediate fallback while readable previews load.
+
+An optional `previewBaseRevision` and `previewInvalidatedPages` pair permits selective
+reuse across a native PDF edit. Reuse is valid only when the base equals the native
+current revision exactly; otherwise the whole cache is invalidated. An empty ID array
+with a valid base represents a metadata-only edit. Every duplicate project view of a
+changed source page must be included. `PagePreviewScheduler.advance` uses the same
+contract, cancels old jobs, and preserves delivered-resolution records only for retained
+pages. Undo, project replacement, and unannounced changes fall back to full invalidation.
+
+The virtualized Pages list emits `view-thumbnails` with the same revision and a bounded
+set of `{id, maxSide}` requests, plus an authoritative `cached` inventory. It prioritizes
+rows intersecting the viewport before nearby realized cache rows. The host processes at
+most 32 requested rows; the native thumbnail cache retains at most 128 images and 16 MiB.
+There is no whole-document thumbnail sweep after import or editing.
 
 Native multipage storage enforces **both** a twelve-bitmap limit and a **64 MiB decoded-pixel
 limit** (`67,108,864` bytes), evicting least-recently-used entries until both hold. Each side is
@@ -364,7 +393,8 @@ changes request native reveal; metadata and thumbnail changes preserve the item 
 `realizedIndices`, `firstRealizedIndex`, `lastRealizedIndex`, and `selectedIndex`, plus native
 `offset: {x,y}`, `extent: {width,height}` and `viewport: {width,height}`. Indices are zero-based;
 an empty realized range uses `null` first/last indices. `inertia` and `chaining` report native
-configuration. `sourceRevision`, `selectionReveals` and `rowRenders` are counters for that mounted
+configuration. `cachedThumbnails` reports bounded thumbnail occupancy.
+`sourceRevision`, `selectionReveals` and `rowRenders` are counters for that mounted
 list, useful for detecting source resets or unnecessary work during thumbnail delivery. Reading
 this export does not realize offscreen controls or change selection.
 

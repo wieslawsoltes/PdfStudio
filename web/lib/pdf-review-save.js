@@ -1,6 +1,11 @@
 import { PDFDict, PDFName, PDFRef } from 'pdf-lib';
 import { validateAnnotations, TEXT_KINDS } from './annotation-model.js';
 import { writeNativeAnnotations } from './pdf-annotations.js';
+import {
+  annotationSourceIdentity,
+  annotationIdentityResolver,
+  legacyAnnotationIdentities,
+} from './pdf-annotation-identities.js';
 
 const text = (dict, key) => dict.get(PDFName.of(key))?.decodeText?.() || '';
 function equal(a, b) {
@@ -174,13 +179,19 @@ export async function reconcileNativeAnnotations(
   validateAnnotations(current);
   validateAnnotations(baseline);
   const pdf = page.doc;
-  const originals = (page.node.Annots()?.asArray() || []).map((raw) => ({
+  const rawAnnotations = page.node.Annots()?.asArray() || [],
+    sourceIdentity = annotationIdentityResolver(rawAnnotations);
+  const originals = rawAnnotations.map((raw, index) => ({
     raw,
-    key: raw.toString(),
+    key: annotationSourceIdentity(raw, index),
     dict: pdf.context.lookup(raw),
   }));
   const byRef = new Map(originals.map((entry) => [entry.key, entry]));
-  const managed = new Set(importedIds);
+  // Older project snapshots used the whole direct dictionary as an identity.
+  // Accept those only as aliases of this exact immutable source occurrence.
+  for (const [legacy, identity] of legacyAnnotationIdentities(rawAnnotations, importedIds))
+    byRef.set(legacy, byRef.get(identity));
+  const managed = new Set((importedIds || []).map((id) => byRef.get(id)?.key || id));
   const before = new Map(baseline.map((annotation) => [annotation.id, annotation]));
   const after = new Map(current.map((annotation) => [annotation.id, toBaseline(annotation)]));
   const records = (annotations) =>
@@ -209,7 +220,7 @@ export async function reconcileNativeAnnotations(
     const parent =
       entry.dict.get(PDFName.of('IRT')) ||
       (text(entry.dict, 'Subtype') === 'Popup' && entry.dict.get(PDFName.of('Parent')));
-    if (parent) parents.set(entry.key, parent.toString());
+    if (parent) parents.set(entry.key, sourceIdentity(parent));
   }
   const rootCache = new Map(roots);
   const rootOf = (key) => {

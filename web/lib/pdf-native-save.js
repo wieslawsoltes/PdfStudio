@@ -6,6 +6,10 @@ import { visibleBox } from './pdf-source.js';
 import { reconcileNativeAnnotations } from './pdf-review-save.js';
 import { reorderPageLabels } from './pdf-page-labels.js';
 import { MAX_NATIVE_ASSEMBLY_BYTES } from './pdf-native-assembly.js';
+import {
+  annotationSourceIdentity,
+  legacyAnnotationIdentities,
+} from './pdf-annotation-identities.js';
 
 /** Whether pages can be saved in their original object graph, without re-layout. */
 export function originalSaveCandidate(document) {
@@ -137,7 +141,17 @@ export async function saveOriginalPdf(
         const newRefs = pages[index].node.Annots()?.asArray() || [];
         if (oldRefs.length !== newRefs.length)
           throw new Error('Native assembly changed the annotation mapping unexpectedly.');
-        const refs = new Map(oldRefs.map((raw, i) => [raw.toString(), newRefs[i].toString()]));
+        const refs = new Map(
+          oldRefs.map((raw, i) => [
+            annotationSourceIdentity(raw, i),
+            annotationSourceIdentity(newRefs[i], i),
+          ]),
+        );
+        for (const [legacy, identity] of legacyAnnotationIdentities(
+          oldRefs,
+          page.pdfImportedAnnotationIds,
+        ))
+          refs.set(legacy, refs.get(identity));
         const remap = (annotation) => ({
           ...annotation,
           ...(annotation.sourceAnnotationId

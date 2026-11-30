@@ -20,6 +20,13 @@ The Emscripten UI and processing module are separate. The UI uses Skia through t
 
 The asset store holds immutable blobs, IndexedDB recovery, and a bounded durable-asset cache. Pages reference sources and store crop, aspect, rotation, adjustments, annotations, and OCR. History copies small document state instead of image bytes.
 
+Imported PDFs use source-backed pages (`pdfLazyRaster: true`), with `sourceId` and
+`pdfSourceId` pointing at the original PDF asset. Their normalized geometry is available
+before rasterization. PDF.js document leases, a bounded pixel cache, and native viewport
+requests produce only demanded previews. Existing projects with raster-backed PDF pages
+remain readable. Native revision commits replace affected page records while sharing
+unchanged annotation/OCR arrays; generic document edits keep the deep-copy history path.
+
 Preview decodes a reduced image, converts normalized crop coordinates to that image's pixels, and executes the same Rust recipe used at export. Export starts from originals. Epoch checks prevent stale renders replacing a newly selected page. Geometry and processing changes invalidate old OCR coordinates.
 
 Projects contain a versioned manifest and referenced source blobs. Compressed and expanded archive sizes are bounded. Import validates before replacing the project and gives imported assets new identities.
@@ -47,6 +54,14 @@ Page geometry uses source PDF coordinates with explicit CropBox, Rotate and
 UserUnit mappings. A command batch operates on one candidate graph and font
 registry, validates its result and commits atomically. Source assets remain
 immutable and project history records new revision references.
+
+The worker retains parsed editors under immutable source keys. An edit consumes its old
+lease and retains a new source identity only after a successful save checkpoint and
+inspection. Failed multi-stage requests discard the session. Undo can reopen the original
+immutable blob; it never observes a partially edited cached graph. The host adopts the
+returned inspection without another worker round trip. Exact-base preview invalidation
+hints preserve unaffected pixels while old revisions and missed transitions invalidate
+conservatively. See [PDF performance](pdf-performance.md) for ownership and byte budgets.
 
 The same engine owns optional content, tagged structure, form workflows,
 attachments, production metadata, protected output, text stories, source search

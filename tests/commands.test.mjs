@@ -12,6 +12,7 @@ import {
   validateDocument,
 } from '../web/lib/model.js';
 import { Camera } from '../web/lib/camera.js';
+import { PagePreviewScheduler } from '../web/lib/page-previews.js';
 import { OcrEngine } from '../web/lib/ocr.js';
 
 Object.assign(globalThis, {
@@ -449,8 +450,25 @@ test('obsolete previews and thumbnails cannot overwrite newer page state', async
   assert.equal(events.thumbnail, 0);
 });
 
-test('a 500-page thumbnail batch keeps page membership checks linear', async () => {
-  const { studio, events } = editor(500);
+function thumbnailScheduler(studio) {
+  studio.pagePreviewRevision = 1;
+  studio.pagePreviewDocument = studio.document;
+  studio.thumbnailPreviews = new PagePreviewScheduler({
+    state: () => ({ document: studio.document, revision: studio.pagePreviewRevision }),
+    render: (page, maxSide, options) => studio.processed(page, maxSide, options),
+    deliver: (id, _revision, image) =>
+      studio.runtime.studioSetThumbnail(id, image.pixels, image.width, image.height),
+    limit: 32,
+    residentLimit: 128,
+    sentLimit: 128,
+    minSide: 160,
+    maxSide: 300,
+  });
+}
+
+test('a 10000-page document renders only requested thumbnail rows with one page index', async () => {
+  const { studio, events } = editor(10000);
+  thumbnailScheduler(studio);
   let idReads = 0;
   for (const page of studio.document.pages) {
     const id = page.id;
@@ -464,25 +482,75 @@ test('a 500-page thumbnail batch keeps page membership checks linear', async () 
   }
   studio.processed = async () => pixels(1, 1);
   await StudioController.prototype.refreshThumbnails.call(studio);
-  assert.equal(events.thumbnail, 500);
-  assert(idReads <= 500 * 6, `Thumbnail generation repeatedly scanned page IDs: ${idReads}`);
+  assert.equal(events.thumbnail, 0, 'No eager document-wide sweep');
+  const visible = studio.document.pages.slice(8000, 8007).map((page) => ({ id: page.id }));
+  await studio.requestThumbnails({ revision: 1, pages: visible, cached: [] });
+  assert.equal(events.thumbnail, 7);
+  await studio.requestThumbnails({
+    revision: 1,
+    pages: visible,
+    cached: visible.map((page) => page.id),
+  });
+  assert.equal(events.thumbnail, 7, 'Native resident thumbnails are reused');
+  assert(idReads <= 10050, `Thumbnail requests repeatedly indexed page IDs: ${idReads}`);
 });
 
-test('thumbnail indexing follows document changes while keeping valid partial results', async () => {
-  const { studio } = editor(2);
-  const firstId = studio.document.pages[0].id;
+test('thumbnail revision changes discard in-flight work and render only the latest visible rows', async () => {
+  const { studio } = editor(500);
+  thumbnailScheduler(studio);
   const pending = deferred();
   let calls = 0;
   const delivered = [];
   studio.processed = () => (++calls === 1 ? pending.promise : Promise.resolve(pixels()));
   studio.runtime.studioSetThumbnail = (id) => delivered.push(id);
-  const thumbnails = StudioController.prototype.refreshThumbnails.call(studio);
+  const thumbnails = studio.requestThumbnails({
+    revision: 1,
+    pages: [{ id: studio.document.pages[0].id }],
+  });
   studio.history.change('Edit another page', (doc) => {
     doc.pages[1].adjustments.brightness = 20;
   });
+  studio.snapshot();
+  studio.requestThumbnails({ revision: 2, pages: [{ id: studio.document.pages[400].id }] });
   pending.resolve(pixels());
   await thumbnails;
-  assert.deepEqual(delivered, [firstId]);
+  assert.deepEqual(delivered, [studio.document.pages[400].id]);
+  assert.equal(calls, 2);
+});
+
+test('unpublished native revisions cannot pair old thumbnail demand with a new document', async () => {
+  const { studio, events, dispatch } = editor(2);
+  thumbnailScheduler(studio);
+  studio.processed = async () => pixels(1, 1);
+  const id = studio.page.id;
+  const demand = { revision: 1, pages: [{ id }], cached: [] };
+  await studio.requestThumbnails(demand);
+  assert.equal(events.thumbnail, 1);
+  let viewportRequests = 0;
+  studio.pagePreviews = {
+    request() {
+      viewportRequests++;
+    },
+    advance() {},
+  };
+  studio.change(
+    'PDF metadata',
+    (document) => {
+      document.pdfMetadata = { title: 'Updated' };
+    },
+    { structural: true, render: false, invalidatedPageIds: [] },
+  );
+  await StudioController.prototype.refreshThumbnails.call(studio);
+  await studio.requestThumbnails(demand);
+  await dispatch({ type: 'view-pages', ...demand });
+  assert.equal(events.thumbnail, 1);
+  assert.equal(viewportRequests, 0);
+  const snapshot = studio.snapshot();
+  assert.equal(snapshot.previewBaseRevision, 1);
+  await studio.requestThumbnails({ ...demand, revision: snapshot.previewRevision, cached: [id] });
+  assert.equal(events.thumbnail, 1, 'metadata retains the previously delivered thumbnail');
+  await dispatch({ type: 'view-pages', ...demand, revision: snapshot.previewRevision });
+  assert.equal(viewportRequests, 1);
 });
 
 test('export commands and restored projects share strict enum and numeric bounds', () => {
@@ -690,7 +758,8 @@ test('multipage snapshots use processed aspect and invalidate cached previews on
   const { studio, dispatch } = editor(2);
   let invalidations = 0;
   studio.pagePreviews = {
-    invalidate() {
+    advance(_state, invalidated) {
+      assert.equal(invalidated, null);
       invalidations++;
     },
   };
@@ -705,4 +774,54 @@ test('multipage snapshots use processed aspect and invalidate cached previews on
   assert.equal(rotated.previewRevision, 2);
   assert.deepEqual([rotated.pages[0].width, rotated.pages[0].height], [800, 600]);
   assert.equal(invalidations, 2);
+});
+
+test('native preview transitions preserve only explicitly unaffected pixels and fall back after undo', () => {
+  const { studio, dispatch } = editor(3);
+  const transitions = [];
+  studio.pagePreviews = {
+    advance(state, invalidated) {
+      transitions.push({ state, invalidated });
+    },
+  };
+  const first = studio.snapshot();
+  const [a, b] = studio.document.pages.map((page) => page.id);
+  const revision = (id) => {
+    studio.change(
+      'Edit PDF',
+      (document) => {
+        document.pages = document.pages.map((page) => ({ ...page, sourceId: crypto.randomUUID() }));
+      },
+      { render: false, structural: true, invalidatedPageIds: id ? [id] : [] },
+    );
+  };
+  revision(a);
+  revision(b);
+  const edited = studio.snapshot();
+  assert.equal(edited.previewBaseRevision, first.previewRevision);
+  assert.deepEqual(edited.previewInvalidatedPages, [a, b]);
+  assert.deepEqual(transitions.at(-1).invalidated, [a, b]);
+  assert.equal(transitions.at(-1).state.document, studio.document);
+
+  revision(null);
+  const metadata = studio.snapshot();
+  assert.equal(metadata.previewBaseRevision, edited.previewRevision);
+  assert.deepEqual(metadata.previewInvalidatedPages, []);
+  assert.deepEqual(transitions.at(-1).invalidated, []);
+
+  dispatch({ type: 'undo' });
+  revision(a);
+  const undone = studio.snapshot();
+  assert.equal(
+    undone.previewBaseRevision,
+    null,
+    'unpublished undo breaks the retained-pixel chain',
+  );
+  assert.equal(transitions.at(-1).invalidated, null);
+
+  revision(a);
+  dispatch({ type: 'rotate' });
+  const rotated = studio.snapshot();
+  assert.equal(rotated.previewBaseRevision, null, 'ordinary edits invalidate every preview');
+  assert.equal(transitions.at(-1).invalidated, null);
 });

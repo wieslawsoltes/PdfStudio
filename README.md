@@ -26,6 +26,8 @@ Supporting panels have an **Expand drawer** control for forms, signing and revie
 
 The renderer requests visible-page previews and enforces both a **twelve-bitmap** limit and a **64 MiB decoded-pixel** limit, with each side limited to 1200 pixels. The native cache inventory allows preview reuse when scrolling back. Gallery thumbnails fit inside 130 × 195 pixels and refresh only mounted rows for that page. Exact byte views avoid extra JavaScript typed-array copies; the Wasm/native bitmap boundary still has its own ownership and copying. Display choices do not change undo history, PDF contents or save behavior. See [multipage workspace](docs/multipage-workspace.md) for layout/cache details and the [host contract](apps/pdf-studio/HOST-CONTRACT.md) for `studioPageView()` and `studioPagesView()` diagnostics; measured release evidence remains in [validation](docs/validation.md).
 
+PDF import stores the original source and page metadata, then renders pages on demand. It no longer creates a PNG for every page before opening the document. The workspace accepts up to **10,000 pages**; actual capacity also depends on source complexity and device memory. Native edits reuse a parsed worker session and its authoritative inspection result. Successful page edits preserve unrelated canvas previews and thumbnails; metadata-only edits need no new rasterization. See [PDF performance](docs/pdf-performance.md) for the cache contracts, reproducible measurements, and remaining costs.
+
 ## Create and capture
 
 - Import multiple JPEG, PNG, WebP, and other images supported by your browser, or existing PDFs.

@@ -8,7 +8,60 @@ import {
   pipelineFor,
   rotatePage,
   validateDocument,
+  MAX_PAGES,
 } from '../web/lib/model.js';
+
+test('large PDF revisions share unchanged data while undo and later mutable edits remain isolated', () => {
+  const document = newDocument();
+  document.pages = Array.from({ length: MAX_PAGES }, (_, index) =>
+    newPage('source', `Page ${index + 1}`, 600, 800, {
+      pdfLazyRaster: true,
+      pdfSourceId: 'source',
+      pdfPage: index,
+    }),
+  );
+  const history = new History(validateDocument(document));
+  const before = history.document;
+  const next = {
+    ...before,
+    pages: before.pages.map((page) => ({ ...page, sourceId: 'revised', pdfSourceId: 'revised' })),
+  };
+  history.commit('Native PDF revision', next);
+  assert.equal(history.document.pages[9999].annotations, before.pages[9999].annotations);
+  assert.equal(history.document.pages[9999].adjustments, before.pages[9999].adjustments);
+  history.change('Adjust one page', (document) => {
+    document.pages[9999].adjustments.brightness = 20;
+  });
+  assert.equal(before.pages[9999].adjustments.brightness, 0);
+  history.undo();
+  assert.equal(history.document.pages[9999].sourceId, 'revised');
+  history.undo();
+  assert.equal(history.document, before);
+  history.redo();
+  assert.equal(history.document.pages[9999].sourceId, 'revised');
+});
+
+test('lazy page backing requires the current immutable PDF source and a valid page index', () => {
+  const document = newDocument();
+  const page = newPage('source', 'PDF page', 600, 800, {
+    pdfLazyRaster: true,
+    pdfSourceId: 'source',
+    pdfPage: 0,
+  });
+  document.pages = [page];
+  validateDocument(document);
+  for (const invalid of [
+    { pdfSourceId: 'different' },
+    { pdfPage: -1 },
+    { pdfPage: 0.5 },
+    { pdfSourceId: undefined },
+    { pdfLazyRaster: 'true' },
+  ])
+    assert.throws(
+      () => validateDocument({ ...document, pages: [{ ...page, ...invalid }] }),
+      /PDF page backing/,
+    );
+});
 
 test('undo and redo preserve immutable source references and page edits', () => {
   const history = new History(newDocument());

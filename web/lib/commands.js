@@ -54,8 +54,9 @@ export function installCommands(studio, pickers) {
       if (!command || typeof command !== 'object' || typeof command.type !== 'string')
         throw new Error('Invalid editor command.');
       const { type, value, key } = command;
+      if (type === 'view-thumbnails') return studio.requestThumbnails?.(command);
       if (type === 'view-pages') {
-        return studio.pagePreviews?.request(command);
+        return studio.requestPagePreviews?.(command);
       }
       if (type === 'appearance') {
         studio.appearance?.setPreference(value);
@@ -166,7 +167,9 @@ export function installCommands(studio, pickers) {
           });
         case 'add-blank':
           if (studio.document.pages.length >= MAX_PAGES)
-            throw new Error('This document has reached the 500-page limit.');
+            throw new Error(
+              `This document has reached the ${MAX_PAGES.toLocaleString()}-page limit.`,
+            );
           return studio.run('Adding page…', () => studio.addBlank());
         case 'camera':
           invalidate();
@@ -186,7 +189,9 @@ export function installCommands(studio, pickers) {
           });
         case 'camera-capture':
           if (studio.document.pages.length >= MAX_PAGES)
-            throw new Error('This document has reached the 500-page limit.');
+            throw new Error(
+              `This document has reached the ${MAX_PAGES.toLocaleString()}-page limit.`,
+            );
           return studio.run('Capturing page…', () => studio.capture());
         case 'camera-switch':
           return studio.run('Switching camera…', async () => {
@@ -264,7 +269,9 @@ export function installCommands(studio, pickers) {
         }
         case 'duplicate': {
           if (studio.document.pages.length + selectedIds().size > MAX_PAGES)
-            throw new Error('Duplicating these pages would exceed the 500-page limit.');
+            throw new Error(
+              `Duplicating these pages would exceed the ${MAX_PAGES.toLocaleString()}-page limit.`,
+            );
           const ids = selectedIds();
           studio.change(
             'Duplicate pages',

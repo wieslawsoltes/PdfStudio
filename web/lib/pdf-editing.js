@@ -4,6 +4,7 @@ import { decodeImage, imageDataCanvas, canvasBlob } from './images.js';
 import { PdfObjectWorkspace, OBJECT_DRAFT } from './pdf-objects.js';
 import { fittedImagePlacement } from './pdf-objects-geometry.js';
 import { fieldOptions } from './form-tools.js';
+import { requestPdfSource } from './processor.js';
 
 const DEFAULT_DRAFT = Object.freeze({
   ...OBJECT_DRAFT,
@@ -51,6 +52,13 @@ function isPasswordField(field) {
 
 /** Original PDF edits are immutable source revisions in the same project history. */
 export class PdfEditingWorkspace {
+  #lastEditTimings = null;
+
+  /** Successful native-edit stage durations only; never source or review data. */
+  get lastEditTimings() {
+    return this.#lastEditTimings;
+  }
+
   constructor(studio) {
     this.studio = studio;
     this.sourceId = null;
@@ -132,11 +140,7 @@ export class PdfEditingWorkspace {
       index = page.pdfPage,
       documentId = this.studio.document.id,
       pageId = page.id;
-    const result = await this.studio.processor.request('pdf-inspect', {
-      bytes: new Uint8Array(await (await this.studio.assets.get(sourceId)).arrayBuffer()),
-      page: index,
-      fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
-    });
+    const result = await this.request('pdf-inspect', { page: index }, sourceId);
     if (
       epoch !== this.epoch ||
       this.studio.document.id !== documentId ||
@@ -145,14 +149,21 @@ export class PdfEditingWorkspace {
       this.studio.page?.pdfPage !== index
     )
       return;
-    this.sourceId = sourceId;
-    this.pageIndex = index;
-    this.documentId = documentId;
-    this.pageId = pageId;
-    this.info = result.info;
-    this.info.warnings = [
-      ...new Set([...(this.info.warnings || []), ...(page.pdfEditWarnings || [])]),
-    ];
+    this.adoptInspection(result, page, epoch);
+    this.studio.status = `PDF details · ${this.runs.length} text ${this.runs.length === 1 ? 'segment' : 'segments'} · ${this.info.fields.length} form ${this.info.fields.length === 1 ? 'field' : 'fields'}`;
+    this.studio.publish();
+    return result;
+  }
+  /** Reuse the authoritative post-checkpoint inspection returned by the edit. */
+  adoptInspection(result, page, epoch = ++this.epoch) {
+    this.sourceId = page.pdfSourceId;
+    this.pageIndex = page.pdfPage;
+    this.documentId = this.studio.document.id;
+    this.pageId = page.id;
+    this.info = {
+      ...result.info,
+      warnings: [...new Set([...(result.info.warnings || []), ...(page.pdfEditWarnings || [])])],
+    };
     this.runs = result.runs;
     this.images = result.images || [];
     this.fonts = [
@@ -183,9 +194,19 @@ export class PdfEditingWorkspace {
     this.draft.metadataTitle = result.info.metadata.Title || '';
     this.draft.metadataAuthor = result.info.metadata.Author || '';
     this.draft.metadataSubject = result.info.metadata.Subject || '';
-    this.studio.status = `PDF details · ${this.runs.length} text ${this.runs.length === 1 ? 'segment' : 'segments'} · ${this.info.fields.length} form ${this.info.fields.length === 1 ? 'field' : 'fields'}`;
-    this.studio.publish();
-    return result;
+  }
+  async request(operation, payload = {}, sourceId = this.studio.page?.pdfSourceId) {
+    return requestPdfSource(
+      this.studio.processor,
+      operation,
+      {
+        font: await this.fontBytes(),
+        fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
+        ...payload,
+      },
+      sourceId,
+      async () => new Uint8Array(await (await this.studio.assets.get(sourceId)).arrayBuffer()),
+    );
   }
   async fontBytes() {
     if (!this.font) {
@@ -196,6 +217,7 @@ export class PdfEditingWorkspace {
     return this.font;
   }
   async apply(commands, label = 'Edit PDF', image = {}) {
+    const started = performance.now();
     const studio = this.studio,
       page = studio.page;
     if (!page?.pdfSourceId || isEdited(page))
@@ -270,14 +292,19 @@ export class PdfEditingWorkspace {
       throw new Error(
         'This page has pending review edits. Use the annotation editor for those changes before issuing native annotation commands.',
       );
-    const result = await studio.processor.request('pdf-edit', {
-      bytes: new Uint8Array(await (await studio.assets.get(sourceId)).arrayBuffer()),
-      font: await this.fontBytes(),
-      fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
-      page: page.pdfPage,
-      commands,
-      ...image,
-    });
+    const resultSourceKey = crypto.randomUUID();
+    const requestStarted = performance.now();
+    const result = await this.request(
+      'pdf-edit',
+      {
+        page: page.pdfPage,
+        commands,
+        ...image,
+        resultSourceKey,
+      },
+      sourceId,
+    );
+    const requestFinished = performance.now();
     if (!unchanged()) throw new Error('The selected document changed while editing. Try again.');
     const contentPages = new Set([
       ...(image.affectedPages || []),
@@ -304,7 +331,11 @@ export class PdfEditingWorkspace {
         before.pages
           .filter((p) => p.pdfSourceId === sourceId)
           .forEach((p) => contentPages.add(p.pdfPage));
-      if (command.type === 'production' && command.command.type === 'remove_signatures')
+      if (
+        command.type === 'production' &&
+        (['remove_signatures', 'remove_attachment'].includes(command.command.type) ||
+          (command.command.type === 'sanitize' && command.command.options.attachments))
+      )
         before.pages
           .filter((p) => p.pdfSourceId === sourceId)
           .forEach((p) => contentPages.add(p.pdfPage));
@@ -345,12 +376,21 @@ export class PdfEditingWorkspace {
           .forEach((item) => contentPages.add(item.pdfPage));
       else widgets.forEach((widget) => contentPages.add(widget.page));
     }
+    const revisionStarted = performance.now();
     const revisedSource = await revisePdf(
       new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
       studio.assets,
       [...new Set([...contentPages, ...annotationPages])],
       studio.progressUpdate,
+      {
+        lazy: true,
+        sourceId: resultSourceKey,
+        info: result.info,
+        previousPages: before.pages.filter((item) => item.pdfSourceId === sourceId),
+        refreshAnnotations: [...new Set([...annotationPages, ...geometric])],
+      },
     );
+    const revisionFinished = performance.now();
     if (!unchanged()) throw new Error('The selected document changed while editing. Try again.');
     // Native content edits preserve page identity; render only changed pages.
     if (
@@ -367,6 +407,10 @@ export class PdfEditingWorkspace {
         ...(result.outcomes || []).flatMap((outcome) => outcome.warnings || []),
       ]),
     ].slice(0, 20);
+    const visualPages = new Set([...contentPages, ...annotationPages]);
+    const invalidatedPageIds = before.pages
+      .filter((item) => item.pdfSourceId === sourceId && visualPages.has(item.pdfPage))
+      .map((item) => item.id);
     studio.change(
       label,
       (document) => {
@@ -377,9 +421,16 @@ export class PdfEditingWorkspace {
         }
         document.pages = document.pages.map((old) => {
           if (old.pdfSourceId !== sourceId) return old;
-          const revised = imported.get(old.pdfPage);
+          const revised = imported.get(old.pdfPage),
+            rebased = revisedSource.reviewRebases?.get(old.id),
+            retained = rebased || old;
           if (!revised)
-            return { ...old, pdfSourceId: revisedSource.pdfSourceId, pdfEditWarnings: warnings };
+            return {
+              ...retained,
+              ...(old.pdfLazyRaster ? { sourceId: revisedSource.pdfSourceId } : {}),
+              pdfSourceId: revisedSource.pdfSourceId,
+              pdfEditWarnings: warnings,
+            };
           return {
             ...revised,
             id: old.id,
@@ -390,21 +441,40 @@ export class PdfEditingWorkspace {
             adjustments: old.adjustments,
             annotations: annotationPages.has(old.pdfPage)
               ? revised.annotations
-              : clone(old.annotations),
-            ocr: contentPages.has(old.pdfPage) ? [] : clone(old.ocr || []),
+              : retained.annotations,
+            ...(rebased && !annotationPages.has(old.pdfPage)
+              ? {
+                  pdfImportedAnnotationIds: rebased.pdfImportedAnnotationIds,
+                  pdfAnnotationBaseline: rebased.pdfAnnotationBaseline,
+                }
+              : {}),
+            ocr: contentPages.has(old.pdfPage) ? [] : old.ocr || [],
             ocrText: contentPages.has(old.pdfPage) ? '' : old.ocrText || '',
             pdfEditWarnings: warnings,
           };
         });
       },
-      { render: false },
+      { render: false, structural: true, invalidatedPageIds },
     );
-    this.sourceId = null;
-    await studio.renderPreview();
+    this.adoptInspection(result, studio.page);
+    const commitFinished = performance.now();
+    const renderSelected = visualPages.has(page.pdfPage);
+    if (renderSelected) await studio.renderPreview();
+    const previewFinished = renderSelected ? performance.now() : commitFinished;
     void studio.refreshThumbnails();
-    await this.refresh();
     studio.status = warnings.length ? `${label} · ${warnings[0]}` : label;
     studio.publish();
+    const finished = performance.now();
+    this.#lastEditTimings = Object.freeze({
+      totalMs: finished - started,
+      validationMs: requestStarted - started,
+      requestMs: requestFinished - requestStarted,
+      revisionPreparationMs: revisionStarted - requestFinished,
+      reviseMs: revisionFinished - revisionStarted,
+      commitMs: commitFinished - revisionFinished,
+      previewMs: previewFinished - commitFinished,
+      publishMs: finished - previewFinished,
+    });
     return result;
   }
   imageRequest(replace = false) {

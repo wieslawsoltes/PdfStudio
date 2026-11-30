@@ -327,11 +327,14 @@ export class PdfObjectWorkspace {
       count: objects.length,
       title: this.studio.document.title || 'Untitled PDF',
     };
-    const result = await this.studio.processor.request('pdf-export-objects', {
-      bytes: new Uint8Array(await (await this.studio.assets.get(clip.sourceId)).arrayBuffer()),
-      page: clip.page,
-      targets: clip.targets,
-    });
+    const result = await this.editing.request(
+      'pdf-export-objects',
+      {
+        page: clip.page,
+        targets: clip.targets,
+      },
+      clip.sourceId,
+    );
     if (this.currentBinding() !== binding || this.revision !== revision)
       throw new Error('The source PDF changed while copying. Select the objects again.');
     if (!(result.bytes instanceof Uint8Array) || !result.bytes.length)

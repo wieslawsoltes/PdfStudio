@@ -382,6 +382,10 @@ if (wasmBytes) {
       .replace(
         "'./lib/font-worker.js'",
         JSON.stringify(new URL('../web/lib/font-worker.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/pdf-session-cache.js'",
+        JSON.stringify(new URL('../web/lib/pdf-session-cache.js', import.meta.url).href),
       );
     const workerPath = join(temporaryWorker, 'worker.mjs');
     await writeFile(workerPath, source);

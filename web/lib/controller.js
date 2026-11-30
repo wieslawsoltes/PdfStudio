@@ -8,6 +8,7 @@ import {
   pipelinePlan,
   clone,
   validQuad,
+  isEdited,
 } from './model.js';
 import { AssetStore, download, safeFilename } from './storage.js';
 import {
@@ -21,7 +22,14 @@ import {
 import { Processor } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
-import { importPdf, assemblePdf, rasterizePdfPage } from './pdf.js';
+import {
+  importPdf,
+  assemblePdf,
+  rasterizePdfPage,
+  renderPdfPagePreview,
+  clearPdfRenderCache,
+  registerPdfRenderSources,
+} from './pdf.js';
 import { saveOriginalPdf } from './pdf-native-save.js';
 import { assembleNativePages } from './pdf-native-assembly.js';
 import { PdfEditingWorkspace } from './pdf-editing.js';
@@ -62,8 +70,8 @@ export class StudioController {
     this.pagePreviewDocument = null;
     this.pagePreviews = new PagePreviewScheduler({
       state: () => ({ document: this.document, revision: this.pagePreviewRevision }),
-      render: async (page, maxSide) =>
-        paintAnnotations(await this.processed(page, maxSide), page.annotations),
+      render: async (page, maxSide, options) =>
+        paintAnnotations(await this.processed(page, maxSide, options), page.annotations),
       deliver: (id, revision, image) =>
         this.runtime.studioSetPagePreview?.(
           id,
@@ -72,6 +80,18 @@ export class StudioController {
           image.width,
           image.height,
         ),
+    });
+    this.thumbnailPreviews = new PagePreviewScheduler({
+      state: () => ({ document: this.document, revision: this.pagePreviewRevision }),
+      limit: 32,
+      residentLimit: 128,
+      sentLimit: 128,
+      minSide: 160,
+      maxSide: 300,
+      render: async (page, maxSide, options) =>
+        thumbnail(paintAnnotations(await this.processed(page, maxSide, options), page.annotations)),
+      deliver: (id, _revision, image) =>
+        this.runtime.studioSetThumbnail(id, pixelBytes(image.pixels), image.width, image.height),
     });
     try {
       const layout = localStorage.getItem('pdf-studio-page-layout');
@@ -139,13 +159,28 @@ export class StudioController {
     return this.history.document;
   }
   get page() {
-    return this.document.pages.find((p) => p.id === this.selectedId) || null;
+    if (this.indexedPages !== this.document.pages) {
+      this.indexedPages = this.document.pages;
+      this.pageIndex = new Map(this.document.pages.map((page) => [page.id, page]));
+    }
+    return this.pageIndex.get(this.selectedId) || null;
   }
   snapshot() {
     if (this.pagePreviewDocument !== this.document) {
+      const transition = this.previewTransition;
+      const retainsPreviews =
+        transition?.before === this.pagePreviewDocument &&
+        transition?.after === this.document &&
+        transition.before.id === this.document.id;
+      this.previewBaseRevision = retainsPreviews ? this.pagePreviewRevision : null;
+      this.previewInvalidatedPages = retainsPreviews ? [...transition.ids] : [];
       this.pagePreviewDocument = this.document;
       this.pagePreviewRevision = (this.pagePreviewRevision || 0) + 1;
-      this.pagePreviews?.invalidate();
+      this.previewTransition = null;
+      const state = { document: this.document, revision: this.pagePreviewRevision };
+      const invalidated = retainsPreviews ? this.previewInvalidatedPages : null;
+      this.pagePreviews?.advance(state, invalidated);
+      this.thumbnailPreviews?.advance(state, invalidated);
     }
     const storage = this.storage?.snapshot();
     const page = this.page;
@@ -181,6 +216,8 @@ export class StudioController {
       pageLayout: this.pageLayout,
       showCover: this.showCover,
       previewRevision: this.pagePreviewRevision,
+      previewBaseRevision: this.previewBaseRevision ?? null,
+      previewInvalidatedPages: this.previewInvalidatedPages || [],
       crop: this.tool === 'crop' ? this.draftCrop : null,
       cropAspect: this.page?.cropAspect || 'auto',
       adjustments: this.page?.adjustments || { ...DEFAULT_ADJUSTMENTS },
@@ -265,6 +302,7 @@ export class StudioController {
       const saved = await this.assets.restore();
       if (saved && this.document === initial) {
         this.history.replace(saved);
+        registerPdfRenderSources(this.assets, saved.pages);
         this.projectLibrary.managed.add(saved.id);
         this.projectLibrary.lastSavedDocument = this.document;
         this.ensureSelection();
@@ -290,19 +328,46 @@ export class StudioController {
     }
   }
   ensureSelection() {
-    if (!this.document.pages.some((p) => p.id === this.selectedId))
-      this.selectedId = this.document.pages[0]?.id || null;
-    this.selection = new Set(
-      [...this.selection].filter((id) => this.document.pages.some((p) => p.id === id)),
-    );
+    const pageIds = new Set(this.document.pages.map((page) => page.id));
+    if (!pageIds.has(this.selectedId)) this.selectedId = this.document.pages[0]?.id || null;
+    this.selection = new Set([...this.selection].filter((id) => pageIds.has(id)));
     if (!this.selection.size && this.selectedId) this.selection.add(this.selectedId);
     if (!this.page?.annotations.some((a) => a.id === this.selectedAnnotationId))
       this.selectedAnnotationId = null;
   }
-  change(label, mutator, { render = true, publish = true, coalesce = false } = {}) {
+  change(
+    label,
+    mutator,
+    {
+      render = true,
+      publish = true,
+      coalesce = false,
+      structural = false,
+      invalidatedPageIds = null,
+    } = {},
+  ) {
     const previous = this.history.undoStack.length,
+      before = this.document,
       context = `${this.document.id}:${[...this.selection].sort().join(',')}`;
-    if (!this.history.change(label, mutator)) return false;
+    if (structural) {
+      // Native PDF revisions replace the page array and each affected page.
+      // Share immutable annotation/OCR arrays instead of cloning/serializing
+      // every page twice solely to detect a no-op after a successful edit.
+      const next = { ...this.document, export: { ...this.document.export } };
+      mutator(next);
+      if (!this.history.commit(label, next)) return false;
+    } else if (!this.history.change(label, mutator)) return false;
+    // Only native edits with an explicit visual dependency set may preserve
+    // pixels. Missing publications, undo, and other mutations fall back to a
+    // complete invalidation, so a retained preview cannot cross an unseen edit.
+    if (structural && Array.isArray(invalidatedPageIds)) {
+      const pending = this.previewTransition;
+      this.previewTransition = {
+        before: pending?.after === before ? pending.before : before,
+        after: this.document,
+        ids: new Set([...(pending?.after === before ? pending.ids : []), ...invalidatedPageIds]),
+      };
+    } else this.previewTransition = null;
     if (
       coalesce &&
       this.lastEdit?.label === label &&
@@ -347,12 +412,18 @@ export class StudioController {
       120,
     );
   }
-  async processed(page, maxSide = 0) {
-    const image = await decodeImage(await this.assets.get(page.sourceId), maxSide);
+  async processed(page, maxSide = 0, options = {}) {
+    const image = await this.sourceImage(page, maxSide, options);
+    if (!isEdited(page) && !page.rotation) return image;
     return this.processor.call('process', image, pipelineFor(page, image.width, image.height));
   }
+  async sourceImage(page, maxSide = 0, options = {}) {
+    return page.pdfLazyRaster
+      ? renderPdfPagePreview(page, this.assets, maxSide, options)
+      : decodeImage(await this.assets.get(page.sourceId), maxSide);
+  }
   async cropSource(page, maxSide = 1200) {
-    const image = await decodeImage(await this.assets.get(page.sourceId), maxSide);
+    const image = await this.sourceImage(page, maxSide);
     if (!page.adjustments.lens) return image;
     return this.processor.call(
       'process',
@@ -382,7 +453,7 @@ export class StudioController {
       this.tool === 'crop'
         ? await this.cropSource(page, 1500)
         : this.compare
-          ? await decodeImage(await this.assets.get(page.sourceId), 1500)
+          ? await this.sourceImage(page, 1500)
           : await this.processed(page, 1500);
     if (epoch !== this.previewEpoch || this.cameraOpen) return;
     if (!raw) image = paintAnnotations(image, page.annotations);
@@ -392,38 +463,23 @@ export class StudioController {
       this.runtime.studioSetThumbnail(page.id, pixelBytes(small.pixels), small.width, small.height);
     }
   }
-  async refreshThumbnails(pages = this.document.pages) {
-    const documentId = this.document.id;
-    let indexedDocument;
-    let pageIndex;
-    const currentPage = (id) => {
-      const current = this.document;
-      if (current !== indexedDocument) {
-        indexedDocument = current;
-        pageIndex = new Map(current.pages.map((page) => [page.id, page]));
-      }
-      return pageIndex.get(id);
-    };
-    for (const page of pages) {
-      if (this.document.id !== documentId) return;
-      if (!currentPage(page.id)) continue;
-      const revision = JSON.stringify(page);
-      try {
-        const processed = paintAnnotations(await this.processed(page, 300), page.annotations);
-        if (this.document.id !== documentId) return;
-        if (JSON.stringify(currentPage(page.id)) !== revision) continue;
-        const image = thumbnail(processed);
-        this.runtime.studioSetThumbnail(
-          page.id,
-          pixelBytes(image.pixels),
-          image.width,
-          image.height,
-        );
-      } catch (error) {
-        console.warn('Thumbnail could not be made', page.name, error);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
+  requestThumbnails(command) {
+    if (this.pagePreviewDocument !== this.document || command.revision !== this.pagePreviewRevision)
+      return;
+    this.thumbnailDemand = command;
+    return this.thumbnailPreviews?.request(command);
+  }
+  requestPagePreviews(command) {
+    if (this.pagePreviewDocument !== this.document || command.revision !== this.pagePreviewRevision)
+      return;
+    return this.pagePreviews?.request(command);
+  }
+  async refreshThumbnails() {
+    // The native virtual list reports mounted rows. Never sweep an entire
+    // document in response to an edit; visible rows request their new revision.
+    const demand = this.thumbnailDemand;
+    if (this.pagePreviewDocument === this.document && demand?.revision === this.pagePreviewRevision)
+      return this.thumbnailPreviews?.request(demand);
   }
   fail(error) {
     this.error = error?.message || String(error);
@@ -480,7 +536,7 @@ export class StudioController {
     for (const [index, file] of files.entries()) {
       if (this.document.pages.length + imported.length >= MAX_PAGES) {
         failures.push(
-          'The document reached the 500-page limit; remaining files were not imported.',
+          `The document reached the ${MAX_PAGES.toLocaleString()}-page limit; remaining files were not imported.`,
         );
         break;
       }
@@ -496,6 +552,7 @@ export class StudioController {
               this.assets,
               this.progressUpdate,
               MAX_PAGES - this.document.pages.length - imported.length,
+              { lazy: true },
             )),
           );
           continue;
@@ -568,6 +625,9 @@ export class StudioController {
     this.interactionEpoch++;
     this.previewEpoch++;
     this.lastEdit = null;
+    await clearPdfRenderCache(this.assets);
+    registerPdfRenderSources(this.assets, document.pages);
+    await this.processor.request('pdf-cache-clear');
     this.history.replace(document);
     this.selectedId = null;
     this.selectedAnnotationId = null;

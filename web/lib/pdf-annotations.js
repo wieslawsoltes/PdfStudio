@@ -36,6 +36,11 @@ import {
   MARKUP_KINDS,
 } from './annotation-model.js';
 import { annotationBounds, annotationTextLayout, annotationQuads } from './annotation-geometry.js';
+import {
+  annotationSourceIdentity,
+  annotationIdentityResolver,
+  legacyAnnotationIdentities,
+} from './pdf-annotation-identities.js';
 
 const SUBTYPES = {
   note: 'Text',
@@ -662,16 +667,23 @@ export async function writeNativeAnnotations(page, annotations, g, font) {
 }
 
 export function stripManagedAnnotations(page, ids = []) {
-  if (!ids.length) return;
-  const selected = new Set(ids),
-    array = page.node.Annots();
+  if (!ids?.length) return;
+  const array = page.node.Annots();
   if (!array) return;
+  const aliases = legacyAnnotationIdentities(array.asArray(), ids),
+    selected = new Set(ids.map((id) => aliases.get(id) || id)),
+    names = new Set(
+      ids.filter(
+        (id) =>
+          !/^direct:\d+$/.test(id) && !/^\d+ \d+ R$/.test(id) && !id.trimStart().startsWith('<<'),
+      ),
+    );
   for (let i = array.size() - 1; i >= 0; i--) {
     const raw = array.get(i),
       dict = page.doc.context.lookup(raw);
     if (
-      selected.has(raw.toString()) ||
-      (dict instanceof PDFDict && selected.has(string(dict, 'NM')))
+      selected.has(annotationSourceIdentity(raw, i)) ||
+      (dict instanceof PDFDict && names.has(string(dict, 'NM')))
     )
       array.remove(i);
   }
@@ -718,6 +730,7 @@ export function readNativeAnnotations(page, viewport) {
     byReference = new Map(),
     replies = [];
   if (!array) return { annotations, importedIds, warnings };
+  const sourceIdentity = annotationIdentityResolver(array.asArray());
   const usedIdentities = new Set();
   const identity = (candidate, reference) => {
     let value = candidate;
@@ -727,9 +740,14 @@ export function readNativeAnnotations(page, viewport) {
       /[\u0000-\u001f\u007f]/u.test(value) ||
       usedIdentities.has(value)
     ) {
-      value = `pdf:${reference}`;
+      value = reference.startsWith('direct:') ? `pdf:${page.ref}:${reference}` : `pdf:${reference}`;
+      // Legacy direct dictionary identities contained line breaks. Portable
+      // logical IDs remain compact even when reading such an older baseline.
+      if (value.length > 200 || /[\u0000-\u001f\u007f]/u.test(value))
+        value = `pdf:${page.ref}:annotation:${usedIdentities.size}`;
+      const base = value;
       let suffix = 0;
-      while (usedIdentities.has(value)) value = `pdf:${reference}:${++suffix}`;
+      while (usedIdentities.has(value)) value = `${base}:${++suffix}`;
     }
     usedIdentities.add(value);
     return value;
@@ -745,11 +763,11 @@ export function readNativeAnnotations(page, viewport) {
     if (!(dict instanceof PDFDict)) continue;
     const subtype = name(dict, 'Subtype'),
       kind = KINDS[subtype],
-      refId = ref.toString();
+      refId = annotationSourceIdentity(ref, index);
     if (!kind) continue;
     const parent = dict.get(PDFName.of('IRT'));
     if (parent) {
-      replies.push({ refId, parent: parent.toString(), dict });
+      replies.push({ refId, parent: sourceIdentity(parent), dict });
       continue;
     }
     try {

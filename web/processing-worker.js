@@ -1,6 +1,7 @@
 import { MAX_NATIVE_ASSEMBLY_BYTES } from './lib/pdf-native-assembly.js';
 import { createCertificateDispatcher } from './lib/certificate-worker.js';
 import { createFontDispatcher } from './lib/font-worker.js';
+import { PdfSessionCache } from './lib/pdf-session-cache.js';
 import * as certificateEngine from './engine/pdf_studio_wasm.js';
 import init, {
   analyze,
@@ -15,6 +16,9 @@ import init, {
 const ready = init();
 const certificateDispatch = createCertificateDispatcher(certificateEngine);
 const fontDispatch = createFontDispatcher(certificateEngine);
+const pdfSessions = new PdfSessionCache({
+  create: (bytes, options) => new PdfEditorSession(bytes, options),
+});
 const composers = new Map();
 const signatures = new Map();
 const nativeAssemblies = new Map();
@@ -68,6 +72,18 @@ async function prepareCMaps(editor) {
   throw new Error('The PDF character-map inheritance is too deep.');
 }
 
+async function prepareSessionCMaps(entry) {
+  if (!entry.cmapsPrepared) {
+    if (entry.cmapWarnings.length) pdfSessions.invalidate(entry);
+    pdfSessions.counters.cmapPasses++;
+    entry.cmapWarnings = await prepareCMaps(entry.editor);
+    // A failed resource fetch may succeed on the next explicit request. Never
+    // freeze a failed character-map lookup into the parsed revision cache.
+    entry.cmapsPrepared = entry.cmapWarnings.length === 0;
+  }
+  return entry.cmapWarnings;
+}
+
 function composerFor(id) {
   const composer = composers.get(id);
   if (!composer) throw new Error('PDF export session does not exist or has finished.');
@@ -90,11 +106,20 @@ function asJson(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-self.onmessage = async ({ data }) => {
+async function handleMessage({ data }) {
   const { id, operation, pixels, width, height, settings = {} } = data;
   try {
     await ready;
     if (operation === 'ready') {
+      self.postMessage({ id, result: true });
+      return;
+    }
+    if (operation === 'pdf-cache-stats') {
+      self.postMessage({ id, result: pdfSessions.stats() });
+      return;
+    }
+    if (operation === 'pdf-cache-clear') {
+      pdfSessions.clear(data.sourceKey);
       self.postMessage({ id, result: true });
       return;
     }
@@ -229,14 +254,15 @@ self.onmessage = async ({ data }) => {
         'pdf-form-data',
       ].includes(operation)
     ) {
-      const editor = new PdfEditorSession(new Uint8Array(data.bytes), asJson(data.options || {}));
+      const lease = pdfSessions.acquire(data, { mutable: operation === 'pdf-edit' });
+      const entry = lease.entry,
+        editor = entry.editor;
+      let succeeded = false;
       try {
-        const cmapWarnings = await prepareCMaps(editor);
-        if (data.font) editor.setFont(new Uint8Array(data.font));
-        for (const font of data.fonts || [])
-          editor.registerFontFace(font.name, new Uint8Array(font.bytes), font.faceIndex || 0);
+        await prepareSessionCMaps(entry);
         let toolResult;
-        if (operation === 'pdf-tools') toolResult = JSON.parse(editor.documentTools());
+        if (operation === 'pdf-tools')
+          toolResult = pdfSessions.json(entry, 'tools', () => editor.documentTools());
         else if (operation === 'pdf-preflight')
           // Profile names are scalar enum values, not pre-encoded JSON payloads.
           toolResult = JSON.parse(editor.preflight(JSON.stringify(data.profile ?? 'general')));
@@ -287,19 +313,23 @@ self.onmessage = async ({ data }) => {
             { id, result: toolResult },
             toolResult.bytes ? [toolResult.bytes.buffer] : [],
           );
+          succeeded = true;
           return;
         }
         if (operation === 'pdf-font') {
           self.postMessage({ id, result: true });
+          succeeded = true;
           return;
         }
         if (operation === 'pdf-export-objects') {
           const bytes = editor.exportObjects(data.page, asJson(data.targets));
           self.postMessage({ id, result: { bytes } }, [bytes.buffer]);
+          succeeded = true;
           return;
         }
         if (operation === 'pdf-layout-text') {
           self.postMessage({ id, result: JSON.parse(editor.layoutTextFrame(asJson(data.frame))) });
+          succeeded = true;
           return;
         }
         const outcomes =
@@ -392,11 +422,16 @@ self.onmessage = async ({ data }) => {
             );
           } else outcomes.push(imageOutcome);
         }
-        const info = JSON.parse(editor.inspect());
-        info.warnings.push(...cmapWarnings, ...(await prepareCMaps(editor)));
+        // Install the exact serialized revision before computing targets. The
+        // host can immediately reuse this inspection instead of parsing and
+        // scanning the output again; its object fingerprints match Undo/reopen.
+        const outputBytes = operation === 'pdf-edit' ? pdfSessions.checkpoint(lease) : null;
+        const cmapWarnings = await prepareSessionCMaps(entry);
+        const info = pdfSessions.json(entry, 'document', () => editor.inspect());
+        info.warnings.push(...cmapWarnings);
         let fonts = [];
         try {
-          fonts = JSON.parse(editor.fonts());
+          fonts = pdfSessions.json(entry, 'fonts', () => editor.fonts());
         } catch (error) {
           info.warnings.push(`Font inspection: ${error.message || error}`);
         }
@@ -405,30 +440,33 @@ self.onmessage = async ({ data }) => {
           objects = [];
         if (Number.isInteger(data.page) && data.page < info.pages.length) {
           try {
-            runs = JSON.parse(editor.textRuns(data.page));
+            runs = pdfSessions.json(entry, `runs:${data.page}`, () => editor.textRuns(data.page));
           } catch (error) {
             info.warnings.push(`Text inspection: ${error.message || error}`);
           }
           try {
-            images = JSON.parse(editor.images(data.page));
+            images = pdfSessions.json(entry, `images:${data.page}`, () => editor.images(data.page));
           } catch (error) {
             info.warnings.push(`Image inspection: ${error.message || error}`);
           }
           try {
-            objects = JSON.parse(editor.objects(data.page));
+            objects = pdfSessions.json(entry, `objects:${data.page}`, () =>
+              editor.objects(data.page),
+            );
           } catch (error) {
             info.warnings.push(`Object inspection: ${error.message || error}`);
           }
         }
         if (operation === 'pdf-edit') {
-          const bytes = editor.save();
+          const bytes = outputBytes;
           self.postMessage(
             { id, result: { info, runs, images, objects, fonts, outcomes, bytes } },
             [bytes.buffer],
           );
         } else self.postMessage({ id, result: { info, runs, images, objects, fonts } });
+        succeeded = true;
       } finally {
-        editor.free();
+        pdfSessions.release(lease, succeeded);
       }
       return;
     }
@@ -500,6 +538,24 @@ self.onmessage = async ({ data }) => {
       output.free();
     }
   } catch (error) {
-    self.postMessage({ id, error: String(error?.message || error) });
+    self.postMessage({
+      id,
+      error: String(error?.message || error),
+      ...(typeof error?.code === 'string' && error.code.startsWith('PDF_SOURCE_')
+        ? { code: error.code }
+        : {}),
+    });
   }
+}
+
+// Async CMap loading must not let two requests borrow a parsed revision at the
+// same time, even when a caller does not use the host's normal serial queue.
+let messages = Promise.resolve();
+self.onmessage = (event) => {
+  const pending = messages.then(
+    () => handleMessage(event),
+    () => handleMessage(event),
+  );
+  messages = pending.catch(() => {});
+  return pending;
 };

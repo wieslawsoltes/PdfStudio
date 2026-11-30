@@ -4,6 +4,7 @@ import { storageApi } from './lib/storage-actions.js';
 import { PdfSignatureService } from './lib/pdf-signatures.js';
 import { projectApi } from './lib/project-library.js';
 import { loadStorageConfiguration } from './lib/storage-config.js';
+import { pdfRenderStatistics } from './lib/pdf.js';
 export { setupAppearance } from './lib/appearance.js';
 
 export { setupViewport } from './lib/viewport.js';
@@ -332,6 +333,13 @@ export async function setupHost(runtime, { appearance } = {}) {
       apply: (commands) =>
         studio.run('Editing PDF…', () => studio.pdfEditing.apply(commands), { rethrow: true }),
       save: () => studio.run('Saving PDF…', () => studio.createPdf(), { rethrow: true }),
+      // Read-only counters for integrations and reproducible performance checks.
+      // They contain no PDF text, annotation contents, credentials, or source bytes.
+      performance: async () => ({
+        render: pdfRenderStatistics(studio.assets),
+        editor: await studio.processor.request('pdf-cache-stats'),
+        lastEdit: studio.pdfEditing.lastEditTimings,
+      }),
     },
     signing: studio.signing.client,
     signatures: new PdfSignatureService(studio.processor),

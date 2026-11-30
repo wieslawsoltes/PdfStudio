@@ -78,7 +78,8 @@ async function workspace(changeKind = 'annotation') {
     warnings: [],
   };
   const requests = [],
-    history = [];
+    history = [],
+    effects = { changes: [], renders: 0 };
   const studio = {
     document,
     assets,
@@ -102,7 +103,8 @@ async function workspace(changeKind = 'annotation') {
         };
       },
     },
-    change(_label, mutation) {
+    change(_label, mutation, options) {
+      effects.changes.push(options);
       const candidate = clone(this.document);
       mutation(candidate);
       history.push(this.document);
@@ -110,12 +112,14 @@ async function workspace(changeKind = 'annotation') {
     },
     progressUpdate() {},
     publish() {},
-    async renderPreview() {},
+    async renderPreview() {
+      effects.renders++;
+    },
     async refreshThumbnails() {},
   };
   const editing = new PdfEditingWorkspace(studio);
   editing.font = font;
-  return { studio, editing, requests, history, original };
+  return { studio, editing, requests, history, original, effects };
 }
 const nativeCommand = {
   type: 'add_annotation',
@@ -262,11 +266,31 @@ test('page-box edits preserve review on other pages and guard only the affected 
 });
 
 test('metadata-only native revisions retain every searchable OCR layer and transcript', async () => {
-  const { studio, editing } = await workspace('metadata');
+  const { studio, editing, effects } = await workspace('metadata');
   recognized(studio.document.pages[0], 'First searchable page');
   recognized(studio.document.pages[1], 'Second searchable page');
   const before = clone(studio.document);
+  assert.equal(editing.lastEditTimings, null);
   await editing.apply([{ type: 'set_metadata', metadata: { title: 'Updated metadata' } }]);
+  const timings = editing.lastEditTimings;
+  assert.ok(Object.isFrozen(timings));
+  assert.ok(Object.values(timings).every((value) => Number.isFinite(value) && value >= 0));
+  assert.equal(timings.previewMs, 0, 'skipped preview work records no render duration');
+  assert.ok(
+    Math.abs(
+      timings.totalMs -
+        Object.entries(timings).reduce(
+          (sum, [key, duration]) => sum + (key === 'totalMs' ? 0 : duration),
+          0,
+        ),
+    ) < 1e-6,
+    'recorded stages account for the complete successful edit',
+  );
+  assert.throws(() => {
+    editing.lastEditTimings = {};
+  }, TypeError);
+  assert.deepEqual(effects.changes[0].invalidatedPageIds, []);
+  assert.equal(effects.renders, 0, 'metadata does not rasterize the selected page');
   for (let index = 0; index < 2; index++) {
     assert.deepEqual(studio.document.pages[index].ocr, before.pages[index].ocr);
     assert.equal(studio.document.pages[index].ocrText, before.pages[index].ocrText);
@@ -281,10 +305,22 @@ test('metadata-only native revisions retain every searchable OCR layer and trans
     before.pages.map((page) => page.sourceId),
     'metadata changes reuse every existing raster preview',
   );
+  studio.processor.request = async () => {
+    throw new Error('Engine rejected the next edit');
+  };
+  await assert.rejects(
+    editing.apply([{ type: 'set_metadata', metadata: { title: 'Rejected metadata' } }]),
+    /Engine rejected/,
+  );
+  assert.equal(
+    editing.lastEditTimings,
+    timings,
+    'failed edits never replace successful diagnostics',
+  );
 });
 
 test('native object edits rerender only affected source pages and preserve duplicate project page identities', async () => {
-  const { studio, editing, history } = await workspace('metadata');
+  const { studio, editing, history, effects } = await workspace('metadata');
   const duplicate = clone(studio.document.pages[0]);
   duplicate.id = crypto.randomUUID();
   studio.document.pages.push(duplicate);
@@ -304,6 +340,8 @@ test('native object edits rerender only affected source pages and preserve dupli
       edit: { type: 'transform', matrix: [1, 0, 0, 1, 5, 0] },
     },
   ]);
+  assert.deepEqual(effects.changes[0].invalidatedPageIds, [before.pages[0].id, duplicate.id]);
+  assert.equal(effects.renders, 1);
   assert.deepEqual(
     studio.document.pages.map((page) => page.id),
     before.pages.map((page) => page.id),
@@ -321,8 +359,8 @@ test('native object edits rerender only affected source pages and preserve dupli
   );
   assert.equal(
     studio.assets.memory.size - assetsBefore,
-    2,
-    'one revised PDF and one affected preview, regardless of source page count',
+    1,
+    'one revised PDF with no persisted page raster, regardless of source page count',
   );
   assert.ok(
     studio.document.pages.every(
@@ -340,7 +378,7 @@ test('native object edits rerender only affected source pages and preserve dupli
 
 test('cross-page object copy invalidates only its destination OCR while cut invalidates both pages', async () => {
   for (const removeOriginal of [false, true]) {
-    const { studio, editing } = await workspace('metadata');
+    const { studio, editing, effects } = await workspace('metadata');
     recognized(studio.document.pages[0], 'Source OCR');
     recognized(studio.document.pages[1], 'Destination OCR');
     const before = clone(studio.document);
@@ -360,6 +398,11 @@ test('cross-page object copy invalidates only its destination OCR while cut inva
     assert.deepEqual(studio.document.pages[1].ocr, []);
     assert.deepEqual(studio.document.pages[0].ocr, removeOriginal ? [] : before.pages[0].ocr);
     assert.equal(studio.document.pages[0].sourceId === before.pages[0].sourceId, !removeOriginal);
+    assert.equal(effects.renders, Number(removeOriginal));
+    assert.deepEqual(
+      effects.changes[0].invalidatedPageIds,
+      before.pages.filter((_, index) => removeOriginal || index === 1).map((page) => page.id),
+    );
   }
 });
 
@@ -379,6 +422,7 @@ test('a late native PDF edit cannot commit after the active page or document cha
       editing.apply([{ type: 'set_metadata', metadata: { title: 'Late edit' } }]),
       /selected document changed/,
     );
+    assert.equal(editing.lastEditTimings, null);
     assert.equal(history.length, 0);
     assert.equal(
       studio.assets.memory.size,
@@ -386,6 +430,27 @@ test('a late native PDF edit cannot commit after the active page or document cha
       'stale response is rejected before importing new source assets',
     );
     if (change === 'page') assert.equal(studio.document, before);
+  }
+});
+
+test('attachment removal and sanitization invalidate native attachment appearances', async () => {
+  for (const command of [
+    { type: 'remove_attachment', id: 'attachment-1' },
+    { type: 'sanitize', options: { attachments: true, comments: false } },
+  ]) {
+    const { studio, editing, effects } = await workspace('metadata');
+    const pending = createAnnotation('note', {
+      point: [0.4, 0.5],
+      contents: 'Keep pending review',
+    });
+    studio.document.pages[1].annotations.push(pending);
+    await editing.apply([{ type: 'production', command }]);
+    assert.deepEqual(
+      effects.changes[0].invalidatedPageIds,
+      studio.document.pages.map((page) => page.id),
+    );
+    assert.equal(effects.renders, 1, 'removed FileAttachment appearances require fresh pixels');
+    assert.deepEqual(studio.document.pages[1].annotations, [pending]);
   }
 });
 

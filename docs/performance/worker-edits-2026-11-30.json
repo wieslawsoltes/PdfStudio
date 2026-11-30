@@ -1,0 +1,997 @@
+{
+  "generatedAt": "2026-11-30T10:47:36.453Z",
+  "node": "v24.22.3",
+  "baselineRef": "cf0d1ad234cb2f7d2c0b86594ddf66b5dfec797d",
+  "artifacts": {
+    "baseline": {
+      "engineDirectory": "/workspace/scratch/53b930d0e274/PdfStudio/tmp/perf-baseline/dist/engine",
+      "wasmSha256": "4ced5a0a00399b8f5294750b802f19c04453d3addb8a1a0e24e13591cfd8266f",
+      "workerSourceSha256": "89e47fdc301013c4caee444c771f5481056e326802ffcc2c21f79a2c97acfda4",
+      "buildInfo": {
+        "application": "Pdf Studio",
+        "version": "0.1.0",
+        "source": "https://github.com/wieslawsoltes/PdfStudio",
+        "commit": "cf0d1ad234cb2f7d2c0b86594ddf66b5dfec797d",
+        "ferroUI": "af5c50180f3faf36da92274501b02ceba2550183",
+        "builtAt": "2026-11-30T06:47:41.300Z"
+      }
+    },
+    "cached": {
+      "engineDirectory": "/workspace/scratch/53b930d0e274/PdfStudio/dist/engine",
+      "wasmSha256": "2e5088541de9aff5c792c900dc94c4de10d29acdb1cbad7ab93c50a9dda9bc55",
+      "workerSourceSha256": "bddd81999344c74c3ad897027b1bce94a4e441d648c206e81fc4d7344ff173a1",
+      "buildInfo": {
+        "application": "Pdf Studio",
+        "version": "0.1.0",
+        "source": "https://github.com/wieslawsoltes/PdfStudio",
+        "commit": "cf0d1ad234cb2f7d2c0b86594ddf66b5dfec797d",
+        "ferroUI": "af5c50180f3faf36da92274501b02ceba2550183",
+        "builtAt": "2026-11-30T10:42:59.640Z"
+      }
+    }
+  },
+  "scope": "Actual Wasm + worker native text editing and inspection. Excludes browser rasterization, UI rendering, source loading and IndexedDB persistence.",
+  "fixture": "612x792 PDF pages: shared Helvetica resource, 17 text runs and one vector rectangle per page. Edit middle page; all modes receive identical bytes.",
+  "results": [
+    {
+      "mode": "baseline",
+      "pages": 1,
+      "editedPage": 0,
+      "inputBytes": 1361,
+      "outputBytes": 4977,
+      "iterations": 7,
+      "initialMs": 20.834255999999982,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 8.292551000000003,
+        "calls": {
+          "requiredCMaps": 2,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1,
+          "free": 1
+        },
+        "methodMs": {
+          "requiredCMaps": 0.4326569999999492,
+          "inspect": 1.8361700000000383,
+          "fonts": 0.7457670000000007,
+          "textRuns": 2.9391330000000835,
+          "images": 0.2228740000000471,
+          "objects": 5.018898000000036,
+          "free": 0.2422030000000177
+        }
+      },
+      "editWork": {
+        "opens": 14,
+        "openMs": 1.8429519999999684,
+        "calls": {
+          "requiredCMaps": 28,
+          "inspect": 14,
+          "fonts": 14,
+          "textRuns": 14,
+          "images": 14,
+          "objects": 14,
+          "free": 14,
+          "setFont": 7,
+          "apply": 7,
+          "save": 7
+        },
+        "methodMs": {
+          "requiredCMaps": 0.3347230000000536,
+          "inspect": 0.5573660000000018,
+          "fonts": 0.6412879999999177,
+          "textRuns": 6.781948999999713,
+          "images": 0.16483500000003914,
+          "objects": 13.65978000000041,
+          "free": 0.1947109999996428,
+          "setFont": 2.685081999999511,
+          "apply": 6.324021999999786,
+          "save": 1.3599259999998594
+        }
+      },
+      "cacheStats": null,
+      "edit": {
+        "samplesMs": [
+          8.350358000000028,
+          3.162226000000146,
+          3.1536539999999604,
+          3.2352260000000115,
+          3.314975000000004,
+          2.8635189999999966,
+          3.308185000000094
+        ],
+        "firstMs": 8.350358000000028,
+        "medianMs": 3.2352260000000115,
+        "p95Ms": 8.350358000000028,
+        "steadyMedianMs": 3.198726000000079
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          2.2852629999999863,
+          1.8380729999998948,
+          1.9017189999999573,
+          1.7910219999998844,
+          1.7342769999997927,
+          1.514938999999913,
+          2.504181000000017
+        ],
+        "firstMs": 2.2852629999999863,
+        "medianMs": 1.8380729999998948,
+        "p95Ms": 2.504181000000017,
+        "steadyMedianMs": 1.8145474999998896
+      },
+      "total": {
+        "samplesMs": [
+          10.635621000000015,
+          5.000299000000041,
+          5.055372999999918,
+          5.026247999999896,
+          5.049251999999797,
+          4.37845799999991,
+          5.812366000000111
+        ],
+        "firstMs": 10.635621000000015,
+        "medianMs": 5.049251999999797,
+        "p95Ms": 10.635621000000015,
+        "steadyMedianMs": 5.037749999999846
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 131.89600400000006
+    },
+    {
+      "mode": "cached",
+      "pages": 1,
+      "editedPage": 0,
+      "inputBytes": 1361,
+      "outputBytes": 4977,
+      "iterations": 7,
+      "initialMs": 19.02853200000004,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 5.278186000000005,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 1.4585750000001099,
+          "requiredCMaps": 0.36244299999998475,
+          "inspect": 1.5559610000000248,
+          "fonts": 1.0227019999999811,
+          "textRuns": 2.8129639999999654,
+          "images": 0.22270400000002155,
+          "objects": 4.783044000000018
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0.07202699999993456,
+          "inspect": 0.2794050000002244,
+          "fonts": 0.284396999999899,
+          "textRuns": 3.8344260000001213,
+          "images": 0.07631400000036592,
+          "objects": 6.459747000000107,
+          "apply": 7.005102999999963,
+          "saveCheckpoint": 1.347699999999577
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 6.916208999999981,
+        "inspectionMs": 21.549666000000343,
+        "checkpointMs": 1.3920749999997497,
+        "entries": 1,
+        "sourceBytes": 764697,
+        "inspectionBytes": 50484,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "edit": {
+        "samplesMs": [
+          8.5665019999999,
+          4.863364000000047,
+          3.9728309999998146,
+          3.7150850000000446,
+          4.242173999999977,
+          4.518938999999818,
+          3.16227600000002
+        ],
+        "firstMs": 8.5665019999999,
+        "medianMs": 4.242173999999977,
+        "p95Ms": 8.5665019999999,
+        "steadyMedianMs": 4.107502499999896
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0008310000000619766,
+          0.0007419999999456195,
+          0.000841000000036729,
+          0.0009709999999358843,
+          0.0011019999999462016,
+          0.00102100000003702,
+          0.0009119999999711581
+        ],
+        "firstMs": 0.0008310000000619766,
+        "medianMs": 0.0009119999999711581,
+        "p95Ms": 0.0011019999999462016,
+        "steadyMedianMs": 0.0009414999999535212
+      },
+      "total": {
+        "samplesMs": [
+          8.567332999999962,
+          4.8641059999999925,
+          3.9736719999998513,
+          3.7160559999999805,
+          4.243275999999923,
+          4.519959999999855,
+          3.163187999999991
+        ],
+        "firstMs": 8.567332999999962,
+        "medianMs": 4.243275999999923,
+        "p95Ms": 8.567332999999962,
+        "steadyMedianMs": 4.108473999999887
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 130.56769399999985
+    },
+    {
+      "mode": "baseline",
+      "pages": 100,
+      "editedPage": 50,
+      "inputBytes": 69367,
+      "outputBytes": 120105,
+      "iterations": 7,
+      "initialMs": 24.009472000000187,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 9.911385999999993,
+        "calls": {
+          "requiredCMaps": 2,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1,
+          "free": 1
+        },
+        "methodMs": {
+          "requiredCMaps": 0.7606089999999313,
+          "inspect": 2.395087999999987,
+          "fonts": 0.7513850000000275,
+          "textRuns": 2.9727429999998094,
+          "images": 0.3012509999998656,
+          "objects": 5.40929200000005,
+          "free": 0.42258300000003146
+        }
+      },
+      "editWork": {
+        "opens": 14,
+        "openMs": 22.22748399999955,
+        "calls": {
+          "requiredCMaps": 28,
+          "inspect": 14,
+          "fonts": 14,
+          "textRuns": 14,
+          "images": 14,
+          "objects": 14,
+          "free": 14,
+          "setFont": 7,
+          "apply": 7,
+          "save": 7
+        },
+        "methodMs": {
+          "requiredCMaps": 2.8631210000003193,
+          "inspect": 6.120236999999861,
+          "fonts": 0.8659259999999449,
+          "textRuns": 6.614809000000605,
+          "images": 0.5934600000000501,
+          "objects": 12.987895999999864,
+          "free": 1.6356999999998152,
+          "setFont": 3.12395000000015,
+          "apply": 9.733127000000422,
+          "save": 13.325991999999587
+        }
+      },
+      "cacheStats": null,
+      "edit": {
+        "samplesMs": [
+          17.311439000000064,
+          9.303787000000057,
+          7.150920999999926,
+          6.5300220000001445,
+          7.588706000000002,
+          6.180857999999716,
+          7.777970000000096
+        ],
+        "firstMs": 17.311439000000064,
+        "medianMs": 7.588706000000002,
+        "p95Ms": 17.311439000000064,
+        "steadyMedianMs": 7.369813499999964
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          6.8414779999998245,
+          4.400481000000127,
+          3.922505000000001,
+          3.8915689999998904,
+          4.328764000000319,
+          3.640874000000167,
+          4.116956999999729
+        ],
+        "firstMs": 6.8414779999998245,
+        "medianMs": 4.116956999999729,
+        "p95Ms": 6.8414779999998245,
+        "steadyMedianMs": 4.019730999999865
+      },
+      "total": {
+        "samplesMs": [
+          24.15291699999989,
+          13.704268000000184,
+          11.073425999999927,
+          10.421591000000035,
+          11.917470000000321,
+          9.821731999999884,
+          11.894926999999825
+        ],
+        "firstMs": 24.15291699999989,
+        "medianMs": 11.894926999999825,
+        "p95Ms": 24.15291699999989,
+        "steadyMedianMs": 11.484176499999876
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 197.6948339999999
+    },
+    {
+      "mode": "cached",
+      "pages": 100,
+      "editedPage": 50,
+      "inputBytes": 69367,
+      "outputBytes": 120105,
+      "iterations": 7,
+      "initialMs": 30.499303000000054,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 9.760941000000003,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 5.572156000000177,
+          "requiredCMaps": 0.7781860000000052,
+          "inspect": 2.927834999999959,
+          "fonts": 0.8989269999997305,
+          "textRuns": 2.8342349999998078,
+          "images": 0.3595190000000912,
+          "objects": 5.1608610000002955
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0.7749310000003788,
+          "inspect": 3.252563000000009,
+          "fonts": 0.39257599999973536,
+          "textRuns": 3.1574100000002545,
+          "images": 0.06870399999888832,
+          "objects": 5.272158999999647,
+          "apply": 10.55216499999915,
+          "saveCheckpoint": 11.997227999999268
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 15.507528000000093,
+        "inspectionMs": 24.6359439999992,
+        "checkpointMs": 12.058861999999408,
+        "entries": 1,
+        "sourceBytes": 879825,
+        "inspectionBytes": 83644,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "edit": {
+        "samplesMs": [
+          13.544558000000052,
+          6.961997999999767,
+          6.328078999999889,
+          6.759915999999976,
+          5.561881000000085,
+          5.364485000000059,
+          4.83175700000038
+        ],
+        "firstMs": 13.544558000000052,
+        "medianMs": 6.328078999999889,
+        "p95Ms": 13.544558000000052,
+        "steadyMedianMs": 5.944979999999987
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0011010000002897868,
+          0.0008219999999710126,
+          0.0017319999997198465,
+          0.0008210000000872242,
+          0.0010710000001381559,
+          0.0012219999998706044,
+          0.0014529999998558196
+        ],
+        "firstMs": 0.0011010000002897868,
+        "medianMs": 0.0011010000002897868,
+        "p95Ms": 0.0017319999997198465,
+        "steadyMedianMs": 0.0011465000000043801
+      },
+      "total": {
+        "samplesMs": [
+          13.545659000000342,
+          6.962819999999738,
+          6.329810999999609,
+          6.760737000000063,
+          5.562952000000223,
+          5.365706999999929,
+          4.833210000000236
+        ],
+        "firstMs": 13.545659000000342,
+        "medianMs": 6.329810999999609,
+        "p95Ms": 13.545659000000342,
+        "steadyMedianMs": 5.946381499999916
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 183.873419
+    },
+    {
+      "mode": "baseline",
+      "pages": 500,
+      "editedPage": 250,
+      "inputBytes": 344294,
+      "outputBytes": 586622,
+      "iterations": 7,
+      "initialMs": 42.205465000000004,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 19.689140999999836,
+        "calls": {
+          "requiredCMaps": 2,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1,
+          "free": 1
+        },
+        "methodMs": {
+          "requiredCMaps": 2.5021679999999833,
+          "inspect": 5.819756999999754,
+          "fonts": 0.7787570000000414,
+          "textRuns": 3.279863000000205,
+          "images": 0.4752419999999802,
+          "objects": 5.328849999999875,
+          "free": 1.664622999999665
+        }
+      },
+      "editWork": {
+        "opens": 14,
+        "openMs": 97.84100499999977,
+        "calls": {
+          "requiredCMaps": 28,
+          "inspect": 14,
+          "fonts": 14,
+          "textRuns": 14,
+          "images": 14,
+          "objects": 14,
+          "free": 14,
+          "setFont": 7,
+          "apply": 7,
+          "save": 7
+        },
+        "methodMs": {
+          "requiredCMaps": 11.555967999999666,
+          "inspect": 23.347370999999384,
+          "fonts": 1.2957820000001448,
+          "textRuns": 7.213183999999728,
+          "images": 1.6797439999995731,
+          "objects": 12.881255000000237,
+          "free": 7.194093000000976,
+          "setFont": 2.669940000000679,
+          "apply": 18.78881099999944,
+          "save": 51.650521000000026
+        }
+      },
+      "cacheStats": null,
+      "edit": {
+        "samplesMs": [
+          44.13955399999986,
+          22.363866000000144,
+          22.374863000000005,
+          23.14065100000016,
+          21.67009700000017,
+          20.440515000000232,
+          20.770368999999846
+        ],
+        "firstMs": 44.13955399999986,
+        "medianMs": 22.363866000000144,
+        "p95Ms": 44.13955399999986,
+        "steadyMedianMs": 22.016981500000156
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          18.41322799999989,
+          11.809507999999823,
+          19.030885000000126,
+          11.816266999999698,
+          11.510780000000068,
+          11.978931999999986,
+          11.730841000000055
+        ],
+        "firstMs": 18.41322799999989,
+        "medianMs": 11.816266999999698,
+        "p95Ms": 19.030885000000126,
+        "steadyMedianMs": 11.81288749999976
+      },
+      "total": {
+        "samplesMs": [
+          62.55278199999975,
+          34.17337399999997,
+          41.40574800000013,
+          34.95691799999986,
+          33.18087700000024,
+          32.41944700000022,
+          32.5012099999999
+        ],
+        "firstMs": 62.55278199999975,
+        "medianMs": 34.17337399999997,
+        "p95Ms": 62.55278199999975,
+        "steadyMedianMs": 33.6771255000001
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 269.54873799999996
+    },
+    {
+      "mode": "cached",
+      "pages": 500,
+      "editedPage": 250,
+      "inputBytes": 344294,
+      "outputBytes": 586622,
+      "iterations": 7,
+      "initialMs": 38.504571999999825,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 19.13690399999996,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 1.8211569999998574,
+          "requiredCMaps": 1.194550000000163,
+          "inspect": 4.4508059999998295,
+          "fonts": 0.9283799999998337,
+          "textRuns": 2.8328029999997852,
+          "images": 0.19349899999997433,
+          "objects": 4.877535999999964
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 2.55224299999918,
+          "inspect": 11.437432000000626,
+          "fonts": 0.7961229999968964,
+          "textRuns": 3.064237999998568,
+          "images": 0.07311099999969883,
+          "objects": 4.860670999999456,
+          "apply": 19.973746999999094,
+          "saveCheckpoint": 41.851535000000695
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 21.12131599999975,
+        "inspectionMs": 34.01643099999774,
+        "checkpointMs": 41.92875200000071,
+        "entries": 1,
+        "sourceBytes": 1346342,
+        "inspectionBytes": 218858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "edit": {
+        "samplesMs": [
+          22.78750200000013,
+          14.909311000000343,
+          13.892439000000195,
+          14.600508999999875,
+          13.057909000000109,
+          13.088493999999628,
+          12.90538000000015
+        ],
+        "firstMs": 22.78750200000013,
+        "medianMs": 13.892439000000195,
+        "p95Ms": 22.78750200000013,
+        "steadyMedianMs": 13.490466499999911
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0011519999998199637,
+          0.0012520000000222353,
+          0.0015519999997195555,
+          0.001142000000072585,
+          0.0012520000000222353,
+          0.0016920000007303315,
+          0.0019829999991998193
+        ],
+        "firstMs": 0.0011519999998199637,
+        "medianMs": 0.0012520000000222353,
+        "p95Ms": 0.0019829999991998193,
+        "steadyMedianMs": 0.0014019999998708954
+      },
+      "total": {
+        "samplesMs": [
+          22.78865399999995,
+          14.910563000000366,
+          13.893990999999914,
+          14.601650999999947,
+          13.059161000000131,
+          13.090186000000358,
+          12.90736299999935
+        ],
+        "firstMs": 22.78865399999995,
+        "medianMs": 13.893990999999914,
+        "p95Ms": 22.78865399999995,
+        "steadyMedianMs": 13.492088500000136
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 294.59865799999943
+    },
+    {
+      "mode": "baseline",
+      "pages": 3000,
+      "editedPage": 1500,
+      "inputBytes": 2068697,
+      "outputBytes": 3514512,
+      "iterations": 7,
+      "initialMs": 134.10484799999995,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 74.16871300000003,
+        "calls": {
+          "requiredCMaps": 2,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1,
+          "free": 1
+        },
+        "methodMs": {
+          "requiredCMaps": 11.37897300000077,
+          "inspect": 17.860061999999743,
+          "fonts": 1.436402000000271,
+          "textRuns": 5.406858999999713,
+          "images": 1.408980000000156,
+          "objects": 6.790720999999394,
+          "free": 6.729168999999274
+        }
+      },
+      "editWork": {
+        "opens": 14,
+        "openMs": 592.178048000008,
+        "calls": {
+          "requiredCMaps": 28,
+          "inspect": 14,
+          "fonts": 14,
+          "textRuns": 14,
+          "images": 14,
+          "objects": 14,
+          "free": 14,
+          "setFont": 7,
+          "apply": 7,
+          "save": 7
+        },
+        "methodMs": {
+          "requiredCMaps": 131.11405999999806,
+          "inspect": 187.5875660000038,
+          "fonts": 5.87391800000205,
+          "textRuns": 18.610216000000037,
+          "images": 9.986198000000513,
+          "objects": 21.951451000004454,
+          "free": 67.85065700000541,
+          "setFont": 2.4400750000022526,
+          "apply": 119.68262500000128,
+          "save": 305.83750699999837
+        }
+      },
+      "cacheStats": null,
+      "edit": {
+        "samplesMs": [
+          180.518908,
+          142.34398899999997,
+          136.39161299999978,
+          125.2927180000006,
+          129.68566800000008,
+          128.52611199999956,
+          135.38840999999957
+        ],
+        "firstMs": 180.518908,
+        "medianMs": 135.38840999999957,
+        "p95Ms": 180.518908,
+        "steadyMedianMs": 132.53703899999982
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          91.95631599999979,
+          134.67838699999993,
+          84.77892500000053,
+          82.06097399999999,
+          81.85891199999969,
+          85.92470099999991,
+          137.99687699999959
+        ],
+        "firstMs": 91.95631599999979,
+        "medianMs": 85.92470099999991,
+        "p95Ms": 137.99687699999959,
+        "steadyMedianMs": 85.35181300000022
+      },
+      "total": {
+        "samplesMs": [
+          272.4752239999998,
+          277.0223759999999,
+          221.1705380000003,
+          207.3536920000006,
+          211.54457999999977,
+          214.45081299999947,
+          273.38528699999915
+        ],
+        "firstMs": 272.4752239999998,
+        "medianMs": 221.1705380000003,
+        "p95Ms": 277.0223759999999,
+        "steadyMedianMs": 217.8106754999999
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 1365.2620510000024
+    },
+    {
+      "mode": "cached",
+      "pages": 3000,
+      "editedPage": 1500,
+      "inputBytes": 2068697,
+      "outputBytes": 3514512,
+      "iterations": 7,
+      "initialMs": 128.17529699999977,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 73.95233899999948,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 1.3971920000003593,
+          "requiredCMaps": 6.133176999999705,
+          "inspect": 19.78262099999847,
+          "fonts": 1.9378320000014355,
+          "textRuns": 3.405410999999731,
+          "images": 0.2911660000008851,
+          "objects": 6.057001999999557
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 26.921173999999155,
+          "inspect": 74.8552099999979,
+          "fonts": 3.5498889999998937,
+          "textRuns": 3.852478999997402,
+          "images": 0.0880299999989802,
+          "objects": 5.9548890000023675,
+          "apply": 115.6226970000007,
+          "saveCheckpoint": 264.65342600000076
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 75.57296599999972,
+        "inspectionMs": 120.6358650000002,
+        "checkpointMs": 264.870442999998,
+        "entries": 1,
+        "sourceBytes": 4274232,
+        "inspectionBytes": 1072858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "edit": {
+        "samplesMs": [
+          116.65542499999901,
+          76.14958900000056,
+          72.28444899999886,
+          93.6662950000009,
+          72.12189600000056,
+          71.58792600000015,
+          74.98696800000107
+        ],
+        "firstMs": 116.65542499999901,
+        "medianMs": 74.98696800000107,
+        "p95Ms": 116.65542499999901,
+        "steadyMedianMs": 73.63570849999996
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0018120000004273606,
+          0.001421999999365653,
+          0.0013620000008813804,
+          0.0017329999991488876,
+          0.0015419999999721767,
+          0.0027449999997770647,
+          0.0025139999997918494
+        ],
+        "firstMs": 0.0018120000004273606,
+        "medianMs": 0.0017329999991488876,
+        "p95Ms": 0.0027449999997770647,
+        "steadyMedianMs": 0.0016374999995605322
+      },
+      "total": {
+        "samplesMs": [
+          116.65723699999944,
+          76.15101099999993,
+          72.28581099999974,
+          93.66802800000005,
+          72.12343800000053,
+          71.59067099999993,
+          74.98948200000086
+        ],
+        "firstMs": 116.65723699999944,
+        "medianMs": 74.98948200000086,
+        "p95Ms": 116.65723699999944,
+        "steadyMedianMs": 73.6376465000003
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 799.0005520000013
+    }
+  ]
+}

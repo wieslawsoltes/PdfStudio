@@ -247,24 +247,15 @@ export class DocumentToolsWorkspace {
     this.secretEpoch++;
   }
   async request(operation, extra = {}, context = this.current(), fonts = false) {
-    const bytes = new Uint8Array(
-      await (await this.studio.assets.get(context.sourceId)).arrayBuffer(),
-    );
     this.guard(context);
-    const result = await this.studio.processor.request(operation, {
-      bytes,
-      page: context.pageIndex,
-      ...(fonts
-        ? {
-            font: await this.studio.pdfEditing.fontBytes(),
-            fonts: [...this.studio.pdfEditing.registeredFonts].map(([name, bytes]) => ({
-              name,
-              bytes,
-            })),
-          }
-        : {}),
-      ...extra,
-    });
+    const result = await this.studio.pdfEditing.request(
+      operation,
+      {
+        page: context.pageIndex,
+        ...extra,
+      },
+      context.sourceId,
+    );
     this.guard(context);
     return result;
   }

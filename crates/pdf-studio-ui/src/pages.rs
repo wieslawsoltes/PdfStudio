@@ -4,10 +4,13 @@
 //! identity changes only when page identities/order change; the recycling
 //! template reads current metadata without constructing an element per page.
 
+use crate::thumbnail_priority::thumbnail_priority;
 use crate::{dispatch, state::UiSnapshot, widgets::*};
+use ferroui_base::interactivity::RoutedEventHandlerToken;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::{Stretch, TextTrimming, TextWrapping};
-use ferroui_base::{BoxedValue, Ref, Thickness, WeakRef};
+use ferroui_base::threading::{Dispatcher, DispatcherPriority};
+use ferroui_base::{BoxedValue, Point, Ref, Thickness, WeakRef};
 use ferroui_controls::primitives::{ScrollBarVisibility, SelectingItemsControl};
 use ferroui_controls::templates::{FuncTemplate, ITemplateOf};
 use ferroui_controls::{
@@ -110,11 +113,86 @@ struct ListMetrics {
 struct ListHandle {
     list: WeakRef<ListBox>,
     metrics: Weak<ListMetrics>,
+    scroll_changed: RoutedEventHandlerToken,
+}
+
+impl Drop for ListHandle {
+    fn drop(&mut self) {
+        if let Some(list) = self.list.upgrade() {
+            list.remove_handler(ScrollViewer::scroll_changed_event(), self.scroll_changed);
+        }
+    }
 }
 
 ferroui_base::ferro_thread_local! {
     static PAGE_LIST: RefCell<Option<ListHandle>> = const { RefCell::new(None) };
     static THUMBNAIL_WATCHERS: RefCell<HashMap<String, Vec<Signal<u64>>>> = RefCell::new(HashMap::new());
+    static THUMBNAIL_REQUEST_QUEUED: Cell<bool> = const { Cell::new(false) };
+    static THUMBNAIL_REQUEST: RefCell<Option<(u64, Vec<String>)>> = const { RefCell::new(None) };
+}
+
+/// Coalesce recycled row lifecycle events after layout; request only mounted
+/// rows. Host and native bitmap caches are both bounded independently of pages.
+pub(crate) fn queue_thumbnail_request() {
+    if THUMBNAIL_REQUEST_QUEUED.with(|slot| slot.replace(true)) {
+        return;
+    }
+    Dispatcher::ui_thread().post_local(move || {
+        THUMBNAIL_REQUEST_QUEUED.with(|slot| slot.set(false));
+        let revision = crate::SNAPSHOT.with(|slot| slot.borrow().preview_revision);
+        let mut ids = thumbnail_demand();
+        ids.truncate(32);
+        let key = (revision, ids);
+        if THUMBNAIL_REQUEST.with(|slot| slot.borrow().as_ref() == Some(&key)) { return; }
+        let pages: Vec<_> = key.1.iter().map(|id| json!({"id":id,"maxSide":300})).collect();
+        THUMBNAIL_REQUEST.with(|slot| *slot.borrow_mut() = Some(key));
+        dispatch(json!({"type":"view-thumbnails","revision":revision,"pages":pages,"cached":crate::thumbnail_ids()}));
+    }, DispatcherPriority::BACKGROUND);
+}
+
+/// Realized containers include the recycling panel's offscreen cache. Their
+/// random document IDs carry no spatial order: rank visible rows first, then
+/// the nearest cached rows, before bounding work for a very tall viewport.
+fn thumbnail_demand() -> Vec<String> {
+    let list = PAGE_LIST.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|handle| handle.list.upgrade())
+    });
+    let Some(list) = list.filter(|list| list.is_effectively_visible()) else {
+        return vec![];
+    };
+    let height = list.bounds().height;
+    let mut rows = Vec::new();
+    for container in list.get_realized_containers() {
+        let index = list.index_from_container(&container);
+        if index < 0 {
+            continue;
+        }
+        let id = crate::SNAPSHOT.with(|slot| {
+            slot.borrow()
+                .pages
+                .get(index as usize)
+                .map(|page| page.id.clone())
+        });
+        let Some(id) =
+            id.filter(|id| THUMBNAIL_WATCHERS.with(|slot| slot.borrow().contains_key(id)))
+        else {
+            continue;
+        };
+        let top = container
+            .translate_point(Point::default(), &list)
+            .map_or(f64::INFINITY, |point| point.y);
+        let priority = thumbnail_priority(top, container.bounds().height, height);
+        rows.push((priority, index, id));
+    }
+    rows.sort_by(|a, b| {
+        a.0 .0
+            .cmp(&b.0 .0)
+            .then_with(|| a.0 .1.total_cmp(&b.0 .1))
+            .then(a.1.cmp(&b.1))
+    });
+    rows.into_iter().map(|(_, _, id)| id).collect()
 }
 
 /// Refresh only the mounted template hosts for this page. The image itself is
@@ -168,6 +246,7 @@ impl ThumbnailRegistration {
                 }
             });
         }
+        queue_thumbnail_request();
     }
 
     fn set_page(&self, id: &str) {
@@ -225,6 +304,7 @@ pub(crate) fn view_state() -> Value {
         "sourceRevision":metrics.source_revision.get(),
         "selectionReveals":metrics.selection_reveals.get(),
         "rowRenders":metrics.row_renders.get(),
+        "cachedThumbnails":crate::thumbnail_ids().len(),
     })
 }
 
@@ -255,6 +335,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
     let previous_selection = use_hook(|| Rc::new(RefCell::new(None::<Option<String>>)));
     let actions_open = use_signal(|| false);
     let show_actions = actions_open.get();
+    use_effect_with(show_actions, |_| queue_thumbnail_request());
     let item_template = use_hook(|| {
         let metrics = metrics.clone();
         template(move |item: PageItem| page_row(item, metrics.clone()))
@@ -351,12 +432,20 @@ fn PagesPane(state: UiSnapshot) -> Element {
                     list.scroll_into_view(list.selected_index());
                 }
             }
+            queue_thumbnail_request();
         })
         .with(move |list| {
+            // Routed-event tokens identify subscriptions owned by Interactive;
+            // replacing the retained list handle explicitly removes the old
+            // handler, including a repeated builder application to this list.
+            let scroll_changed = list.add_handler(ScrollViewer::scroll_changed_event(), |_, _| {
+                queue_thumbnail_request()
+            });
             PAGE_LIST.with(|slot| {
                 *slot.borrow_mut() = Some(ListHandle {
                     list: list.downgrade(),
                     metrics: Rc::downgrade(&mount_metrics),
+                    scroll_changed,
                 });
             });
             list.container_prepared(|args| {

@@ -10,6 +10,8 @@ import {
   PDFString,
 } from 'pdf-lib';
 
+import { MAX_PAGES } from './model.js';
+
 const key = (name) => PDFName.of(name);
 const error = (message) => {
   throw new Error(`Cannot preserve PDF page labels: ${message}`);
@@ -38,7 +40,7 @@ const error = (message) => {
 export function reorderPageLabels(
   pdf,
   originalIndices,
-  { maxPages = 500, maxDepth = 32, maxNodes = 4096, maxOutputBytes = 16 * 1024 * 1024 } = {},
+  { maxPages = MAX_PAGES, maxDepth = 32, maxNodes = 4096, maxOutputBytes = 16 * 1024 * 1024 } = {},
 ) {
   for (const [name, value] of Object.entries({ maxPages, maxDepth, maxNodes, maxOutputBytes }))
     if (!Number.isSafeInteger(value) || value < 1) error(`${name} must be a positive integer.`);
