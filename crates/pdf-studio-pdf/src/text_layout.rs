@@ -1183,6 +1183,7 @@ pub(crate) fn render(
             continue;
         }
         let prepared = font::encode_shaped(doc, font, &glyphs, vertical)?;
+        fonts.remember_descriptor(&font.info.key, prepared.descriptor);
         let name = resource(doc, resources, b"Font", "PSText", prepared.id)?;
         names.insert(key.clone(), name);
         encoded.insert(key.clone(), prepared);
@@ -1303,7 +1304,7 @@ pub(crate) fn render(
     }
     operations.push(op("Q"));
     if (lopdf::content::Content {
-        operations: operations.clone(),
+        operations: &operations,
     })
     .encode()?
     .len()

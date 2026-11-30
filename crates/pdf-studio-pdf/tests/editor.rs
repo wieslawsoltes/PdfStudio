@@ -67,6 +67,200 @@ fn no_op_is_byte_exact_even_after_registering_a_font() {
         .unwrap();
     assert!(!editor.inspect().unwrap().dirty);
     assert_eq!(editor.save().unwrap(), bytes);
+    assert_eq!(editor.save_checkpoint().unwrap(), bytes);
+}
+
+#[test]
+fn page_index_tracks_structural_commands_inside_batches_and_rolls_back() {
+    let mut editor = editor(3);
+    let original = editor.inspect().unwrap().pages;
+    editor
+        .apply(&[
+            Command::ReorderPages {
+                order: vec![2, 0, 1],
+            },
+            Command::DeletePages { pages: vec![1] },
+            Command::InsertBlankPage {
+                index: 1,
+                width: 600.,
+                height: 800.,
+            },
+            Command::AddText {
+                page: 1,
+                at: [50., 500.],
+                text: "Inserted page".into(),
+                size: 12.,
+                color: [0., 0., 0.],
+            },
+            Command::SetRotation {
+                page: 2,
+                degrees: 270,
+            },
+        ])
+        .unwrap();
+    let info = editor.inspect().unwrap();
+    assert_eq!(info.pages[0].object_id, original[2].object_id);
+    assert_eq!(info.pages[2].object_id, original[1].object_id);
+    assert_eq!(info.pages[2].rotation, 270);
+    assert_eq!(
+        editor.text_runs(1).unwrap()[0].text.as_deref(),
+        Some("Inserted page")
+    );
+    assert_eq!(
+        editor.objects(1).unwrap()[0].text.as_deref(),
+        Some("Inserted page")
+    );
+    let before = editor.save().unwrap();
+    let before_info = serde_json::to_value(info).unwrap();
+    assert!(editor
+        .apply(&[
+            Command::ReorderPages {
+                order: vec![2, 1, 0]
+            },
+            Command::SetRotation {
+                page: 99,
+                degrees: 0
+            },
+        ])
+        .is_err());
+    assert_eq!(editor.save().unwrap(), before);
+    assert_eq!(
+        serde_json::to_value(editor.inspect().unwrap()).unwrap(),
+        before_info
+    );
+    assert!(matches!(editor.objects(3), Err(PdfError::NotFound(_))));
+    assert!(matches!(editor.text_runs(3), Err(PdfError::NotFound(_))));
+    assert!(matches!(editor.images(3), Err(PdfError::NotFound(_))));
+
+    editor.merge(&fixture(1).0, &[0], 1).unwrap();
+    assert_eq!(editor.inspect().unwrap().pages.len(), 4);
+    assert_eq!(
+        editor.text_runs(1).unwrap()[0].text.as_deref(),
+        Some("Original vector text")
+    );
+    assert_eq!(
+        editor.text_runs(2).unwrap()[0].text.as_deref(),
+        Some("Inserted page")
+    );
+}
+
+#[test]
+fn checkpoint_matches_reopen_occurrences_fonts_forms_and_later_object_allocation() {
+    use lopdf::xref::XrefType;
+    let font = include_bytes!("../../pdf-studio-document/assets/DejaVuSans.ttf");
+    for format in [
+        XrefType::CrossReferenceTable,
+        XrefType::CrossReferenceStream,
+    ] {
+        let mut document = Document::load_mem(&fixture(2).0).unwrap();
+        document.reference_table.cross_reference_type = format;
+        let mut editor =
+            PdfEditor::open(&serialize(&mut document), OpenOptions::default()).unwrap();
+        editor.set_default_font(font).unwrap();
+        editor
+            .apply(&[
+                Command::AddText {
+                    page: 0,
+                    at: [50.25, 500.75],
+                    text: "Zażółć Ελληνικά".into(),
+                    size: 15.125,
+                    color: [0.1, 0.2, 0.3],
+                },
+                Command::AddAnnotation {
+                    page: 0,
+                    annotation: Annotation {
+                        rect: [40., 80., 80., 120.],
+                        contents: "Checkpoint note".into(),
+                        ..Default::default()
+                    },
+                },
+                Command::AddField {
+                    page: 1,
+                    field: NewField {
+                        name: "Name".into(),
+                        rect: [40., 100., 240., 130.],
+                        kind: NewFieldKind::Text {
+                            value: "Saved form".into(),
+                            multiline: false,
+                        },
+                        required: false,
+                        read_only: false,
+                        font_size: 12.,
+                    },
+                },
+            ])
+            .unwrap();
+        let before_objects = serde_json::to_value(editor.objects(0).unwrap()).unwrap();
+        let saved = editor.save_checkpoint().unwrap();
+        assert!(!editor.inspect().unwrap().dirty);
+        assert_eq!(editor.inspect().unwrap().original_bytes, saved.len());
+        assert_eq!(editor.save().unwrap(), saved);
+        assert_eq!(editor.save_checkpoint().unwrap(), saved);
+        let mut reopened = PdfEditor::open(&saved, OpenOptions::default()).unwrap();
+        reopened.set_default_font(font).unwrap();
+        assert_eq!(
+            serde_json::to_value(editor.inspect().unwrap()).unwrap(),
+            serde_json::to_value(reopened.inspect().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(editor.fonts().unwrap()).unwrap(),
+            serde_json::to_value(reopened.fonts().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(editor.form_workflows().unwrap()).unwrap(),
+            serde_json::to_value(reopened.form_workflows().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(editor.accessibility().unwrap()).unwrap(),
+            serde_json::to_value(reopened.accessibility().unwrap()).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(editor.objects(0).unwrap()).unwrap(),
+            before_objects
+        );
+        for page in 0..2 {
+            assert_eq!(
+                serde_json::to_value(editor.objects(page).unwrap()).unwrap(),
+                serde_json::to_value(reopened.objects(page).unwrap()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(editor.text_runs(page).unwrap()).unwrap(),
+                serde_json::to_value(reopened.text_runs(page).unwrap()).unwrap()
+            );
+            assert_eq!(
+                serde_json::to_value(editor.images(page).unwrap()).unwrap(),
+                serde_json::to_value(reopened.images(page).unwrap()).unwrap()
+            );
+        }
+        let object = editor
+            .objects(0)
+            .unwrap()
+            .into_iter()
+            .find(|object| object.text.as_deref() == Some("Zażółć Ελληνικά"))
+            .unwrap();
+        let next = [
+            Command::EditObjects {
+                page: 0,
+                targets: vec![ObjectTarget {
+                    id: object.id,
+                    fingerprint: object.fingerprint,
+                }],
+                edit: ObjectEdit::Transform {
+                    matrix: [1., 0., 0., 1., 5.5, 3.25],
+                },
+            },
+            Command::AddText {
+                page: 1,
+                at: [60., 400.],
+                text: "Next edit".into(),
+                size: 14.,
+                color: [0., 0., 0.],
+            },
+        ];
+        editor.apply(&next).unwrap();
+        reopened.apply(&next).unwrap();
+        assert_eq!(editor.save().unwrap(), reopened.save().unwrap());
+    }
 }
 
 #[test]

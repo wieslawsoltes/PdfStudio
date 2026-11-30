@@ -18,6 +18,7 @@ pub(crate) struct FontState {
     data: Option<Arc<Vec<u8>>>,
     descriptor: Option<ObjectId>,
     registered: BTreeMap<String, Arc<Vec<u8>>>,
+    registered_descriptors: BTreeMap<String, ObjectId>,
 }
 impl FontState {
     pub(crate) fn set(&mut self, data: &[u8]) -> Result<()> {
@@ -97,7 +98,19 @@ impl FontState {
             ));
         }
         self.registered.insert(name.to_owned(), Arc::new(program));
+        self.registered_descriptors.remove(name);
         Ok(())
+    }
+
+    pub(crate) fn remember_descriptor(&mut self, key: &str, descriptor: Option<ObjectId>) {
+        let Some(descriptor) = descriptor else { return };
+        if key == "default" {
+            self.descriptor = Some(descriptor);
+        } else if let Some(name) = key.strip_prefix("registered:") {
+            if self.registered.contains_key(name) {
+                self.registered_descriptors.insert(name.into(), descriptor);
+            }
+        }
     }
 }
 
@@ -234,14 +247,7 @@ fn reusable_program<'a>(doc: &'a Document, descriptor: &'a Dictionary) -> Option
 }
 
 pub(crate) fn inventory(doc: &Document, state: &FontState) -> Result<Vec<PdfFontInfo>> {
-    let mut output = vec![];
-    if let Some(data) = &state.data {
-        output.push(registered_info("default", data)?);
-    } else {
-        let mut info = standard_info("Helvetica");
-        info.key = "default".into();
-        output.push(info);
-    }
+    let mut output = vec![default_info(state)?];
     for (name, data) in &state.registered {
         output.push(registered_info(&format!("registered:{name}"), data)?);
     }
@@ -249,39 +255,102 @@ pub(crate) fn inventory(doc: &Document, state: &FontState) -> Result<Vec<PdfFont
         output.push(standard_info(name));
     }
     for (&id, object) in &doc.objects {
-        let Ok(font) = object.as_dict() else { continue };
-        if !matches!(
-            font.get(b"Subtype").and_then(Object::as_name).ok(),
-            Some(b"Type0" | b"Type1" | b"TrueType" | b"Type3")
-        ) {
-            continue;
-        }
-        let name = base_name(font);
-        let descriptor = descriptor_object(doc, font)
+        let Some(info) = object
+            .as_dict()
             .ok()
-            .flatten()
-            .and_then(|d| util::dict(doc, d).ok());
-        let embedded = descriptor
-            .is_some_and(|d| d.has(b"FontFile") || d.has(b"FontFile2") || d.has(b"FontFile3"));
-        let reusable = descriptor.is_some_and(|d| reusable_program(doc, d).is_some())
-            || STANDARD_FONTS.contains(&name.as_str());
-        let weight = descriptor
-            .and_then(|d| d.get(b"FontWeight").ok())
-            .and_then(|v| util::number(v).ok())
-            .map(|v| v.clamp(1., 1000.) as u16)
-            .unwrap_or(if name.contains("Bold") { 700 } else { 400 });
-        let italic = descriptor
-            .and_then(|d| d.get(b"ItalicAngle").ok())
-            .and_then(|v| util::number(v).ok())
-            .is_some_and(|v| v != 0.)
-            || name.contains("Italic")
-            || name.contains("Oblique");
-        output.push(PdfFontInfo {key:format!("pdf:{}:{}",id.0,id.1), family:name.split('-').next().unwrap_or(&name).into(), postscript_name:name.clone(),name,weight,italic,embedded,registered:false,reusable,reason:(!reusable).then(||"New text requires an embedded TrueType or CFF1 OpenType program with Unicode cmap, or a supported Standard 14 font. Raw Type1/CFF programs without cmap cannot shape new Unicode text.".into())});
+            .and_then(|font| pdf_info(doc, id, font))
+        else {
+            continue;
+        };
+        output.push(info);
         if output.len() > 2048 {
             return Err(PdfError::Limit("font inventory count".into()));
         }
     }
     Ok(output)
+}
+
+fn default_info(state: &FontState) -> Result<PdfFontInfo> {
+    if let Some(data) = &state.data {
+        registered_info("default", data)
+    } else {
+        let mut info = standard_info("Helvetica");
+        info.key = "default".into();
+        Ok(info)
+    }
+}
+
+fn pdf_info(doc: &Document, id: ObjectId, font: &Dictionary) -> Option<PdfFontInfo> {
+    if !matches!(
+        font.get(b"Subtype").and_then(Object::as_name).ok(),
+        Some(b"Type0" | b"Type1" | b"TrueType" | b"Type3")
+    ) {
+        return None;
+    }
+    let name = base_name(font);
+    let descriptor = descriptor_object(doc, font)
+        .ok()
+        .flatten()
+        .and_then(|d| util::dict(doc, d).ok());
+    let embedded = descriptor
+        .is_some_and(|d| d.has(b"FontFile") || d.has(b"FontFile2") || d.has(b"FontFile3"));
+    let reusable = descriptor.is_some_and(|d| reusable_program(doc, d).is_some())
+        || STANDARD_FONTS.contains(&name.as_str());
+    let weight = descriptor
+        .and_then(|d| d.get(b"FontWeight").ok())
+        .and_then(|v| util::number(v).ok())
+        .map(|v| v.clamp(1., 1000.) as u16)
+        .unwrap_or(if name.contains("Bold") { 700 } else { 400 });
+    let italic = descriptor
+        .and_then(|d| d.get(b"ItalicAngle").ok())
+        .and_then(|v| util::number(v).ok())
+        .is_some_and(|v| v != 0.)
+        || name.contains("Italic")
+        || name.contains("Oblique");
+    Some(PdfFontInfo {
+        key: format!("pdf:{}:{}", id.0, id.1),
+        family: name.split('-').next().unwrap_or(&name).into(),
+        postscript_name: name.clone(),
+        name,
+        weight,
+        italic,
+        embedded,
+        registered: false,
+        reusable,
+        reason: (!reusable).then(|| "New text requires an embedded TrueType or CFF1 OpenType program with Unicode cmap, or a supported Standard 14 font. Raw Type1/CFF programs without cmap cannot shape new Unicode text.".into()),
+    })
+}
+
+// Exact resource keys are already an identity. A whole-document inventory is
+// only necessary for family/name matching, never for a selected known font.
+fn exact_info(doc: &Document, state: &FontState, requested: &str) -> Result<Option<PdfFontInfo>> {
+    if requested == "default" {
+        return default_info(state).map(Some);
+    }
+    // Preserve inventory order, including a registered face whose name happens
+    // to look like a resource key. Registration is bounded to 64 faces.
+    for (name, data) in &state.registered {
+        let key = format!("registered:{name}");
+        if key == requested || name == requested {
+            return registered_info(&key, data).map(Some);
+        }
+    }
+    if let Some(name) = requested.strip_prefix("standard:") {
+        if STANDARD_FONTS.contains(&name) {
+            return Ok(Some(standard_info(name)));
+        }
+    }
+    let info = requested
+        .strip_prefix("pdf:")
+        .and_then(|key| key.split_once(':'))
+        .and_then(|(number, generation)| Some((number.parse().ok()?, generation.parse().ok()?)))
+        .and_then(|id| {
+            doc.get_dictionary(id)
+                .ok()
+                .and_then(|font| pdf_info(doc, id, font))
+        })
+        .filter(|info| info.key == requested);
+    Ok(info)
 }
 
 fn normalized(name: &str) -> String {
@@ -299,7 +368,6 @@ pub(crate) fn resolve_font(
     italic: bool,
     limit: usize,
 ) -> Result<ResolvedFont> {
-    let fonts = inventory(doc, state)?;
     let expected_program = requested.filter(|name| name.starts_with("embedded:"));
     let embedded = requested
         .filter(|name| name.starts_with("embedded:"))
@@ -312,36 +380,36 @@ pub(crate) fn resolve_font(
         });
     let requested = embedded.as_deref().or(requested);
     let info = if let Some(requested) = requested.filter(|name| !name.is_empty()) {
-        fonts
-            .iter()
-            .find(|f| f.key == requested || f.key == format!("registered:{requested}"))
-            .or_else(|| {
-                let name = normalized(requested);
-                fonts
-                    .iter()
-                    .filter(|f| {
-                        f.reusable
-                            && [
-                                f.name.as_str(),
-                                f.family.as_str(),
-                                f.postscript_name.as_str(),
-                            ]
-                            .iter()
-                            .any(|candidate| normalized(candidate) == name)
-                    })
-                    .min_by_key(|f| {
-                        i32::from(f.weight).abs_diff(i32::from(weight))
-                            + if f.italic == italic { 0 } else { 1000 }
-                    })
-            })
-            .cloned()
-            .ok_or_else(|| {
-                PdfError::Unsupported(format!(
+        if let Some(info) = exact_info(doc, state, requested)? {
+            info
+        } else {
+            let fonts = inventory(doc, state)?;
+            let name = normalized(requested);
+            fonts
+                .iter()
+                .filter(|f| {
+                    f.reusable
+                        && [
+                            f.name.as_str(),
+                            f.family.as_str(),
+                            f.postscript_name.as_str(),
+                        ]
+                        .iter()
+                        .any(|candidate| normalized(candidate) == name)
+                })
+                .min_by_key(|f| {
+                    i32::from(f.weight).abs_diff(i32::from(weight))
+                        + if f.italic == italic { 0 } else { 1000 }
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    PdfError::Unsupported(format!(
                     "font '{requested}' is not available; register its OpenType or TrueType program"
                 ))
-            })?
+                })?
+        }
     } else if state.data.is_some() {
-        fonts.iter().find(|f| f.key == "default").unwrap().clone()
+        default_info(state)?
     } else {
         let name = match (weight >= 600, italic) {
             (false, false) => "Helvetica",
@@ -368,8 +436,8 @@ pub(crate) fn resolve_font(
     if let Some(name) = info.key.strip_prefix("registered:") {
         return Ok(ResolvedFont {
             data: state.registered.get(name).cloned(),
+            descriptor: state.registered_descriptors.get(name).copied(),
             info,
-            descriptor: None,
         });
     }
     if let Some(key) = info.key.strip_prefix("pdf:") {
@@ -415,6 +483,7 @@ pub(crate) fn resolve_font(
 
 pub(crate) struct EncodedGlyphFont {
     pub id: ObjectId,
+    pub descriptor: Option<ObjectId>,
     pub codes: BTreeMap<(u16, String), u16>,
     pub origins: BTreeMap<u16, [f32; 2]>,
     pub wide: bool,
@@ -490,6 +559,7 @@ pub(crate) fn encode_shaped(
         let id=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>Object::Name(name.as_bytes().to_vec()),"Encoding"=>"WinAnsiEncoding", "PdfStudioFontKey"=>Object::string_literal(portable_key(font))});
         return Ok(EncodedGlyphFont {
             id,
+            descriptor: None,
             codes: unique
                 .into_iter()
                 .map(|key| {
@@ -621,6 +691,7 @@ pub(crate) fn encode_shaped(
     let id=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>name,"Encoding"=>encoding,"DescendantFonts"=>vec![Object::Reference(descendant)],"ToUnicode"=>unicode,"PdfStudioFontKey"=>Object::string_literal(portable_key(font))});
     Ok(EncodedGlyphFont {
         id,
+        descriptor: Some(descriptor),
         codes,
         origins,
         wide: true,
@@ -688,6 +759,7 @@ pub(crate) fn prepare(doc: &mut Document, state: &mut FontState, text: &str) -> 
             descriptor: state.descriptor,
         };
         let encoded = encode_shaped(doc, &font, &glyphs, false)?;
+        state.remember_descriptor(&font.info.key, encoded.descriptor);
         let codes = glyphs
             .into_iter()
             .map(|key| (key.1.chars().next().unwrap(), encoded.codes[&key]))

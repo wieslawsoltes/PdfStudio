@@ -392,11 +392,8 @@ fn scan(
     cmaps: &crate::CMapRegistry,
 ) -> Result<ScanResult> {
     let content = content::decode(doc, page, limit)?;
-    let decoded = Content {
-        operations: content.operations.clone(),
-    }
-    .encode()?
-    .len();
+    let encoded = content.encode()?;
+    let decoded = encoded.len();
     let mut scan = Scan {
         visibility: crate::layer_tools::LayerVisibility::new(doc, None, &HashMap::new())?,
         nodes: vec![],
@@ -421,6 +418,7 @@ fn scan(
             path: vec![],
         },
         &mut scan,
+        Some(encoded),
     )?;
     Ok(ScanResult { nodes: scan.nodes })
 }
@@ -889,7 +887,12 @@ fn register(
 // Returns whether every paint in this scope has a usable conservative bound.
 // A false result keeps a caller Form's BBox as its inspection fallback; it never
 // changes the BBox or the clipping semantics of the saved PDF.
-fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
+fn scan_scope(
+    doc: &Document,
+    scope: Scope,
+    scan: &mut Scan,
+    encoded: Option<Vec<u8>>,
+) -> Result<bool> {
     if scope.ops.iter().any(|operation| {
         operation.operator == "BI" && !matches!(operation.operands.as_slice(), [Object::Stream(_)])
     }) {
@@ -899,12 +902,18 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
     }
     let mut h = Hash(resource_hash(doc, &scope.resources, scan)?);
     h.add(&scope.ancestry.to_le_bytes());
-    h.add(
-        &Content {
-            operations: scope.ops.clone(),
+    // Reuse the root encoding used for the decoded-byte budget. Borrow nested
+    // operations while encoding; inspection never needs to clone their strings
+    // or inline image buffers just to fingerprint the same operator sequence.
+    let encoded = match encoded {
+        Some(encoded) => encoded,
+        None => Content {
+            operations: &scope.ops,
         }
         .encode()?,
-    );
+    };
+    h.add(&encoded);
+    drop(encoded);
     let scope_hash = h.0;
     let mut state = scope.initial.clone();
     state.matrix = scope.base;
@@ -1399,6 +1408,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                             path,
                         },
                         scan,
+                        None,
                     )?;
                     if let Some(id) = id {
                         scan.forms.remove(&id);

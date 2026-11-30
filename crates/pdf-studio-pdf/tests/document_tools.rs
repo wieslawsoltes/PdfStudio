@@ -108,7 +108,9 @@ fn unsigned_working_copy_requires_opt_in_is_atomic_and_clears_only_certificate_r
                 command: ProductionCommand::RemoveSignatures,
             }])
             .unwrap();
-        let unsigned = editable.save().unwrap();
+        let unsigned = editable.save_checkpoint().unwrap();
+        assert!(!editable.inspect().unwrap().has_signatures);
+        assert!(!editable.inspect().unwrap().dirty);
         for marker in [
             b"OLD-CMS-CERTIFICATE-BYTES".as_slice(),
             b"OLD-CERTIFICATE-BADGE",
@@ -503,6 +505,41 @@ fn aes256_export_requires_password_and_permissions_survive() {
         }
     )
     .is_ok());
+}
+
+#[test]
+fn checkpoints_preserve_untouched_encryption_and_reset_edited_source_policy() {
+    let source = editor(&["Original encrypted source"])
+        .save_protected(
+            &ProtectionOptions::default(),
+            "checkpoint-user",
+            "checkpoint-owner",
+        )
+        .unwrap();
+    let options = OpenOptions {
+        password: Some("checkpoint-user".into()),
+        allow_decrypted_output: true,
+        ..Default::default()
+    };
+    let mut editor = PdfEditor::open(&source, options).unwrap();
+    assert_eq!(editor.save_checkpoint().unwrap(), source);
+    assert!(editor.inspect().unwrap().encrypted_input);
+    editor
+        .apply(&[Command::SetMetadata {
+            metadata: MetadataPatch {
+                title: Some("Decrypted working copy".into()),
+                ..Default::default()
+            },
+        }])
+        .unwrap();
+    let output = editor.save_checkpoint().unwrap();
+    let reopened = PdfEditor::open(&output, OpenOptions::default()).unwrap();
+    assert!(!editor.inspect().unwrap().encrypted_input);
+    assert_eq!(
+        serde_json::to_value(editor.inspect().unwrap()).unwrap(),
+        serde_json::to_value(reopened.inspect().unwrap()).unwrap()
+    );
+    assert_eq!(editor.save().unwrap(), output);
 }
 
 #[test]

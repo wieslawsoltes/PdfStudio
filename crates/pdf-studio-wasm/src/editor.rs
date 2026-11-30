@@ -339,4 +339,10 @@ impl PdfEditorSession {
     pub fn save(&mut self) -> Result<Vec<u8>, JsValue> {
         self.editor.save().map_err(js_error)
     }
+    /// Commit a saved immutable revision while retaining its parsed graph for
+    /// subsequent edits. Inspection after this call matches reopening the bytes.
+    #[wasm_bindgen(js_name = saveCheckpoint)]
+    pub fn save_checkpoint(&mut self) -> Result<Vec<u8>, JsValue> {
+        self.editor.save_checkpoint().map_err(js_error)
+    }
 }

@@ -482,3 +482,130 @@ fn font_registry_budget_includes_default_and_rejects_atomically_before_copying()
     editor.set_default_font(FONT).unwrap();
     editor.register_font("Face D", &padded).unwrap();
 }
+
+#[test]
+fn exact_font_selection_does_not_require_a_document_wide_inventory() {
+    let mut document = Document::load_mem(&blank().save().unwrap()).unwrap();
+    let mut unused_fonts = Vec::new();
+    for _ in 0..2050 {
+        unused_fonts.push(document.add_object(dictionary! {
+            "Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica",
+        }));
+    }
+    let selected = unused_fonts[2049];
+    let root = document
+        .trailer
+        .get(b"Root")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    document.get_dictionary_mut(root).unwrap().set(
+        "PrivateFonts",
+        unused_fonts
+            .into_iter()
+            .map(Object::Reference)
+            .collect::<Vec<_>>(),
+    );
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    let mut editor = PdfEditor::open(&bytes, OpenOptions::default()).unwrap();
+    editor.register_font("Body", FONT).unwrap();
+    assert!(matches!(editor.fonts(), Err(PdfError::Limit(_))));
+    for key in [
+        None,
+        Some("default".into()),
+        Some("standard:Helvetica".into()),
+        Some("registered:Body".into()),
+        Some("Body".into()),
+        Some(format!("pdf:{}:{}", selected.0, selected.1)),
+    ] {
+        let mut text = frame("Selected font");
+        text.runs[0].font = key;
+        assert!(!editor.layout_text(&text).unwrap().overflow);
+    }
+}
+
+#[test]
+fn font_descriptor_reuse_survives_checkpoint_pruning_and_registration_changes() {
+    let cff = include_bytes!("fixtures/fonts/fixture-cff.otf");
+    let mut editor = unicode_editor();
+    editor.register_font("Body", FONT).unwrap();
+    editor
+        .apply(&[Command::InsertBlankPage {
+            index: 1,
+            width: 600.,
+            height: 800.,
+        }])
+        .unwrap();
+    let mut text = frame("A");
+    text.runs[0].font = Some("registered:Body".into());
+    editor
+        .apply(&[
+            Command::AddTextFrame {
+                page: 0,
+                frame: frame("First"),
+            },
+            Command::AddTextFrame {
+                page: 0,
+                frame: text.clone(),
+            },
+        ])
+        .unwrap();
+    let count_programs = |bytes: &[u8]| {
+        Document::load_mem(bytes)
+            .unwrap()
+            .objects
+            .values()
+            .filter(|object| {
+                object.as_dict().is_ok_and(|dictionary| {
+                    dictionary.has(b"FontFile2") || dictionary.has(b"FontFile3")
+                })
+            })
+            .count()
+    };
+    assert_eq!(count_programs(&editor.save_checkpoint().unwrap()), 1);
+    editor
+        .apply(&[
+            Command::AddTextFrame {
+                page: 0,
+                frame: frame("Second"),
+            },
+            Command::AddTextFrame {
+                page: 0,
+                frame: text.clone(),
+            },
+        ])
+        .unwrap();
+    assert_eq!(count_programs(&editor.save_checkpoint().unwrap()), 1);
+    editor
+        .apply(&[Command::SelectPages { pages: vec![1] }])
+        .unwrap();
+    assert_eq!(count_programs(&editor.save_checkpoint().unwrap()), 0);
+    editor
+        .apply(&[Command::AddTextFrame {
+            page: 0,
+            frame: text.clone(),
+        }])
+        .unwrap();
+    assert_eq!(count_programs(&editor.save_checkpoint().unwrap()), 1);
+    editor.register_font("Body", cff).unwrap();
+    editor.set_default_font(cff).unwrap();
+    editor
+        .apply(&[
+            Command::AddTextFrame {
+                page: 0,
+                frame: text,
+            },
+            Command::AddTextFrame {
+                page: 0,
+                frame: frame("A"),
+            },
+        ])
+        .unwrap();
+    let output = editor.save_checkpoint().unwrap();
+    assert_eq!(count_programs(&output), 2);
+    let document = Document::load_mem(&output).unwrap();
+    assert!(document.objects.values().any(|object| object
+        .as_dict()
+        .is_ok_and(|dictionary| dictionary.has(b"FontFile3"))));
+}

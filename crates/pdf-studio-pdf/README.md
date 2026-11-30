@@ -40,6 +40,15 @@ std::fs::write("reviewed.pdf", editor.save()?)?;
 
 `save` returns **exactly the original bytes** until a mutation commits. An edited save is a full rewrite, preserving reachable unknown dictionaries, original object identities, and unchanged stream contents. Unreachable objects are pruned on the output clone, leaving the live editor and its font cache intact. Edited output declares at least PDF 1.7 for the generated font/transparency/annotation features; a newer source version is retained. It is not a byte-preserving incremental save. Registering a font or inspecting text does not make the document dirty.
 
+For repeated editing, `save_checkpoint(&mut self)` serializes and rebases the same
+editor on its committed output. Subsequent inspection and commands reuse that parsed
+graph, validated page index, and registered font data. The checkpoint preserves live
+object identities and reconciles pruned font resources before continuing. `save()`
+retains its existing nonmutating contract. Ordinary page-local edits reuse the index;
+structural page commands rebuild it before subsequent commands run. The browser bridge
+exposes this as `PdfEditorSession.saveCheckpoint()`. See the repository's
+[performance guide](../../docs/pdf-performance.md) for measurements and lifetime rules.
+
 All page indices are **zero based**. Rectangle values are `[left, bottom, right, top]` in the page's **unrotated PDF default user space**. `/UserUnit`, `/Rotate`, the media-box origin, and crop-box origin are reported separately. Hosts must invert their renderer's viewport transform when translating a pointer position; viewport pixels are not valid PDF coordinates.
 
 The public Rust types in `src/model.rs` are also the versioned JSON API. Commands use a `type` discriminant and snake_case property names. Unknown command properties are rejected to catch integration errors.

@@ -71,6 +71,9 @@ pub struct PdfEditor {
     original: Vec<u8>,
     accepted_source_bytes: usize,
     document: Document,
+    // Validated once per committed graph. Page-local inspection must not walk
+    // the complete page tree on every hit test or visible-page request.
+    page_ids: Vec<lopdf::ObjectId>,
     options: OpenOptions,
     fonts: font::FontState,
     dirty: bool,
@@ -108,7 +111,7 @@ impl PdfEditor {
         if document.objects.len() > options.max_objects {
             return Err(PdfError::Limit("PDF object count".into()));
         }
-        pages::list(&document, options.max_pages)?;
+        let page_ids = pages::list(&document, options.max_pages)?;
         let encrypted_input = document.encryption_state.is_some();
         let signed_input = has_signatures(&document);
         let mut warnings = vec![];
@@ -125,6 +128,7 @@ impl PdfEditor {
             original: bytes.to_vec(),
             accepted_source_bytes: bytes.len(),
             document,
+            page_ids,
             options,
             fonts: Default::default(),
             dirty: false,
@@ -165,7 +169,7 @@ impl PdfEditor {
     pub fn analyze_text(&self, page: usize) -> Result<TextPageAnalysis> {
         text_analysis::analyze(
             &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
+            self.page_id(page)?,
             page,
             self.options.max_stream_bytes,
             &self.fonts.cmaps,
@@ -295,7 +299,7 @@ impl PdfEditor {
     }
 
     pub fn inspect(&self) -> Result<DocumentInfo> {
-        let ids = pages::list(&self.document, self.options.max_pages)?;
+        let ids = &self.page_ids;
         let mut pages = Vec::with_capacity(ids.len());
         for (index, &id) in ids.iter().enumerate() {
             pages.push(PageInfo {
@@ -327,7 +331,7 @@ impl PdfEditor {
             metadata,
             pages,
             fields: forms::inspect(&self.document, self.options.max_pages)?,
-            bookmarks: outlines::inspect(&self.document, &ids)?,
+            bookmarks: outlines::inspect(&self.document, ids)?,
             warnings: self.warnings.clone(),
         })
     }
@@ -335,7 +339,7 @@ impl PdfEditor {
     pub fn text_runs(&self, page: usize) -> Result<Vec<TextRun>> {
         content::inspect(
             &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
+            self.page_id(page)?,
             self.options.max_stream_bytes,
             &self.fonts.cmaps,
         )
@@ -344,16 +348,13 @@ impl PdfEditor {
     /// Inspect image XObjects in the page's effective resource dictionary.
     /// Images nested in Form XObjects remain opaque and are not flattened.
     pub fn images(&self, page: usize) -> Result<Vec<ImageInfo>> {
-        content::images(
-            &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
-        )
+        content::images(&self.document, self.page_id(page)?)
     }
 
     pub fn image_placements(&self, page: usize) -> Result<Vec<ImagePlacement>> {
         content::image_placements(
             &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
+            self.page_id(page)?,
             self.options.max_stream_bytes,
         )
     }
@@ -362,7 +363,7 @@ impl PdfEditor {
     pub fn objects(&self, page: usize) -> Result<Vec<PageObject>> {
         objects::inspect(
             &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
+            self.page_id(page)?,
             self.options.max_stream_bytes,
             &self.fonts.cmaps,
         )
@@ -396,7 +397,7 @@ impl PdfEditor {
     pub fn export_objects(&self, page: usize, targets: &[ObjectTarget]) -> Result<Vec<u8>> {
         objects::export_objects(
             &self.document,
-            pages::at(&self.document, page, self.options.max_pages)?,
+            self.page_id(page)?,
             targets,
             self.options.max_stream_bytes,
             self.options.max_input_bytes,
@@ -420,7 +421,7 @@ impl PdfEditor {
         options.max_pages = 2;
         let source = Self::open(bytes, options)?;
         let mut document = self.document.clone();
-        let page = pages::at(&document, page, self.options.max_pages)?;
+        let page = self.page_id(page)?;
         let outcome = objects::import_objects(
             &mut document,
             page,
@@ -446,7 +447,7 @@ impl PdfEditor {
     ) -> Result<EditOutcome> {
         self.may_modify()?;
         let mut document = self.document.clone();
-        let id = pages::at(&document, page, self.options.max_pages)?;
+        let id = self.page_id(page)?;
         let outcome = objects::add_rgba(
             &mut document,
             id,
@@ -470,7 +471,7 @@ impl PdfEditor {
     ) -> Result<EditOutcome> {
         self.may_modify()?;
         let mut document = self.document.clone();
-        let id = pages::at(&document, page, self.options.max_pages)?;
+        let id = self.page_id(page)?;
         let image = content::jpeg_object(&mut document, bytes, self.options.max_stream_bytes)?;
         let outcome = objects::edit(
             &mut document,
@@ -498,7 +499,7 @@ impl PdfEditor {
     ) -> Result<EditOutcome> {
         self.may_modify()?;
         let mut document = self.document.clone();
-        let id = pages::at(&document, page, self.options.max_pages)?;
+        let id = self.page_id(page)?;
         let image = objects::rgba_image(
             &mut document,
             width,
@@ -527,7 +528,7 @@ impl PdfEditor {
     pub fn add_jpeg(&mut self, page: usize, rect: Rect, bytes: &[u8]) -> Result<EditOutcome> {
         self.may_modify()?;
         let mut document = self.document.clone();
-        let id = pages::at(&document, page, self.options.max_pages)?;
+        let id = self.page_id(page)?;
         let outcome = content::add_jpeg(
             &mut document,
             id,
@@ -549,7 +550,7 @@ impl PdfEditor {
     ) -> Result<EditOutcome> {
         self.may_modify()?;
         let mut document = self.document.clone();
-        let id = pages::at(&document, page, self.options.max_pages)?;
+        let id = self.page_id(page)?;
         let outcome = content::replace_jpeg(
             &mut document,
             id,
@@ -583,6 +584,10 @@ impl PdfEditor {
         Ok(())
     }
 
+    fn page_id(&self, index: usize) -> Result<lopdf::ObjectId> {
+        page_at(&self.page_ids, index)
+    }
+
     /// Apply a whole batch against a cloned object graph and commit only if every
     /// command succeeds. Page indices refer to the state after preceding commands.
     pub fn apply(&mut self, commands: &[Command]) -> Result<Vec<EditOutcome>> {
@@ -595,11 +600,26 @@ impl PdfEditor {
         self.may_modify()?;
         let mut document = self.document.clone();
         let mut fonts = self.fonts.clone();
+        // Ordinary content edits preserve page identities and their order. Only
+        // structural commands need a new index; avoid cloning and revalidating
+        // every page of a large document for a one-page transaction.
+        let mut page_ids = std::borrow::Cow::Borrowed(self.page_ids.as_slice());
         let mut outcomes = Vec::with_capacity(commands.len());
         for command in commands {
-            outcomes.push(execute(&mut document, &mut fonts, command, &self.options)?);
+            outcomes.push(execute(
+                &mut document,
+                &mut fonts,
+                command,
+                &self.options,
+                &page_ids,
+            )?);
             if document.objects.len() > self.options.max_objects {
                 return Err(PdfError::Limit("PDF object count after edit".into()));
+            }
+            if changes_page_tree(command) {
+                // Later commands address the page order produced by this one.
+                // Keep this working index transactional with the cloned graph.
+                page_ids = std::borrow::Cow::Owned(pages::list(&document, self.options.max_pages)?);
             }
         }
         if commands
@@ -618,9 +638,11 @@ impl PdfEditor {
                 ));
             }
         }
-        pages::list(&document, self.options.max_pages)?;
         util::ensure_version(&mut document, "1.7");
         self.document = document;
+        if let std::borrow::Cow::Owned(page_ids) = page_ids {
+            self.page_ids = page_ids;
+        }
         self.fonts = fonts;
         self.dirty = true;
         for outcome in &outcomes {
@@ -669,7 +691,9 @@ impl PdfEditor {
         if document.objects.len() > self.options.max_objects {
             return Err(PdfError::Limit("merged PDF object count".into()));
         }
+        let page_ids = pages::list(&document, self.options.max_pages)?;
         self.document = document;
+        self.page_ids = page_ids;
         self.accepted_source_bytes = accepted_source_bytes;
         self.dirty = true;
         self.warnings.extend(outcome.warnings.clone());
@@ -687,12 +711,142 @@ impl PdfEditor {
         if !self.dirty {
             return Ok(self.original.clone());
         }
+        self.serialize_modified().map(|(_, output)| output)
+    }
+
+    /// Save and retain the saved working graph for further edits, without
+    /// parsing the just-written PDF again. This is the checkpoint equivalent of
+    /// saving and opening the result with the same options and registered fonts.
+    ///
+    /// Object numbers and occurrence fingerprints remain valid across reopening
+    /// the returned bytes. Font programs and CMaps remain registered. The new
+    /// source is clean, and subsequent unchanged saves return these exact bytes.
+    /// A serialization failure leaves the editor and its source snapshot intact.
+    pub fn save_checkpoint(&mut self) -> Result<Vec<u8>> {
+        if !self.dirty {
+            return Ok(self.original.clone());
+        }
+        self.may_modify()?;
+        let max_id = if matches!(
+            self.document.reference_table.cross_reference_type,
+            lopdf::xref::XrefType::CrossReferenceStream
+        ) {
+            // The generated xref stream is not installed in lopdf's graph, but
+            // reopening consumes its number. Reserve it so later edits allocate
+            // the same object numbers as a freshly opened checkpoint would.
+            self.document
+                .max_id
+                .checked_add(1)
+                .ok_or_else(|| PdfError::Limit("PDF object identifiers".into()))?
+        } else {
+            self.document.max_id
+        };
+        let mut output = Vec::with_capacity(self.original.len());
+        write_checkpoint(&mut self.document, &mut output)?;
+        let document = &mut self.document;
+        document.max_id = max_id;
+        document.encryption_state = None;
+        document.xref_recovery = None;
+        document.linearization = None;
+        document.xref_section_count = 1;
+        let signed_input = has_signatures(document);
+        let warnings = if signed_input {
+            vec!["The document contains digital signature objects. Editing requires explicit permission to invalidate signatures.".into()]
+        } else {
+            vec![]
+        };
+        self.original = output.clone();
+        self.accepted_source_bytes = output.len();
+        self.dirty = false;
+        self.encrypted_input = false;
+        self.signed_input = signed_input;
+        self.warnings = warnings;
+        Ok(output)
+    }
+
+    fn serialize_modified(&self) -> Result<(Document, Vec<u8>)> {
         self.may_modify()?;
         let mut document = self.document.clone();
+        // Parsed encrypted inputs are already decrypted. Permission to emit
+        // this unencrypted working copy was checked above.
+        document.encryption_state = None;
+        document.trailer.remove(b"Encrypt");
         let mut output = Vec::new();
         document.prune_objects();
         document.save_to(&mut output)?;
-        Ok(output)
+        Ok((document, output))
+    }
+}
+
+// Pruning only moves discarded objects into an undo list. All live image/font
+// buffers stay in place, avoiding a second full graph clone after an atomic
+// edit. lopdf 0.47's plain writer leaves objects/trailer/max_id untouched; its
+// only graph mutation is raising the PDF version for an xref stream.
+fn write_checkpoint(document: &mut Document, target: &mut impl std::io::Write) -> Result<()> {
+    let reachable = document
+        .traverse_objects(|_| {})
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    let removed_ids = document
+        .objects
+        .iter()
+        .filter(|(id, object)| {
+            !reachable.contains(id)
+                || matches!(object.type_name(), Ok(b"ObjStm" | b"XRef" | b"Linearized"))
+        })
+        .map(|(&id, _)| id)
+        .collect::<Vec<_>>();
+    let removed = removed_ids
+        .into_iter()
+        .filter_map(|id| document.objects.remove(&id).map(|object| (id, object)))
+        .collect::<Vec<_>>();
+    let version = document.version.clone();
+    if let Err(error) = document.save_to(target) {
+        document.objects.extend(removed);
+        document.version = version;
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+fn page_at(page_ids: &[lopdf::ObjectId], index: usize) -> Result<lopdf::ObjectId> {
+    page_ids
+        .get(index)
+        .copied()
+        .ok_or_else(|| PdfError::NotFound(format!("page {index}")))
+}
+
+// Keep this exhaustive: a newly added command must explicitly declare whether
+// it can invalidate the page index used by the rest of its transaction.
+fn changes_page_tree(command: &Command) -> bool {
+    match command {
+        Command::SelectPages { .. }
+        | Command::ReorderPages { .. }
+        | Command::DeletePages { .. }
+        | Command::InsertBlankPage { .. } => true,
+        Command::FormWorkflow { .. }
+        | Command::Accessibility { .. }
+        | Command::ApplyTextStory { .. }
+        | Command::Production { .. }
+        | Command::Layers { .. }
+        | Command::AddTextFrame { .. }
+        | Command::EditObjects { .. }
+        | Command::SetRotation { .. }
+        | Command::SetCropBox { .. }
+        | Command::ResetCropBox { .. }
+        | Command::SetMetadata { .. }
+        | Command::AddAnnotation { .. }
+        | Command::UpdateAnnotation { .. }
+        | Command::ReplaceAnnotation { .. }
+        | Command::DeleteAnnotation { .. }
+        | Command::SetFieldValue { .. }
+        | Command::AddField { .. }
+        | Command::SetBookmarks { .. }
+        | Command::AddBookmark { .. }
+        | Command::AddText { .. }
+        | Command::ReplaceTextRun { .. }
+        | Command::SetImageTransform { .. }
+        | Command::DeleteImage { .. } => false,
     }
 }
 
@@ -712,8 +866,9 @@ fn execute(
     fonts: &mut font::FontState,
     command: &Command,
     options: &OpenOptions,
+    page_ids: &[lopdf::ObjectId],
 ) -> Result<EditOutcome> {
-    let page = |doc: &Document, index| pages::at(doc, index, options.max_pages);
+    let page = |index| page_at(page_ids, index);
     match command {
         Command::Layers { command } => {
             return layer_tools::apply_with_limits(
@@ -762,7 +917,7 @@ fn execute(
             return objects::add_text_frame(
                 doc,
                 fonts,
-                page(doc, *index)?,
+                page(*index)?,
                 frame,
                 options.max_stream_bytes,
             )
@@ -772,7 +927,7 @@ fn execute(
             targets,
             edit,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return objects::edit(
                 doc,
                 fonts,
@@ -788,15 +943,15 @@ fn execute(
             page: index,
             degrees,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             pages::set_rotation(doc, id, *degrees)?;
         }
         Command::SetCropBox { page: index, rect } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             pages::set_crop(doc, id, *rect)?;
         }
         Command::ResetCropBox { page: index } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             let media = pages::media_box(doc, id)?;
             pages::set_crop(doc, id, media)?;
         }
@@ -817,7 +972,7 @@ fn execute(
             page: index,
             annotation,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return annotations::add(doc, fonts, id, annotation);
         }
         Command::UpdateAnnotation {
@@ -826,7 +981,7 @@ fn execute(
             expected_id,
             patch,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return annotations::update(doc, id, *annotation, *expected_id, patch);
         }
         Command::ReplaceAnnotation {
@@ -835,7 +990,7 @@ fn execute(
             expected_id,
             annotation: data,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return annotations::replace(doc, fonts, id, *annotation, *expected_id, data);
         }
         Command::DeleteAnnotation {
@@ -843,14 +998,14 @@ fn execute(
             index: annotation,
             expected_id,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return annotations::delete(doc, id, *annotation, *expected_id);
         }
         Command::SetFieldValue { name, value } => {
             return forms::set_value(doc, fonts, name, value, options.max_pages)
         }
         Command::AddField { page: index, field } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return forms::add(doc, fonts, id, field, options.max_pages);
         }
         Command::SetBookmarks { bookmarks } => {
@@ -866,7 +1021,7 @@ fn execute(
             size,
             color,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return content::add_text(doc, fonts, id, *at, text, *size, *color);
         }
         Command::ReplaceTextRun {
@@ -875,7 +1030,7 @@ fn execute(
             expected_text,
             text,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return content::replace(doc, id, *run, expected_text, text, options.max_stream_bytes);
         }
         Command::SetImageTransform {
@@ -885,7 +1040,7 @@ fn execute(
             expected_matrix,
             matrix,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return content::edit_image_placement(
                 doc,
                 id,
@@ -902,7 +1057,7 @@ fn execute(
             expected_resource,
             expected_matrix,
         } => {
-            let id = page(doc, *index)?;
+            let id = page(*index)?;
             return content::edit_image_placement(
                 doc,
                 id,
@@ -952,4 +1107,67 @@ fn set_metadata(doc: &mut Document, patch: &MetadataPatch) -> Result<EditOutcome
             vec![]
         },
     })
+}
+
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    use lopdf::{dictionary, Dictionary, Stream};
+    use std::io::{Error, Write};
+
+    struct FailingWriter(usize);
+    impl Write for FailingWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.0 == 0 {
+                return Err(Error::other("injected output failure"));
+            }
+            let count = bytes.len().min(self.0);
+            self.0 -= count;
+            Ok(count)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn failed_checkpoint_restores_pruned_objects_and_writer_version_changes() {
+        let mut document = Document::with_version("1.4");
+        let live = document.add_object(Stream::new(Dictionary::new(), vec![42; 16_384]));
+        let root = document.add_object(dictionary! {"Type"=>"Catalog", "PrivateData"=>live});
+        document.trailer.set("Root", root);
+        document.add_object(Stream::new(Dictionary::new(), vec![7; 4096]));
+        document.add_object(Stream::new(dictionary! {"Type"=>"XRef"}, vec![0; 128]));
+        let objects = document.objects.clone();
+        let trailer = document.trailer.clone();
+        let max_id = document.max_id;
+        for fail_after in [0, 64, 8192, 16_500] {
+            assert!(write_checkpoint(&mut document, &mut FailingWriter(fail_after)).is_err());
+            assert_eq!(document.objects, objects);
+            assert_eq!(document.trailer, trailer);
+            assert_eq!(document.max_id, max_id);
+            assert_eq!(document.version, "1.4");
+        }
+        let stream_pointer = document
+            .get_object(live)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .content
+            .as_ptr();
+        let mut output = Vec::new();
+        write_checkpoint(&mut document, &mut output).unwrap();
+        assert_eq!(document.objects.len(), 2);
+        assert_eq!(
+            document
+                .get_object(live)
+                .unwrap()
+                .as_stream()
+                .unwrap()
+                .content
+                .as_ptr(),
+            stream_pointer
+        );
+        assert!(Document::load_mem(&output).is_ok());
+    }
 }
