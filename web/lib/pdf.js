@@ -301,12 +301,15 @@ async function renderSourcePage(
     preview && maxSide > 0 ? (maxSide * 72) / Math.max(natural.width, natural.height) : dpi;
   const [width, height, scale] = sourceSize(natural, samplingDpi, maxSide);
   const viewport = source.getViewport({ scale }),
-    canvas = makeCanvas(width, height);
+    canvas = makeCanvas(width, height),
+    // Previews cross into the native canvas as CPU RGBA. Choose the backend
+    // before the first draw to avoid a GPU upload/readback for every edit.
+    context = canvas.getContext('2d', { willReadFrequently: true });
   let task;
   const cancel = () => task?.cancel();
   try {
     task = source.render({
-      canvasContext: canvas.getContext('2d'),
+      canvasContext: context,
       canvas,
       viewport,
       background: '#fff',
@@ -323,7 +326,7 @@ async function renderSourcePage(
     return {
       width,
       height,
-      pixels: canvas.getContext('2d').getImageData(0, 0, width, height).data,
+      pixels: context.getImageData(0, 0, width, height).data,
       natural,
     };
   } catch (error) {
@@ -794,7 +797,7 @@ function copiedPreview(image, maxSide, originalWidth, originalHeight) {
       Math.max(1, Math.floor(image.height * scale)),
     );
   try {
-    const context = target.getContext('2d');
+    const context = target.getContext('2d', { willReadFrequently: true });
     context.imageSmoothingQuality = 'high';
     context.drawImage(source, 0, 0, target.width, target.height);
     return {

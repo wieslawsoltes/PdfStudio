@@ -19,7 +19,7 @@ export function imageDataCanvas(image) {
   const canvas = makeCanvas(image.width, image.height);
   const pixels = pixelBytes(image.pixels);
   canvas
-    .getContext('2d')
+    .getContext('2d', { willReadFrequently: true })
     .putImageData(
       new ImageData(
         new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength),
@@ -113,7 +113,7 @@ export function thumbnail(image, width = 130) {
   let out;
   try {
     out = makeCanvas(targetWidth, targetHeight);
-    const ctx = out.getContext('2d');
+    const ctx = out.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(canvas, 0, 0, out.width, out.height);
     const data = ctx.getImageData(0, 0, out.width, out.height);

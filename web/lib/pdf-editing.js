@@ -471,7 +471,10 @@ export class PdfEditingWorkspace {
     const previewFinished = renderSelected ? performance.now() : commitFinished;
     void studio.refreshThumbnails();
     studio.status = warnings.length ? `${label} · ${warnings[0]}` : label;
-    studio.publish();
+    // run() publishes the completed operation immediately in its finally.
+    // Standalone consumers still need publication; a busy operation otherwise
+    // reconciles the same document twice before its promise settles.
+    if (!studio.busy) studio.publish();
     const finished = performance.now();
     this.#lastEditTimings = Object.freeze({
       totalMs: finished - started,
