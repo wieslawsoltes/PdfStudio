@@ -8,6 +8,8 @@ import {
   objectPageGeometry,
   point,
   pdfObjectBounds,
+  pdfObjectHit,
+  pdfObjectClips,
   rect,
   rotationTransform,
   transformRect,
@@ -39,6 +41,14 @@ export const OBJECT_DRAFT = Object.freeze({
   objectFontSize: '12',
   objectMultiSelect: 'false',
   objectKeepAspect: 'false',
+  objectSelectionFilter: 'all',
+  objectSelectionDrag: 'auto',
+  objectMarqueeMode: 'directional',
+  objectSelectThrough: 'true',
+  objectSnap: 'true',
+  objectSnapPage: 'true',
+  objectAlignReference: 'selection',
+  objectDistribution: 'gaps',
   objectListPage: '0',
   objectCropLeft: '0',
   objectCropTop: '0',
@@ -79,13 +89,64 @@ function color(value) {
   return [1, 3, 5].map((offset) => parseInt(value.slice(offset, offset + 2), 16) / 255);
 }
 const target = (object) => ({ id: object.id, fingerprint: object.fingerprint });
+const selectionFilters = new Set(['all', 'text', 'image', 'path', 'form', 'shading']);
+const selectionOptions = {
+  objectSelectionDrag: ['auto', 'marquee', 'pan'],
+  objectMarqueeMode: ['directional', 'intersect', 'contain'],
+  objectSelectThrough: ['true', 'false'],
+  objectSnap: ['true', 'false'],
+  objectSnapPage: ['true', 'false'],
+};
+const sameIds = (a, b) => a.length === b.length && a.every((id, index) => id === b[index]);
+
+// Match authored appearance, not resource/occurrence identity or geometry.
+// Rounding avoids changing a selection merely because f32 PDF metadata crosses
+// the JSON boundary with an insignificant binary representation difference.
+const styleNumber = (value) =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 1e5) / 1e5 : null;
+const styleColor = (value) => (Array.isArray(value) ? value.map(styleNumber) : null);
+function appearanceSignature(object) {
+  return JSON.stringify({
+    kind: object.kind,
+    fill: styleColor(object.fill),
+    stroke: styleColor(object.stroke),
+    strokeWidth: styleNumber(object.stroke_width),
+    opacity: styleNumber(object.opacity ?? 1),
+    paint: object.path?.paint ?? null,
+    fontSize: styleNumber(object.font_size),
+    runs: [
+      ...new Set(
+        (object.text_runs || []).map((run) =>
+          JSON.stringify({
+            font: run.font,
+            size: styleNumber(run.size),
+            color: styleColor(run.color),
+            weight: run.weight,
+            italic: run.italic ?? false,
+            letterSpacing: styleNumber(run.letter_spacing ?? 0),
+            wordSpacing: styleNumber(run.word_spacing ?? 0),
+            baselineShift: styleNumber(run.baseline_shift ?? 0),
+            underline: run.underline ?? false,
+            strike: run.strike ?? false,
+          }),
+        ),
+      ),
+    ].sort(),
+  });
+}
 
 /** Ephemeral selection and clipboard; only committed PDF revisions enter project history. */
 export class PdfObjectWorkspace {
   constructor(editing) {
     this.editing = editing;
     this.items = [];
+    this.rawClips = [];
+    this.clips = [];
+    this.viewGeometryKey = '';
     this.byId = new Map();
+    this.orderById = new Map();
+    this.childrenById = new Map();
+    this.ancestorCache = new Map();
     this.ids = new Set();
     this.binding = '';
     this.revision = '';
@@ -93,6 +154,12 @@ export class PdfObjectWorkspace {
     this.fontName = 'DejaVu Sans';
     this.textDraft = new PdfTextFrameDraft(this);
     this.nodeBinding = '';
+    this.selectionRevision = 0;
+    this.isolationId = null;
+    this.hitStack = [];
+    this.approximateHitIds = new Set();
+    this.selectionPoolCache = null;
+    this.selectionListOrder = new Map();
   }
   get studio() {
     return this.editing.studio;
@@ -109,37 +176,95 @@ export class PdfObjectWorkspace {
       ? `${this.studio.document.id}:${page.id}:${page.pdfSourceId}:${page.pdfPage}`
       : '';
   }
-  inspect(objects, epoch) {
+  inspect(objects, epoch, clips = []) {
     const binding = this.currentBinding();
-    if (binding !== this.binding) this.ids.clear();
+    if (binding !== this.binding) {
+      this.ids.clear();
+      this.isolationId = null;
+    }
     this.binding = binding;
     this.revision = `${binding}:${epoch}`;
     const geometry = this.geometry();
+    this.rawClips = clips;
+    this.clips = pdfObjectClips(clips, geometry);
+    this.viewGeometryKey = JSON.stringify(geometry.pdfToView);
     this.items = objects.map((object) => ({
       ...object,
       viewBounds: pdfObjectBounds(object, geometry),
       viewPath: object.path ? transformPath(object.path, geometry.pdfToView) : null,
+      viewHit: pdfObjectHit(object, geometry),
     }));
     this.byId = new Map(this.items.map((object) => [object.id, object]));
+    this.orderById = new Map(this.items.map((object, index) => [object.id, index]));
+    this.childrenById = new Map();
+    this.ancestorCache.clear();
+    for (const object of this.items) {
+      if (!object.parent_id) continue;
+      const children = this.childrenById.get(object.parent_id) || [];
+      children.push(object.id);
+      this.childrenById.set(object.parent_id, children);
+    }
+    if (this.isolationId && this.byId.get(this.isolationId)?.kind !== 'form')
+      this.isolationId = null;
+    this.hitStack = [];
+    this.approximateHitIds.clear();
+    this.selectionPoolCache = null;
+    this.selectionRevision++;
     this.ids = new Set(
       this.items.filter((object) => this.ids.has(object.id)).map((object) => object.id),
     );
     this.updateDraft();
   }
+  refreshProjection() {
+    const geometry = this.geometry(),
+      key = JSON.stringify(geometry.pdfToView);
+    if (key === this.viewGeometryKey) return;
+    this.viewGeometryKey = key;
+    this.clips = pdfObjectClips(this.rawClips, geometry);
+    this.items = this.items.map((object) => ({
+      ...object,
+      viewBounds: pdfObjectBounds(object, geometry),
+      viewPath: object.path ? transformPath(object.path, geometry.pdfToView) : null,
+      viewHit: pdfObjectHit(object, geometry),
+    }));
+    this.byId = new Map(this.items.map((object) => [object.id, object]));
+    this.selectionPoolCache = null;
+    this.hitStack = [];
+    this.approximateHitIds.clear();
+    this.selectionRevision++;
+  }
   selected() {
-    return this.items.filter((object) => this.ids.has(object.id));
+    return [...this.ids]
+      .map((id) => this.byId.get(id))
+      .filter(Boolean)
+      .sort((a, b) => this.orderById.get(a.id) - this.orderById.get(b.id));
   }
   snapshot(loaded) {
     const active = loaded && this.binding === this.currentBinding();
+    if (active) this.refreshProjection();
     const canPaste =
       !!this.clipboard?.bytes?.length &&
       !!this.studio.page?.pdfSourceId &&
       !isEdited(this.studio.page);
     return {
       objects: active ? this.items : [],
+      objectClips: active ? this.clips : [],
+      objectViewGeometryKey: active ? this.viewGeometryKey : '',
       selectedObjectIds: active ? [...this.ids] : [],
       objectSelectionBounds: active ? unionBounds(this.selected()) : null,
       objectRevision: active ? this.revision : '',
+      objectSelectionRevision: this.selectionRevision,
+      objectIsolationId: active ? this.isolationId : null,
+      objectIsolationDepth:
+        active && this.isolationId ? this.ancestors(this.isolationId).length + 1 : 0,
+      objectHitStackIds: active ? this.hitStack : [],
+      objectHitApproximateIds: active
+        ? this.hitStack.filter((id) => this.approximateHitIds.has(id))
+        : [],
+      objectHitApproximate: active && [...this.ids].some((id) => this.approximateHitIds.has(id)),
+      objectHitStackIndex: active ? this.hitStack.findIndex((id) => this.ids.has(id)) : -1,
+      objectSelectableCount: active ? this.selectionPool().length : 0,
+      objectKeyId: active ? [...this.ids].at(-1) || null : null,
       objectMode: this.studio.tool === 'pdf-object',
       canPaste: active && canPaste,
       clipboardPage: this.clipboard?.page ?? null,
@@ -175,7 +300,7 @@ export class PdfObjectWorkspace {
       );
     return objects;
   }
-  select(ids, { preserveDraft = false } = {}) {
+  select(ids, { preserveDraft = false, preserveStack = false } = {}) {
     const selected = new Set(),
       blockedAncestors = new Set();
     // The most recent selection wins when a Form and its descendant overlap.
@@ -187,7 +312,13 @@ export class PdfObjectWorkspace {
       selected.add(id);
       ancestors.forEach((parent) => blockedAncestors.add(parent));
     }
-    this.ids = new Set(ids.filter((id) => selected.has(id)));
+    const next = [...new Set(ids.filter((id) => selected.has(id)))];
+    if (!sameIds([...this.ids], next)) this.selectionRevision++;
+    this.ids = new Set(next);
+    if (!preserveStack) {
+      this.hitStack = [];
+      this.approximateHitIds.clear();
+    }
     if (this.ids.size !== 1 || !this.selected()[0]?.capabilities?.edit_path)
       this.draft.objectPathMode = 'object';
     if (!preserveDraft) this.updateDraft();
@@ -195,13 +326,181 @@ export class PdfObjectWorkspace {
     this.studio.publish();
   }
   ancestors(descendant) {
+    const cached = this.ancestorCache.get(descendant);
+    if (cached) return cached;
     const visited = new Set();
     let parent = this.byId.get(descendant)?.parent_id;
     while (parent && !visited.has(parent)) {
       visited.add(parent);
       parent = this.byId.get(parent)?.parent_id;
     }
-    return [...visited];
+    const result = [...visited];
+    this.ancestorCache.set(descendant, result);
+    return result;
+  }
+  selectable(object, { filter = true, visible = true } = {}) {
+    if (!object || (visible && object.visible === false)) return false;
+    if (this.isolationId && !this.ancestors(object.id).includes(this.isolationId)) return false;
+    const kind = this.draft.objectSelectionFilter || 'all';
+    return !filter || kind === 'all' || object.kind === kind;
+  }
+  selectionPool() {
+    if (!this.selectionPoolCache) {
+      this.selectionPoolCache = [];
+      this.selectionListOrder = new Map();
+      for (const object of this.items) {
+        if (!this.selectable(object, { visible: false })) continue;
+        this.selectionListOrder.set(object.id, this.selectionListOrder.size);
+        if (object.visible !== false) this.selectionPoolCache.push(object);
+      }
+    }
+    return this.selectionPoolCache;
+  }
+  selectionRoots(ids) {
+    const set = new Set(ids);
+    return ids.filter((id) => !this.ancestors(id).some((parent) => set.has(parent)));
+  }
+  guardSelection(command, { required = false } = {}) {
+    if (
+      !this.editing.loaded() ||
+      this.currentBinding() !== this.binding ||
+      ((required || command.sourceId !== undefined) &&
+        command.sourceId !== this.studio.page?.pdfSourceId) ||
+      ((required || command.pageIndex !== undefined) &&
+        command.pageIndex !== this.studio.page?.pdfPage) ||
+      ((required || command.objectRevision !== undefined) &&
+        command.objectRevision !== this.revision) ||
+      ((required || command.selectionRevision !== undefined) &&
+        command.selectionRevision !== this.selectionRevision)
+    )
+      throw new Error('The object selection context changed. Select the objects again.');
+  }
+  selectionMode() {
+    this.studio.tool = 'pdf-object';
+    this.studio.compare = false;
+  }
+  selectMany(command) {
+    this.guardSelection(command, { required: true });
+    if (command.limitReached === true)
+      throw new Error(
+        'Precision selection reached its geometry limit. Narrow the selection box, choose an object type, or select objects from the list.',
+      );
+    if (
+      !Array.isArray(command.ids) ||
+      command.ids.length > this.items.length ||
+      new Set(command.ids).size !== command.ids.length ||
+      command.ids.some((id) => typeof id !== 'string' || !this.selectable(this.byId.get(id)))
+    )
+      throw new Error('The selection contains an unavailable or filtered object.');
+    const mode = command.mode || 'replace';
+    if (!['replace', 'add', 'toggle', 'subtract', 'intersect'].includes(mode))
+      throw new Error('Unknown object selection operation.');
+    const incoming = this.selectionRoots(command.ids),
+      current = [...this.ids];
+    const relatedTo = (ids) => {
+      const selected = new Set(ids),
+        ancestors = new Set();
+      for (const id of ids) for (const parent of this.ancestors(id)) ancestors.add(parent);
+      return (id) =>
+        selected.has(id) ||
+        ancestors.has(id) ||
+        this.ancestors(id).some((parent) => selected.has(parent));
+    };
+    const inIncoming = relatedTo(incoming),
+      inCurrent = relatedTo(current);
+    let next;
+    if (mode === 'replace') next = incoming;
+    else if (mode === 'add') next = [...current, ...incoming];
+    else if (mode === 'subtract') next = current.filter((id) => !inIncoming(id));
+    else if (mode === 'intersect') next = current.filter(inIncoming);
+    else {
+      next = current.filter((id) => !inIncoming(id));
+      next.push(...incoming.filter((id) => !inCurrent(id)));
+    }
+    this.selectionMode();
+    this.select(next);
+  }
+  selectionOption(key, value) {
+    const normalized = String(value);
+    if (!selectionOptions[key]?.includes(normalized)) throw new Error('Unknown selection option.');
+    if (this.draft[key] === normalized) return;
+    this.draft[key] = normalized;
+    this.selectionRevision++;
+    this.hitStack = [];
+    this.approximateHitIds.clear();
+    this.studio.publish();
+  }
+  filterSelection(value) {
+    if (!selectionFilters.has(value)) throw new Error('Unknown object selection filter.');
+    if (this.draft.objectSelectionFilter === value) return;
+    this.draft.objectSelectionFilter = value;
+    this.selectionPoolCache = null;
+    this.selectionRevision++;
+    this.select(
+      [...this.ids].filter((id) => this.selectable(this.byId.get(id), { visible: false })),
+    );
+  }
+  selectSimilar(mode) {
+    if (!['kind', 'style'].includes(mode)) throw new Error('Unknown similarity rule.');
+    const sources = this.selected();
+    if (!sources.length) throw new Error('Select an object to use as the similarity reference.');
+    const signature = mode === 'kind' ? (object) => object.kind : appearanceSignature;
+    const matches = new Set(sources.map(signature));
+    this.selectionMode();
+    this.select(
+      this.selectionRoots(
+        this.selectionPool()
+          .filter((object) => matches.has(signature(object)))
+          .map((object) => object.id),
+      ),
+    );
+  }
+  cycleSelection(command) {
+    this.guardSelection(command);
+    const direction = command.direction ?? 1;
+    if (direction !== 1 && direction !== -1) throw new Error('Choose the next or previous object.');
+    const stack = this.hitStack.filter((id) => this.selectable(this.byId.get(id)));
+    if (!stack.length) throw new Error('Click a group of overlapping objects first.');
+    const current = stack.findIndex((id) => this.ids.has(id));
+    const index =
+      current < 0
+        ? direction > 0
+          ? 0
+          : stack.length - 1
+        : (current + direction + stack.length) % stack.length;
+    this.hitStack = stack;
+    this.selectionMode();
+    this.select([stack[index]], { preserveStack: true });
+  }
+  isolate(command) {
+    this.guardSelection(command);
+    const selected = this.selected();
+    const object =
+      command.id !== undefined
+        ? this.byId.get(command.id)
+        : selected.length === 1
+          ? selected[0]
+          : null;
+    const id = object?.kind === 'form' ? object.id : object?.parent_id;
+    if (!id || !this.selectable(this.byId.get(id), { filter: false }) || !this.childrenById.has(id))
+      throw new Error('Select a group or one of its objects to edit inside it.');
+    this.isolationId = id;
+    this.selectionPoolCache = null;
+    this.selectionRevision++;
+    this.selectionMode();
+    this.select([]);
+  }
+  exitIsolation(command) {
+    this.guardSelection(command);
+    if (!this.isolationId) return;
+    const exited = this.isolationId;
+    this.isolationId = command.all
+      ? null
+      : this.ancestors(exited).find((id) => this.byId.get(id)?.kind === 'form') || null;
+    this.selectionPoolCache = null;
+    this.selectionRevision++;
+    this.selectionMode();
+    this.select(this.selectable(this.byId.get(exited)) ? [exited] : []);
   }
   updateDraft() {
     const objects = this.selected(),
@@ -217,9 +516,8 @@ export class PdfObjectWorkspace {
       bounds[3] * geometry.height,
     ].map(format);
     d.objectRotation = '0';
-    d.objectListPage = String(
-      Math.floor(this.items.findIndex((object) => object.id === objects[0].id) / 128),
-    );
+    this.selectionPool();
+    d.objectListPage = String(Math.floor((this.selectionListOrder.get(objects[0].id) || 0) / 128));
     if (objects.length === 1) {
       const object = objects[0];
       d.objectText = object.text || '';
@@ -257,6 +555,8 @@ export class PdfObjectWorkspace {
       command.sourceId !== this.studio.page.pdfSourceId ||
       command.pageIndex !== this.studio.page.pdfPage ||
       command.objectRevision !== this.revision ||
+      (command.selectionRevision !== undefined &&
+        command.selectionRevision !== this.selectionRevision) ||
       !Array.isArray(command.ids) ||
       command.ids.length !== this.ids.size ||
       command.ids.some((id) => !this.ids.has(id)) ||
@@ -298,8 +598,33 @@ export class PdfObjectWorkspace {
     );
   }
   async commitCommands(commands, label) {
+    const key = [...this.ids].at(-1);
+    const preserveKey = commands.every(
+      (command) =>
+        command.type === 'edit_objects' &&
+        ['transform', 'transform_each', 'style'].includes(command.edit.type),
+    );
+    // The engine gives edited occurrences fresh marker IDs and returns them in
+    // paint order. For geometry/appearance-only edits, that order is unchanged.
+    const keyCommand = preserveKey
+      ? commands.findIndex((command) => command.targets.some((target) => target.id === key))
+      : -1;
+    const keyIndex =
+      keyCommand < 0
+        ? -1
+        : [...commands[keyCommand].targets]
+            .sort((a, b) => this.orderById.get(a.id) - this.orderById.get(b.id))
+            .findIndex((target) => target.id === key);
     const result = await this.editing.apply(commands, label);
-    const ids = (result.outcomes || []).flatMap((outcome) => outcome.object_ids || []);
+    let ids = (result.outcomes || []).flatMap((outcome) => outcome.object_ids || []);
+    const outcomeIds = result.outcomes?.[keyCommand]?.object_ids;
+    const nextKey =
+      preserveKey && ids.includes(key)
+        ? key
+        : keyIndex >= 0 && outcomeIds?.length === commands[keyCommand].targets.length
+          ? outcomeIds[keyIndex]
+          : null;
+    if (nextKey) ids = [...ids.filter((id) => id !== nextKey), nextKey];
     this.select(ids);
     return result;
   }
@@ -416,10 +741,20 @@ export class PdfObjectWorkspace {
     this.studio.publish();
     return result;
   }
-  async align(alignment) {
+  async align(alignment, reference = this.draft.objectAlignReference || 'selection') {
     const objects = this.requireSelection('transform'),
-      bounds = unionBounds(objects);
-    if (objects.length < 2) throw new Error('Select at least two objects to align.');
+      key = this.byId.get([...this.ids].at(-1));
+    if (!['selection', 'page', 'key'].includes(reference))
+      throw new Error('Unknown alignment reference.');
+    if (reference !== 'page' && objects.length < 2)
+      throw new Error('Select at least two objects to align.');
+    const bounds =
+      reference === 'page'
+        ? [0, 0, 1, 1]
+        : reference === 'key'
+          ? key?.viewBounds
+          : unionBounds(objects);
+    if (!bounds) throw new Error('The alignment reference has no measurable bounds.');
     const valid = ['left', 'center', 'right', 'top', 'middle', 'bottom'];
     if (!valid.includes(alignment)) throw new Error('Unknown object alignment.');
     const geometry = this.geometry();
@@ -446,25 +781,37 @@ export class PdfObjectWorkspace {
     });
     return this.commit({ type: 'transform_each', transforms }, 'Align PDF objects', objects);
   }
-  async distribute(axis) {
+  async distribute(axis, spacing = this.draft.objectDistribution || 'gaps') {
     const objects = this.requireSelection('transform');
     if (objects.length < 3) throw new Error('Select at least three objects to distribute.');
     if (!['horizontal', 'vertical', 'x', 'y'].includes(axis))
       throw new Error('Unknown distribution axis.');
+    if (!['gaps', 'centers'].includes(spacing))
+      throw new Error('Unknown object distribution rule.');
     const dimension = axis === 'vertical' || axis === 'y' ? 1 : 0;
     if (objects.some((object) => !object.viewBounds))
       throw new Error('An object has no measurable bounds.');
-    objects.sort((a, b) => a.viewBounds[dimension] - b.viewBounds[dimension]);
+    const position = (object) =>
+      object.viewBounds[dimension] +
+      (spacing === 'centers' ? object.viewBounds[dimension + 2] / 2 : 0);
+    objects.sort(
+      (a, b) => position(a) - position(b) || this.orderById.get(a.id) - this.orderById.get(b.id),
+    );
     const first = objects[0].viewBounds,
       last = objects.at(-1).viewBounds;
     const occupied = objects.reduce((sum, object) => sum + object.viewBounds[dimension + 2], 0);
     const gap =
       (last[dimension] + last[dimension + 2] - first[dimension] - occupied) / (objects.length - 1);
     let cursor = first[dimension];
+    const firstCenter = first[dimension] + first[dimension + 2] / 2,
+      centerStep = (last[dimension] + last[dimension + 2] / 2 - firstCenter) / (objects.length - 1);
     const geometry = this.geometry();
-    const transforms = objects.map((object) => {
+    const transforms = objects.map((object, index) => {
       const b = object.viewBounds,
-        delta = cursor - b[dimension];
+        delta =
+          spacing === 'centers'
+            ? firstCenter + centerStep * index - position(object)
+            : cursor - b[dimension];
       cursor += b[dimension + 2] + gap;
       return {
         id: object.id,
@@ -486,12 +833,43 @@ export class PdfObjectWorkspace {
         this.studio.publish();
         return;
       case 'pdf-object-select': {
-        if (command.objectRevision && command.objectRevision !== this.revision)
-          throw new Error('The PDF objects changed. Select the object again.');
-        if (!this.items.some((object) => object.id === command.id))
+        this.guardSelection(command);
+        if (!this.selectable(this.byId.get(command.id), { visible: command.allowHidden !== true }))
           throw new Error('The PDF object is no longer available.');
-        this.studio.tool = 'pdf-object';
-        this.studio.compare = false;
+        if (
+          (command.approximate !== undefined && typeof command.approximate !== 'boolean') ||
+          (command.approximateCandidates !== undefined && command.candidates === undefined)
+        )
+          throw new Error('The overlap selection is no longer available.');
+        if (command.candidates !== undefined) {
+          if (
+            !Array.isArray(command.candidates) ||
+            command.candidates.length > 256 ||
+            new Set(command.candidates).size !== command.candidates.length ||
+            command.candidates.some(
+              (id) => typeof id !== 'string' || !this.selectable(this.byId.get(id)),
+            ) ||
+            !command.candidates.includes(command.id)
+          )
+            throw new Error('The overlap selection is no longer available.');
+          if (
+            command.approximateCandidates !== undefined &&
+            (!Array.isArray(command.approximateCandidates) ||
+              new Set(command.approximateCandidates).size !==
+                command.approximateCandidates.length ||
+              command.approximateCandidates.some((id) => !command.candidates.includes(id)))
+          )
+            throw new Error('The overlap selection is no longer available.');
+          const approximate = new Set(
+            command.approximateCandidates ||
+              (sameIds(this.hitStack, command.candidates) ? this.approximateHitIds : []),
+          );
+          if (command.approximate === true) approximate.add(command.id);
+          else if (command.approximate === false) approximate.delete(command.id);
+          this.hitStack = [...command.candidates];
+          this.approximateHitIds = approximate;
+        }
+        this.selectionMode();
         if (command.preserveSelection && this.ids.has(command.id)) {
           this.studio.publish();
           return;
@@ -499,21 +877,72 @@ export class PdfObjectWorkspace {
         const ids = command.additive || command.extend ? new Set(this.ids) : new Set();
         if ((command.additive || command.extend) && ids.has(command.id)) ids.delete(command.id);
         else ids.add(command.id);
-        this.select([...ids]);
+        this.select([...ids], { preserveStack: command.candidates !== undefined });
+        return;
+      }
+      case 'pdf-object-select-many':
+        return this.selectMany(command);
+      case 'pdf-object-selection-filter':
+        return this.filterSelection(command.value);
+      case 'pdf-object-selection-options':
+        return this.selectionOption(command.key, command.value);
+      case 'pdf-object-cycle':
+        return this.cycleSelection(command);
+      case 'pdf-object-isolate':
+        return this.isolate(command);
+      case 'pdf-object-exit-isolation':
+        return this.exitIsolation(command);
+      case 'pdf-object-select-parent': {
+        this.guardSelection(command);
+        const selected = this.selected();
+        const parent = selected.length === 1 ? this.byId.get(selected[0].parent_id) : null;
+        if (!this.selectable(parent))
+          throw new Error('The selected object has no selectable parent in this scope.');
+        this.selectionMode();
+        this.select([parent.id]);
+        return;
+      }
+      case 'pdf-object-select-children': {
+        this.guardSelection(command);
+        const selected = this.selected();
+        if (selected.length !== 1 || selected[0].kind !== 'form')
+          throw new Error('Select one group to select its contents.');
+        const descendants = this.selectionPool().filter((object) =>
+          this.ancestors(object.id).includes(selected[0].id),
+        );
+        this.selectionMode();
+        this.select(this.selectionRoots(descendants.map((object) => object.id)));
+        return;
+      }
+      case 'pdf-object-select-similar':
+        this.guardSelection(command);
+        return this.selectSimilar(command.mode || 'kind');
+      case 'pdf-object-select-invert': {
+        this.guardSelection(command);
+        // Treat selected groups as complete units. Selecting the complement
+        // never simultaneously selects one of their descendants or ancestors.
+        const selected = new Set(this.ids),
+          ancestors = new Set();
+        for (const id of selected) for (const parent of this.ancestors(id)) ancestors.add(parent);
+        this.selectionMode();
+        this.select(
+          this.selectionRoots(
+            this.selectionPool()
+              .filter(
+                (object) =>
+                  !selected.has(object.id) &&
+                  !ancestors.has(object.id) &&
+                  !this.ancestors(object.id).some((id) => selected.has(id)),
+              )
+              .map((object) => object.id),
+          ),
+        );
         return;
       }
       case 'pdf-object-select-all': {
-        this.studio.tool = 'pdf-object';
-        this.studio.compare = false;
-        const eligible = this.items.filter((object) => object.capabilities?.transform);
-        const eligibleIds = new Set(eligible.map((object) => object.id));
-        this.select(
-          eligible
-            .filter(
-              (object) => !this.ancestors(object.id).some((parent) => eligibleIds.has(parent)),
-            )
-            .map((object) => object.id),
-        );
+        this.guardSelection(command);
+        this.selectionMode();
+        this.select(this.selectionRoots(this.selectionPool().map((object) => object.id)));
         return;
       }
       case 'pdf-object-clear':
@@ -660,9 +1089,9 @@ export class PdfObjectWorkspace {
           throw new Error('Unknown object stacking position.');
         return this.commit({ type: 'arrange', position: command.position }, 'Arrange PDF objects');
       case 'pdf-object-align':
-        return this.align(command.alignment);
+        return this.align(command.alignment, command.reference);
       case 'pdf-object-distribute':
-        return this.distribute(command.axis);
+        return this.distribute(command.axis, command.spacing);
       case 'pdf-object-style': {
         const style = { type: 'style' },
           mode = command.target || 'all';

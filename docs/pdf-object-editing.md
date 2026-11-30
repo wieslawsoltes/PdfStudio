@@ -23,11 +23,11 @@ groups of 128 so a complex page does not create an unbounded control tree.
 
 | Section | Operations |
 | --- | --- |
-| Selection | Select, extend/clear selection, select all, duplicate, delete |
+| Selection | Precise painted hits, hover, overlap cycling, filters, directional marquee algebra, similarity, inversion, group isolation, select all, duplicate, delete |
 | Position and size | Displayed X/Y/width/height, aspect lock, direct resize, quarter-turn and arbitrary rotation, horizontal/vertical flip |
 | Text and paragraph | Explicit rich text frames, styled runs, wrapping, alignment, leading, paragraph spacing, bidirectional text, font registration and reuse |
 | Appearance | Vector fill, stroke, stroke width; supported text/path opacity |
-| Arrange and align | Front/back/one step, six edge/center alignments, equal-gap horizontal/vertical distribution |
+| Arrange and align | Front/back/one step; align to selection/page/key object; equal-gap or equal-center distribution; indexed move guides |
 | Groups | Group selected paints into a Form; ungroup eligible Form occurrences while retaining child resources |
 | Vector nodes | Move anchors and Bézier handles, insert a midpoint, delete a node, convert a line to/from a cubic segment |
 | Crop object | Four inset values creating a PDF clipping path |
@@ -46,6 +46,8 @@ Positions and sizes in the drawer are **points measured from the displayed
 page's top-left corner**. The host maps them through CropBox, intrinsic Rotate,
 UserUnit, and the project's quarter-turn rotation. The reusable Rust API instead
 uses unrotated default PDF user space. Do not pass viewport pixels to that API.
+
+For precise hit geometry, overlap and marquee shortcuts, smart guides, snapshot transport, and an explicit Acrobat comparison, see [precision object selection](pdf-object-selection.md).
 
 ## Content and resource preservation
 

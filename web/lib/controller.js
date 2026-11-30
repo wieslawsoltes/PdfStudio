@@ -55,6 +55,7 @@ import { PagePreviewScheduler } from './page-previews.js';
 import { ActivePreviewScheduler, activePreviewResolution } from './active-preview.js';
 import { ProjectLibrary } from './project-library.js';
 import { DocumentToolsWorkspace } from './document-tools.js';
+import { UiStateTransport } from './ui-state-transport.js';
 
 export class StudioController {
   constructor(runtime, { storageConfig = globalThis.pdfStudioStorageConfig || {} } = {}) {
@@ -278,7 +279,7 @@ export class StudioController {
     queueMicrotask(() => {
       this.publishPending = false;
       try {
-        this.runtime.studioSetState(JSON.stringify(this.snapshot()));
+        (this.uiStateTransport ||= new UiStateTransport()).send(this.snapshot(), this.runtime);
       } catch (error) {
         console.error('View state update failed', error);
       }

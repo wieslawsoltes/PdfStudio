@@ -406,6 +406,17 @@ impl PdfEditor {
             &self.fonts.cmaps,
         )
     }
+
+    /// Inspect an editing page with bounded precise-picking geometry and a
+    /// shared clipping graph. This does not decode image pixels or rasterize.
+    pub fn object_scene(&self, page: usize) -> Result<ObjectScene> {
+        objects::inspect_scene(
+            &self.document,
+            self.page_id(page)?,
+            self.options.max_stream_bytes,
+            &self.fonts.cmaps,
+        )
+    }
     pub fn register_font(&mut self, name: &str, bytes: &[u8]) -> Result<()> {
         self.fonts.register(name, bytes)
     }

@@ -1865,6 +1865,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pdf-studio-selection"
+version = "0.1.0"
+
+[[package]]
 name = "pdf-studio-signing"
 version = "0.1.0"
 dependencies = [
@@ -1910,6 +1914,7 @@ dependencies = [
  "ferroui-controls",
  "ferroui-view",
  "ferroui-wizard",
+ "pdf-studio-selection",
  "pdf-studio-storage",
  "serde",
  "serde_json",

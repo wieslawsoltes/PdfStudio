@@ -11,7 +11,12 @@ const ui = new Map(
   await Promise.all(
     (await readdir(new URL(uiDirectory, root)))
       .filter((name) => name.endsWith('.rs') && !name.startsWith('guidance'))
-      .map(async (name) => [name, await read(uiDirectory + name)]),
+      .map(async (name) => [
+        name,
+        // Test fixtures may contain PDF operators such as {type:"move"}; they
+        // are data, not commands emitted by the production native view.
+        (await read(uiDirectory + name)).replace(/\n#\[cfg\(test\)\]\s*\nmod tests\b[\s\S]*$/, ''),
+      ]),
   ),
 );
 const actions = catalog.flatMap((feature) =>

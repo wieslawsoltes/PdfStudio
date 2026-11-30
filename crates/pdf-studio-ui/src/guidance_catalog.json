@@ -387,15 +387,16 @@
     "requires": "pdf",
     "primary": "pdf-object-geometry",
     "anchor": "pdf-object-list-section",
-    "summary": "Select and transform original text, paths, groups and images.",
-    "prepare": "Choose Select objects, then select an object on the page or in the object list. Available actions depend on the selected objects' capabilities. Select several objects for alignment, distribution or grouping.",
-    "perform": "Use Geometry for position and dimensions, Arrange for stacking and alignment, Style for paint and opacity, and the clipboard actions to move or duplicate objects. Path editing exposes nodes and their handles.",
-    "review": "Check transformed bounds, clipping, stacking and text appearance. Make sure a group or layer change affects the intended objects; Undo restores the previous state.",
+    "summary": "Pick painted PDF content precisely, navigate overlapping objects and groups, and edit original content with guided selection and alignment.",
+    "prepare": "Choose Select objects. Hover to preview the painted target; Alt-click cycles overlapping targets, and Shift+Alt-click cycles backwards. Use Selection tools to filter by object type, choose individual group contents, enter group isolation, or choose marquee and pan behavior.",
+    "perform": "Drag empty page space to select objects: left-to-right contains whole objects, right-to-left crosses painted content. Shift adds, Ctrl/Command toggles, Alt subtracts, and Shift+Ctrl/Command intersects. Geometry previews locally until release. Arrange supports selection, page or key-object alignment, equal gaps and evenly spaced centers. Smart guides snap edges and centers; hold Alt while dragging to bypass snapping.",
+    "review": "Check clipping, stacking and text appearance. Escape cancels an active drag without editing; it then clears selection, and exits isolation when the selection is empty. Approximate text metrics and image masks are identified separately from exact paths. Undo restores committed PDF edits; selection and help do not create document history.",
     "aliases": [
       "pdf-object-align-bottom",
       "pdf-object-align-center",
       "pdf-object-align-left",
       "pdf-object-align-middle",
+      "pdf-object-align-reference",
       "pdf-object-align-right",
       "pdf-object-align-top",
       "pdf-object-arrange-section",
@@ -407,10 +408,14 @@
       "pdf-object-crop",
       "pdf-object-crop-section",
       "pdf-object-cut",
+      "pdf-object-cycle-next",
+      "pdf-object-cycle-previous",
       "pdf-object-delete",
       "pdf-object-distribute-horizontal",
       "pdf-object-distribute-vertical",
+      "pdf-object-distribution",
       "pdf-object-duplicate",
+      "pdf-object-exit-isolation",
       "pdf-object-fill",
       "pdf-object-flip-horizontal",
       "pdf-object-flip-vertical",
@@ -420,10 +425,13 @@
       "pdf-object-geometry",
       "pdf-object-geometry-section",
       "pdf-object-group",
+      "pdf-object-hit-stack",
+      "pdf-object-isolate",
       "pdf-object-list",
       "pdf-object-list-next",
       "pdf-object-list-previous",
       "pdf-object-list-section",
+      "pdf-object-marquee-mode",
       "pdf-object-mode",
       "pdf-object-node-curve",
       "pdf-object-node-delete",
@@ -447,6 +455,17 @@
       "pdf-object-rotate-left",
       "pdf-object-rotate-right",
       "pdf-object-select-all",
+      "pdf-object-select-children",
+      "pdf-object-select-invert",
+      "pdf-object-select-parent",
+      "pdf-object-select-similar-kind",
+      "pdf-object-select-similar-style",
+      "pdf-object-select-through",
+      "pdf-object-selection-drag",
+      "pdf-object-selection-filter",
+      "pdf-object-selection-section",
+      "pdf-object-snap",
+      "pdf-object-snap-page",
       "pdf-object-stroke",
       "pdf-object-style-section",
       "pdf-object-text",
@@ -465,7 +484,8 @@
         "id": "pdf-object-align",
         "title": "Align PDF objects",
         "command": "pdf-object-align",
-        "anchor": "pdf-object-align-left"
+        "anchor": "pdf-object-align-left",
+        "instruction": "Select one or more objects and choose the alignment reference: selection bounds, page, or key object (the last selected object). Choose an edge or center alignment. The key object stays fixed; all transforms commit as one undoable edit."
       },
       {
         "id": "pdf-object-style",
@@ -531,7 +551,8 @@
         "id": "pdf-object-distribute",
         "title": "Distribute PDF objects evenly",
         "command": "pdf-object-distribute",
-        "anchor": "pdf-object-distribute-horizontal"
+        "anchor": "pdf-object-distribute-horizontal",
+        "instruction": "Select at least three objects. Choose equal gaps or evenly spaced centers, then choose horizontal or vertical distribution. The outer objects remain anchored and all transforms commit together."
       },
       {
         "id": "pdf-object-duplicate",
@@ -661,6 +682,76 @@
         "command": "pdf-object-node-nudge",
         "anchor": "document-canvas",
         "instruction": "Select an editable path, enable path editing and select its node or handle on the canvas. Press an Arrow key to move that node by one point, or hold Shift for ten points. The guide waits for a successful node edit, not selecting the path."
+      },
+      {
+        "id": "pdf-object-select-many",
+        "title": "Select objects with a marquee",
+        "command": "pdf-object-select-many",
+        "anchor": "pdf-object-selection-drag",
+        "instruction": "Choose Marquee, or drag empty space in Automatic mode. Drag left to right to include complete painted objects, or right to left to cross them. Release to apply. Shift adds, Ctrl/Command toggles, Alt subtracts, and Shift+Ctrl/Command keeps the intersection. Escape cancels the draft selection."
+      },
+      {
+        "id": "pdf-object-selection-filter",
+        "title": "Filter object selection",
+        "command": "pdf-object-selection-filter",
+        "anchor": "pdf-object-selection-filter",
+        "instruction": "Choose Text, Images, Paths, Groups or Shadings in Selection tools. Canvas picking and marquee selection use this filter before resolving overlaps. Choose All objects to restore the complete scope."
+      },
+      {
+        "id": "pdf-object-selection-options",
+        "title": "Configure selection and smart guides",
+        "command": "pdf-object-selection-options",
+        "anchor": "pdf-object-selection-drag",
+        "instruction": "Choose automatic dragging, an explicit marquee, or panning. Choose inside, crossing or directional marquee behavior. Enable individual objects inside groups to select leaf content, or disable it to select complete groups. Enable smart alignment and page guides as needed."
+      },
+      {
+        "id": "pdf-object-cycle",
+        "title": "Cycle overlapping objects",
+        "command": "pdf-object-cycle",
+        "anchor": "pdf-object-cycle-next",
+        "instruction": "Click painted content to record the overlap stack. Alt-click selects the next candidate, Shift+Alt-click selects the previous candidate. Previous and Next overlap buttons, the overlap list, and Alt+Page Up/Page Down provide the same navigation."
+      },
+      {
+        "id": "pdf-object-isolate",
+        "title": "Isolate a PDF group",
+        "command": "pdf-object-isolate",
+        "anchor": "pdf-object-isolate",
+        "instruction": "Select one group, then choose Isolate group, press Enter, or double-click it. Picking and marquee selection stay within its descendants. Nested groups can be isolated in turn."
+      },
+      {
+        "id": "pdf-object-exit-isolation",
+        "title": "Leave group isolation",
+        "command": "pdf-object-exit-isolation",
+        "anchor": "pdf-object-exit-isolation",
+        "instruction": "Choose Exit isolation to return to the parent scope. Escape clears a selection first; pressing Escape with an empty selection leaves the current isolation scope."
+      },
+      {
+        "id": "pdf-object-select-parent",
+        "title": "Select the parent group",
+        "command": "pdf-object-select-parent",
+        "anchor": "pdf-object-select-parent",
+        "instruction": "Select one nested object, then choose Select parent or press Alt+Up. The parent must match the current type filter and remain inside the current isolation scope."
+      },
+      {
+        "id": "pdf-object-select-children",
+        "title": "Select group contents",
+        "command": "pdf-object-select-children",
+        "anchor": "pdf-object-select-children",
+        "instruction": "Select one group and choose Select contents or press Alt+Down. The selection becomes its available direct selection roots; group and descendant transforms are never applied twice."
+      },
+      {
+        "id": "pdf-object-select-similar",
+        "title": "Select similar PDF objects",
+        "command": "pdf-object-select-similar",
+        "anchor": "pdf-object-select-similar-kind",
+        "instruction": "Select an object, then choose Same type or Same style. The operation searches the current page and isolation scope, respects the current filter, and normalizes group relationships."
+      },
+      {
+        "id": "pdf-object-select-invert",
+        "title": "Invert the object selection",
+        "command": "pdf-object-select-invert",
+        "anchor": "pdf-object-select-invert",
+        "instruction": "Choose Invert selection to select the remaining objects in the current page and isolation scope. Ancestors and descendants of selected groups are handled as complete units."
       }
     ]
   },

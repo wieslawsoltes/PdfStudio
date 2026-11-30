@@ -461,7 +461,8 @@ async function handleMessage({ data }) {
         }
         let runs = [],
           images = [],
-          objects = [];
+          objects = [],
+          objectClips = [];
         if (Number.isInteger(data.page) && data.page < info.pages.length) {
           try {
             runs = pdfSessions.json(entry, `runs:${data.page}`, () => editor.textRuns(data.page));
@@ -474,9 +475,17 @@ async function handleMessage({ data }) {
             info.warnings.push(`Image inspection: ${error.message || error}`);
           }
           try {
-            objects = pdfSessions.json(entry, `objects:${data.page}`, () =>
-              editor.objects(data.page),
-            );
+            if (typeof editor.objectScene === 'function') {
+              const scene = pdfSessions.json(entry, `object-scene:${data.page}`, () =>
+                editor.objectScene(data.page),
+              );
+              objects = scene.objects;
+              objectClips = scene.clips;
+            } else {
+              objects = pdfSessions.json(entry, `objects:${data.page}`, () =>
+                editor.objects(data.page),
+              );
+            }
           } catch (error) {
             info.warnings.push(`Object inspection: ${error.message || error}`);
           }
@@ -491,6 +500,7 @@ async function handleMessage({ data }) {
                 runs,
                 images,
                 objects,
+                objectClips,
                 fonts,
                 outcomes,
                 bytes,
@@ -507,7 +517,8 @@ async function handleMessage({ data }) {
             },
             [bytes.buffer],
           );
-        } else self.postMessage({ id, result: { info, runs, images, objects, fonts } });
+        } else
+          self.postMessage({ id, result: { info, runs, images, objects, objectClips, fonts } });
         succeeded = true;
       } finally {
         pdfSessions.release(lease, succeeded);

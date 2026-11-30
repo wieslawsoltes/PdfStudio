@@ -139,6 +139,60 @@ export function pdfObjectBounds(object, geometry) {
   ]);
 }
 
+/** Project paint metadata without flattening curves or decoding image pixels.
+ * Path strokes retain their local metric and affine CTM: scaling a line width
+ * by one scalar cannot represent a sheared or nonuniformly scaled PDF stroke.
+ */
+export function pdfObjectHit(object, geometry) {
+  const hit = object.hit;
+  if (!hit) return null;
+  const result = {
+    ...hit,
+    quads: (hit.quads || []).map((quad) => quad.map((p) => point(geometry.pdfToView, p))),
+    stroke: null,
+    path: null,
+  };
+  let matrix = geometry.pdfToView;
+  if (hit.stroke) {
+    try {
+      const local = inverse(hit.stroke.matrix);
+      matrix = multiply(geometry.pdfToView, hit.stroke.matrix);
+      result.stroke = { ...hit.stroke, matrix };
+      result.path = projectSegments(object.path?.segments || [], local);
+    } catch {
+      // Singular paint CTMs have no reliable inverse stroke metric. Preserve a
+      // conservative target and report its approximation instead of throwing
+      // away inspection of every other object on the page.
+      result.approximate = true;
+      result.truncated = true;
+    }
+  } else if (object.path) {
+    result.path = projectSegments(object.path.segments, geometry.pdfToView);
+    matrix = [1, 0, 0, 1, 0, 0];
+  }
+  result.matrix = matrix;
+  result.even_odd = object.path?.paint?.includes('even_odd') || false;
+  return result;
+}
+
+function projectSegments(segments, matrix) {
+  return segments.map((segment) => {
+    const result = { ...segment };
+    for (const key of ['to', 'control1', 'control2'])
+      if (segment[key]) result[key] = point(matrix, segment[key]);
+    return result;
+  });
+}
+
+/** Keep the clip pool shared; every occurrence references a persistent chain. */
+export function pdfObjectClips(clips, geometry) {
+  return clips.map((clip) => ({
+    parent: clip.parent,
+    even_odd: !!clip.even_odd,
+    segments: projectSegments(clip.segments || [], geometry.pdfToView),
+  }));
+}
+
 export function unionBounds(objects) {
   const bounds = objects.map((object) => object.viewBounds).filter(Boolean);
   if (!bounds.length) return null;

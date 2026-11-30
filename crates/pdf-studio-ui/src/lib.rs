@@ -179,7 +179,12 @@ pub fn image_bounds(root: &Visual) -> Option<Rect> {
 }
 
 /// Applies one complete host snapshot. Image buffers are sent separately to avoid base64 copies.
-pub fn set_state(state: UiSnapshot) {
+pub fn set_state(mut state: UiSnapshot) -> Result<(), String> {
+    SNAPSHOT.with(|slot| {
+        state
+            .pdf_editing
+            .resolve_inventory(&slot.borrow().pdf_editing)
+    })?;
     guidance::observe(&state);
     let page_ids: HashSet<_> = state.pages.iter().map(|page| page.id.clone()).collect();
     let previous_revision = SNAPSHOT.with(|slot| slot.borrow().preview_revision);
@@ -219,6 +224,7 @@ pub fn set_state(state: UiSnapshot) {
         }
         pages::queue_thumbnail_request();
     }
+    Ok(())
 }
 
 pub fn resize(width: f64) {

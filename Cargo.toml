@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ferroui-wizard", "crates/ferroui-context-help", "crates/pdf-studio-storage", "crates/pdf-studio-imaging", "crates/pdf-studio-document", "crates/pdf-studio-office", "crates/pdf-studio-pdf", "crates/pdf-studio-signing", "crates/pdf-studio-docusign", "crates/pdf-studio-wasm", "crates/pdf-studio-ui", "apps/pdf-studio"]
+members = ["crates/ferroui-wizard", "crates/ferroui-context-help", "crates/pdf-studio-selection", "crates/pdf-studio-storage", "crates/pdf-studio-imaging", "crates/pdf-studio-document", "crates/pdf-studio-office", "crates/pdf-studio-pdf", "crates/pdf-studio-signing", "crates/pdf-studio-docusign", "crates/pdf-studio-wasm", "crates/pdf-studio-ui", "apps/pdf-studio"]
 exclude = ["FerroUI", "vendor/lopdf"]
 resolver = "2"
 

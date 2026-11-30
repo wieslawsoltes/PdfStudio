@@ -23,11 +23,11 @@ use ferroui_base::reactive::{Disposable, IDisposable, ObservableExt, Subscriptio
 use ferroui_base::threading::{Dispatcher, DispatcherPriority};
 use ferroui_base::utilities::{HandlerList, Locale};
 use ferroui_base::{
-    ferro_class, ferro_class_info, ferro_impl_classes, instantiate, FerroObjectExtensions,
-    FerroObjectImpl, Point, Rect, Ref, Size, StyledElementImpl, Vector, Visual, VisualImpl,
-    VisualImplExt, VisualTreeAttachmentEventArgs,
+    FerroObjectExtensions, FerroObjectImpl, Point, Rect, Ref, Size, StyledElementImpl, Vector,
+    Visual, VisualImpl, VisualImplExt, VisualTreeAttachmentEventArgs, ferro_class,
+    ferro_class_info, ferro_impl_classes, instantiate,
 };
-use ferroui_controls::primitives::{register_logical_scrollable, ILogicalScrollable};
+use ferroui_controls::primitives::{ILogicalScrollable, register_logical_scrollable};
 use ferroui_controls::{Control, ControlImpl};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -101,6 +101,7 @@ enum Gesture {
     },
     PdfObjects(pdf_object_view::Manipulation),
     PdfObjectTap(pdf_object_view::SelectionTap),
+    PdfMarquee(pdf_object_view::Marquee),
     PdfNode(pdf_node_view::NodeManipulation),
 }
 
@@ -189,6 +190,12 @@ pub struct DocumentCanvas {
     annotations: RefCell<Vec<Annotation>>,
     selected_annotation: RefCell<Option<String>>,
     pdf_objects: RefCell<crate::pdf_objects::Scene>,
+    object_query_cache: RefCell<pdf_studio_selection::QueryCache>,
+    object_hover: RefCell<Option<pdf_object_view::Hover>>,
+    object_hover_visual: RefCell<Option<pdf_object_view::HoverVisual>>,
+    object_query_stats: Cell<pdf_studio_selection::QueryStats>,
+    object_snap_stats: Cell<pdf_studio_selection::SnapStats>,
+    object_cursor: Cell<Option<ferroui_base::input::StandardCursorType>>,
     contacts: RefCell<BTreeMap<i32, TouchContact>>,
     releasing: Cell<bool>,
     space_pan: Cell<bool>,
@@ -263,6 +270,14 @@ impl DocumentCanvas {
             annotations: RefCell::new(Vec::new()),
             selected_annotation: RefCell::new(None),
             pdf_objects: RefCell::new(crate::pdf_objects::Scene::default()),
+            object_query_cache: RefCell::new(pdf_studio_selection::QueryCache::with_limits(
+                512, 262_144,
+            )),
+            object_hover: RefCell::new(None),
+            object_hover_visual: RefCell::new(None),
+            object_query_stats: Cell::new(pdf_studio_selection::QueryStats::default()),
+            object_snap_stats: Cell::new(pdf_studio_selection::SnapStats::default()),
+            object_cursor: Cell::new(None),
             contacts: RefCell::new(BTreeMap::new()),
             releasing: Cell::new(false),
             space_pan: Cell::new(false),
@@ -426,6 +441,10 @@ impl DocumentCanvas {
             state.tool.clone()
         };
         if *self.tool.borrow() != tool {
+            self.object_hover.borrow_mut().take();
+            self.object_hover_visual.borrow_mut().take();
+            self.set_cursor(None);
+            self.object_cursor.set(None);
             if self.native_gesture_active.get() {
                 self.stop_native_gesture.set(true);
             }
@@ -434,7 +453,30 @@ impl DocumentCanvas {
             self.contacts.borrow_mut().clear();
         }
         *self.tool.borrow_mut() = tool;
-        let object_scene = crate::pdf_objects::Scene::from_snapshot(state);
+        let object_scene =
+            crate::pdf_objects::Scene::from_snapshot(state, &self.pdf_objects.borrow());
+        let (object_geometry_changed, object_policy_changed) = {
+            let previous = self.pdf_objects.borrow();
+            (
+                object_scene.source_id != previous.source_id
+                    || object_scene.page_index != previous.page_index
+                    || object_scene.revision != previous.revision
+                    || object_scene.view_key != previous.view_key,
+                object_scene.selection_revision != previous.selection_revision
+                    || object_scene.options_key() != previous.options_key()
+                    || object_scene.node_mode != previous.node_mode
+                    || object_scene.editable != previous.editable,
+            )
+        };
+        if object_geometry_changed {
+            self.object_query_cache.borrow_mut().clear();
+        }
+        if object_geometry_changed || object_policy_changed {
+            self.object_hover.borrow_mut().take();
+            self.object_hover_visual.borrow_mut().take();
+            self.set_cursor(None);
+            self.object_cursor.set(None);
+        }
         let keep_capture = match &*self.gesture.borrow() {
             Gesture::PdfObjects(manipulation) => {
                 self.tool.borrow().as_str() == "pdf-object"
@@ -445,6 +487,11 @@ impl DocumentCanvas {
                 self.tool.borrow().as_str() == "pdf-object"
                     && can_edit
                     && tap.keeps_capture(&object_scene)
+            }
+            Gesture::PdfMarquee(marquee) => {
+                self.tool.borrow().as_str() == "pdf-object"
+                    && can_edit
+                    && marquee.keeps_capture(&object_scene)
             }
             Gesture::PdfNode(node) => {
                 self.tool.borrow().as_str() == "pdf-object"
@@ -1487,6 +1534,10 @@ impl InputElementImpl for DocumentCanvas {
             && !touch
             && event.click_count() >= 2
             && matches!(gesture, Gesture::PdfObjects(_));
+        let object_isolation = object_properties
+            && matches!(&gesture, Gesture::PdfObjects(value)
+            if value.objects.len() == 1 && value.objects[0].kind == "form");
+        this.object_hover.borrow_mut().take();
         let native_scroll = touch && matches!(gesture, Gesture::Pan { .. });
         *this.gesture.borrow_mut() = if native_scroll {
             Gesture::NativeScroll
@@ -1506,7 +1557,11 @@ impl InputElementImpl for DocumentCanvas {
             crate::dispatch(command);
         }
         if object_properties {
-            crate::command("pdf-object-properties");
+            crate::command(if object_isolation {
+                "pdf-object-isolate"
+            } else {
+                "pdf-object-properties"
+            });
         }
         this.invalidate_visual();
     }
@@ -1526,6 +1581,9 @@ impl InputElementImpl for DocumentCanvas {
         }
         if let Some(draft) = this.polygon.borrow_mut().as_mut() {
             draft.hover = normal;
+        }
+        if matches!(*this.gesture.borrow(), Gesture::None) {
+            this.hover_pdf_objects(point, rect, event.key_modifiers());
         }
         match &mut *this.gesture.borrow_mut() {
             Gesture::Corner(index) => {
@@ -1587,6 +1645,12 @@ impl InputElementImpl for DocumentCanvas {
                 if (point.x - start.x).hypot(point.y - start.y) > 12.0 {
                     *moved = true;
                 }
+            }
+            Gesture::PdfMarquee(marquee) => {
+                marquee.current = this.object_point(point).unwrap_or(normal);
+                marquee.moved |= ((marquee.current[0] - marquee.start[0]) * rect.width)
+                    .hypot((marquee.current[1] - marquee.start[1]) * rect.height)
+                    > 4.0;
             }
             Gesture::PdfObjectTap(tap) => {
                 if (point.x - tap.start.x).hypot(point.y - tap.start.y) > 12.0 {
@@ -1659,7 +1723,9 @@ impl InputElementImpl for DocumentCanvas {
                 }
                 let keep_aspect = this.pdf_objects.borrow().keep_aspect
                     || event.key_modifiers().contains(KeyModifiers::SHIFT);
-                manipulation.current = if let Some(handle) = manipulation.handle {
+                manipulation.current = if !manipulation.moved {
+                    manipulation.original
+                } else if let Some(handle) = manipulation.handle {
                     // The touch target is larger than the visible handle. Keep
                     // the grab offset so the first movement never makes an
                     // object jump to the pointer's initial off-center press.
@@ -1687,6 +1753,7 @@ impl InputElementImpl for DocumentCanvas {
                     }
                     crate::pdf_object_geometry::moved(manipulation.original, delta)
                 };
+                this.snap_object_move(manipulation, event.key_modifiers());
             }
             Gesture::None | Gesture::NativeScroll => {}
         }
@@ -1773,13 +1840,20 @@ impl InputElementImpl for DocumentCanvas {
                     );
                 }
             }
+            Gesture::PdfMarquee(marquee) => {
+                if let Some(command) = this.finish_marquee(&marquee) {
+                    crate::dispatch(command);
+                }
+            }
             Gesture::PdfObjects(manipulation) => {
                 let valid = manipulation.keeps_capture(&this.pdf_objects.borrow())
                     && pdf_object_view::same_view(manipulation.view, this.image_rect());
                 if !manipulation.moved && valid {
                     if let Some(id) = &manipulation.toggle_id {
                         crate::dispatch(
-                            json!({"type":"pdf-object-select","id":id,"additive":true,"objectRevision":manipulation.revision}),
+                            json!({"type":"pdf-object-select","id":id,"additive":true,"objectRevision":manipulation.revision,
+                                "sourceId":manipulation.source_id,"pageIndex":manipulation.page_index,
+                                "selectionRevision":manipulation.selection_revision}),
                         );
                     }
                 }

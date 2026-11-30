@@ -12,6 +12,7 @@ const suites = [
   'tests/browser-scroll.mjs',
   'tests/browser-storage.mjs',
   'tests/browser-objects.mjs',
+  'tests/browser-object-selection.mjs',
 ];
 const failures = [];
 for (const suite of suites) {

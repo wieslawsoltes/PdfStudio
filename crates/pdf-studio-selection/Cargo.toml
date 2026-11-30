@@ -1,0 +1,9 @@
+[package]
+name = "pdf-studio-selection"
+description = "Bounded spatial indexing and paint-aware picking for transformed document objects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

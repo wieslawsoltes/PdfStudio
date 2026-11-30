@@ -233,6 +233,10 @@ impl PdfEditorSession {
     pub fn objects(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.objects(page).map_err(js_error)?).map_err(js_error)
     }
+    #[wasm_bindgen(js_name = objectScene)]
+    pub fn object_scene(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.object_scene(page).map_err(js_error)?).map_err(js_error)
+    }
     #[wasm_bindgen(js_name = exportObjects)]
     pub fn export_objects(&self, page: usize, targets: &str) -> Result<Vec<u8>, JsValue> {
         let targets: Vec<pdf_studio_pdf::ObjectTarget> =

@@ -10,6 +10,7 @@ repository.workspace = true
 ferroui-wizard = { path = "../ferroui-wizard", features = ["ui"] }
 ferroui-context-help = { path = "../ferroui-context-help", features = ["ui"] }
 pdf-studio-storage = { path = "../pdf-studio-storage" }
+pdf-studio-selection = { path = "../pdf-studio-selection" }
 ferroui-base.workspace = true
 ferroui-controls.workspace = true
 ferroui-view.workspace = true

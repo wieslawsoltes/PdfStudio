@@ -5,30 +5,36 @@ use super::{
     caption, command, dispatch, field_grid, input, items, option, panel_action_rows, panel_button,
     string, toggle,
 };
+use crate::state::PdfEditingSnapshot;
 use crate::widgets::{expander_heading, select_field};
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::TextWrapping;
-use ferroui_controls::primitives::SelectingItemsControl;
 use ferroui_controls::TextBox;
+use ferroui_controls::primitives::SelectingItemsControl;
 use ferroui_view::prelude::*;
-use serde_json::{json, Value};
+use serde_json::json;
 
 fn choice(
-    draft: &Value,
+    editing: &PdfEditingSnapshot,
     label: &'static str,
     key: &'static str,
     values: &'static [(&'static str, &'static str)],
 ) -> Element {
+    let binding = editing.object_ui_binding(&[key]);
     select_field(
         label,
         format!("pdf-{key}"),
         values,
-        &string(draft, key),
-        move |value| option(key, value),
+        &string(&editing["draft"], key),
+        move |value| {
+            if binding.matches(&crate::snapshot().pdf_editing) {
+                option(key, value);
+            }
+        },
     )
 }
 
-pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
+pub(super) fn panel(editing: &PdfEditingSnapshot, enabled: bool) -> Element {
     let draft = &editing["draft"];
     let runs = items(&editing["textFrame"]["runs"]);
     let selected = string(draft, "objectRunIndex")
@@ -65,6 +71,10 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
         })
         .collect::<Vec<_>>();
     let last = first + choices.len();
+    let run_count = runs.len();
+    let run_binding = editing.object_ui_binding(&["objectRunIndex"]);
+    let previous_binding = run_binding.clone();
+    let next_binding = run_binding.clone();
     let run_index = if choices.is_empty() {
         -1
     } else {
@@ -102,18 +112,23 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
         .iter()
         .map(|(_, label)| combo_box_item().child(label.clone()).into_element())
         .collect::<Vec<_>>();
+    let font_binding = editing.object_ui_binding(&["objectRunIndex", "objectRunFont"]);
+    let font_keys = items(&editing["textFonts"])
+        .iter()
+        .map(|font| string(font, "key"))
+        .collect::<Vec<_>>();
     rsx! {Expander{name:"pdf-object-text-frame-section",AutomationProperties.name:Some("Text layout & formatting".into()),header:expander_heading("Text layout & formatting","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
             {caption("Update each text run after editing its formatting. Apply text frame saves all runs and wraps them to the frame’s size.")}
             Expander{name:"pdf-object-frame-layout-section",AutomationProperties.name:Some("Frame & paragraph layout".into()),header:expander_heading("Frame & paragraph layout","text-box"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {field_grid([input(draft,"X (pt)","objectFrameX"),input(draft,"Y (pt)","objectFrameY"),input(draft,"Frame width (pt)","objectFrameWidth"),input(draft,"Frame height (pt)","objectFrameHeight")],2)}
-                    {choice(draft,"Paragraph alignment","objectFrameAlignment",&[("start","Start"),("end","End"),("left","Left"),("center","Center"),("right","Right"),("justify","Justified")])}
-                    {choice(draft,"Text direction","objectFrameDirection",&[("auto","Automatic"),("ltr","Left to right"),("rtl","Right to left")])}
-                    {choice(draft,"Writing mode","objectFrameWritingMode",&[("horizontal","Horizontal"),("vertical_rl","Vertical · right to left"),("vertical_lr","Vertical · left to right")])}
-                    {choice(draft,"Vertical orientation","objectFrameOrientation",&[("upright","Keep glyphs upright"),("mixed","Mixed · rotate Latin"),("sideways","Sideways")])}
+                    {choice(editing,"Paragraph alignment","objectFrameAlignment",&[("start","Start"),("end","End"),("left","Left"),("center","Center"),("right","Right"),("justify","Justified")])}
+                    {choice(editing,"Text direction","objectFrameDirection",&[("auto","Automatic"),("ltr","Left to right"),("rtl","Right to left")])}
+                    {choice(editing,"Writing mode","objectFrameWritingMode",&[("horizontal","Horizontal"),("vertical_rl","Vertical · right to left"),("vertical_lr","Vertical · left to right")])}
+                    {choice(editing,"Vertical orientation","objectFrameOrientation",&[("upright","Keep glyphs upright"),("mixed","Mixed · rotate Latin"),("sideways","Sideways")])}
                     {field_grid([input(draft,"Line spacing (× font size)","objectFrameLineSpacing"),input(draft,"Paragraph spacing","objectFrameParagraphSpacing")],2)}
-                    {choice(draft,"When text exceeds the frame","objectFrameOverflow",&[("error","Report overflow"),("clip","Clip to frame")])}
+                    {choice(editing,"When text exceeds the frame","objectFrameOverflow",&[("error","Report overflow"),("clip","Clip to frame")])}
                 }
             }
             Expander{name:"pdf-object-run-section",AutomationProperties.name:Some("Styled text runs".into()),header:expander_heading("Styled text runs","text"),is_expanded:true,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
@@ -123,8 +138,10 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                         .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).selected_index(run_index)
                         .on_changed(SelectingItemsControl::selected_index_property(),move|index|{
                             if *index<0{return;}
+                            let latest=crate::snapshot();
+                            if !run_binding.matches(&latest.pdf_editing)||items(&latest.pdf_editing["textFrame"]["runs"]).len()!=run_count{return;}
                             let index=first+(*index as usize);
-                            if index<last && crate::snapshot().pdf_editing["draft"]["objectRunIndex"].as_str()!=Some(index.to_string().as_str()) {
+                            if index<last && latest.pdf_editing["draft"]["objectRunIndex"].as_str()!=Some(index.to_string().as_str()) {
                                 dispatch(json!({"type":"pdf-object-run-select","index":index}));
                             }
                         }).children(choices).into_element()}
@@ -132,8 +149,14 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                         StackPanel{spacing:8.0,
                             {caption(format!("Runs {}–{} of {}",first+1,last,runs.len()))}
                             {panel_action_rows([
-                                panel_button("pdf-object-run-previous","Previous runs","back",first>0,false,move||dispatch(json!({"type":"pdf-object-run-select","index":first.saturating_sub(128)}))),
-                                panel_button("pdf-object-run-next","Next runs","forward",last<runs.len(),false,move||dispatch(json!({"type":"pdf-object-run-select","index":last}))),
+                                panel_button("pdf-object-run-previous","Previous runs","back",first>0,false,move||{
+                                    let latest=crate::snapshot();
+                                    if previous_binding.matches(&latest.pdf_editing)&&items(&latest.pdf_editing["textFrame"]["runs"]).len()==run_count {dispatch(json!({"type":"pdf-object-run-select","index":first.saturating_sub(128)}));}
+                                }),
+                                panel_button("pdf-object-run-next","Next runs","forward",last<runs.len(),false,move||{
+                                    let latest=crate::snapshot();
+                                    if next_binding.matches(&latest.pdf_editing)&&items(&latest.pdf_editing["textFrame"]["runs"]).len()==run_count {dispatch(json!({"type":"pdf-object-run-select","index":last}));}
+                                }),
                             ])}
                         }
                     }
@@ -150,11 +173,13 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                             {combo_box().name("pdf-objectRunFont").automation_properties_name(Some("Text run font".into())).min_height(44.0)
                                 .horizontal_alignment(HorizontalAlignment::Stretch).selected_index(font_index)
                                 .on_changed(SelectingItemsControl::selected_index_property(),move|index|{
+                                    let latest=crate::snapshot();
+                                    if !font_binding.matches(&latest.pdf_editing)||!items(&latest.pdf_editing["textFonts"]).iter().map(|font|font["key"].as_str().unwrap_or_default()).eq(font_keys.iter().map(String::as_str)){return;}
                                     if let Some((key,_))=fonts.get(*index as usize){option("objectRunFont",key);}
                                 }).children(font_choices).into_element()}
                             {panel_button("pdf-object-run-font-file","Choose font…","text",enabled,false,||command("pdf-object-font"))}
                             {field_grid([input(draft,"Font size","objectRunSize"),input(draft,"Color (#RRGGBB)","objectRunColor")],2)}
-                            {choice(draft,"Font weight","objectRunWeight",&[("100","Thin"),("200","Extra light"),("300","Light"),("400","Regular"),("500","Medium"),("600","Semibold"),("700","Bold"),("800","Extra bold"),("900","Black")])}
+                            {choice(editing,"Font weight","objectRunWeight",&[("100","Thin"),("200","Extra light"),("300","Light"),("400","Regular"),("500","Medium"),("600","Semibold"),("700","Bold"),("800","Extra bold"),("900","Black")])}
                             {field_grid([toggle(draft,"Italic","objectRunItalic"),toggle(draft,"Underline","objectRunUnderline"),toggle(draft,"Strikethrough","objectRunStrike")],2)}
                             {caption("Unavailable font styles retain the selected face. Choose a matching bold or italic font to apply that style.")}
                             Expander{name:"pdf-object-run-spacing-section",AutomationProperties.name:Some("Spacing & language".into()),header:expander_heading("Spacing & language","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,

@@ -172,7 +172,7 @@ export class PdfEditingWorkspace {
       { key: 'default', name: this.objectEditing.fontName, reusable: true },
       ...(result.fonts || []).filter((font) => font.key !== 'default'),
     ];
-    this.objectEditing.inspect(result.objects || [], epoch);
+    this.objectEditing.inspect(result.objects || [], epoch, result.objectClips || []);
     const run =
       this.runs.find((item) => String(item.index) === this.draft.selectedRun) ||
       this.runs.find((item) => item.editable) ||
@@ -1046,6 +1046,16 @@ export function dispatchPdfEditing(studio, command) {
       'pdf-font-face-select',
       'pdf-font-cancel',
       'pdf-object-select',
+      'pdf-object-select-many',
+      'pdf-object-selection-filter',
+      'pdf-object-selection-options',
+      'pdf-object-cycle',
+      'pdf-object-isolate',
+      'pdf-object-exit-isolation',
+      'pdf-object-select-parent',
+      'pdf-object-select-children',
+      'pdf-object-select-similar',
+      'pdf-object-select-invert',
       'pdf-object-select-all',
       'pdf-object-clear',
       'pdf-object-reset-font',

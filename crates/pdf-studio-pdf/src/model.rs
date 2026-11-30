@@ -341,6 +341,56 @@ pub struct ImagePlacement {
     pub matrix: [f32; 6],
 }
 
+/// Demand-loaded picking geometry. The legacy `objects` API intentionally
+/// omits this data; `object_scene` gathers it once for an active editing page.
+/// Coordinates remain in unrotated PDF user space, including glyph quads.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ObjectScene {
+    pub objects: Vec<PageObject>,
+    /// Persistent intersections: each entry intersects its path with `parent`.
+    /// Objects reference one entry instead of copying every ancestral clip.
+    pub clips: Vec<ObjectClipPath>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObjectClipPath {
+    pub parent: Option<u32>,
+    pub segments: Vec<crate::PathSegment>,
+    pub even_odd: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ObjectHitGeometry {
+    /// Image unit-square or text glyph-metric quadrilaterals, in page space.
+    /// Ordinary text excludes whitespace and positioning gaps. Managed text
+    /// frames intentionally expose their semantic editing frame instead.
+    pub quads: Vec<[[f32; 2]; 4]>,
+    pub fill: bool,
+    pub stroke: Option<ObjectHitStroke>,
+    pub clip_id: Option<u32>,
+    /// Metrics, masks, text clips or a bounded metadata fallback prevent an
+    /// exact painted-coverage claim. A picker must retain this distinction.
+    pub approximate: bool,
+    /// Coverage is incomplete because of a metadata budget or unsupported
+    /// path geometry. Use conservative bounds instead of partial geometry.
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObjectHitStroke {
+    /// Stroke metrics are in this paint-time CTM's local coordinate space.
+    /// Inverse-transform the page-space path before applying width/dashes.
+    pub matrix: [f32; 6],
+    pub width: f32,
+    /// PDF line-cap values: 0 butt, 1 round, 2 projecting square.
+    pub cap: u8,
+    /// PDF line-join values: 0 miter, 1 round, 2 bevel.
+    pub join: u8,
+    pub miter_limit: f32,
+    pub dash: Vec<f32>,
+    pub dash_phase: f32,
+}
+
 /// A paint occurrence, rather than an indirect resource shared by many pages.
 /// Geometry is in unrotated default PDF user space; the host applies CropBox,
 /// Rotate and UserUnit when mapping to a displayed page.
@@ -376,6 +426,8 @@ pub struct PageObject {
     pub text_frame_matrix: Option<[f32; 6]>,
     #[serde(default)]
     pub text_basis: Option<[f32; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hit: Option<ObjectHitGeometry>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

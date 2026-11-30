@@ -346,6 +346,13 @@ try {
   );
   await panelAction('pdf-object-mode');
   await settled("s.tool==='pdf-object'");
+  // This workflow asserts exact free-drag deltas. Smart alignment snapping is
+  // exercised separately by browser-object-selection; configure this mode
+  // through the actual native checkbox before testing unconstrained movement.
+  await expand('pdf-object-selection-section', 'pdf-object-snap');
+  await checked('pdf-object-snap', 'objectSnap', false);
+  await panelAction('pdf-object-selection-section');
+  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='pdf-object-snap')`, 20_000);
   const firstImage = inspected.pdfEditing.objects
     .filter((object) => object.kind === 'image' && object.depth === 0)
     .sort((a, b) => a.bounds[0] - b.bounds[0])[0];

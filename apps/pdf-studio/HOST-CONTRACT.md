@@ -197,7 +197,7 @@ The native canvas emits a single `pdf-object-transform` on gesture completion:
 ```js
 {
   type: "pdf-object-transform",
-  sourceId, pageIndex, objectRevision,
+  sourceId, pageIndex, objectRevision, selectionRevision,
   ids: [object.id],
   expected: [{ id: object.id, fingerprint: object.fingerprint }],
   fromBounds: [x, y, width, height],
@@ -217,6 +217,60 @@ text, crop, duplicate, delete, arrange, align, distribute, copy/cut/paste, and f
 actions are routed by `web/lib/pdf-objects.js`. Native capability checks and host
 validation both remain required. The complete native snapshot supplies all
 occurrences, while the object list mounts at most 128 records per list page.
+
+#### Precision selection and retained geometry
+
+Worker inspection returns `objects` from `PdfEditorSession.objectScene(page)` and
+its pooled `objectClips`. Each object can expose raw `hit` metadata and projected
+`viewHit`; the host also retains `viewPath` for native path manipulation.
+`objectViewGeometryKey` identifies the projection. Legacy `objects(page)` remains
+the lightweight API without hit allocations.
+
+`objectSelectionRevision`, `objectIsolationId`, `objectHitStackIds`,
+`objectHitStackIndex`, `objectHitApproximateIds`, and `objectHitApproximate` describe
+transient selection state. `objectKeyId` identifies the last object added to a
+selection. `objectSelectableCount` is the current filtered/isolated population.
+
+```js
+{
+  type: "pdf-object-select-many",
+  sourceId, pageIndex, objectRevision, selectionRevision,
+  ids: [/* unique eligible occurrence IDs */],
+  mode: "replace" // also add, toggle, subtract, intersect
+}
+```
+
+All four identity/revision fields are required for batch selection. A native
+query that reaches its work/result limit sends `limitReached: true`; the host
+rejects the incomplete selection and preserves the previous state. Point
+selection may include `candidates` (at most 256 unique, eligible IDs),
+`approximateCandidates` (a validated subset), `approximate`, and
+`preserveSelection`. `pdf-object-cycle` navigates the recorded stack without
+editing the PDF. Filters, settings, isolation and inspection invalidate stale
+stacks/captures. Parent and descendant IDs cannot be transformed together.
+
+The native canvas maps these settings from `pdfEditing.draft`:
+`objectSelectionFilter`, `objectSelectionDrag`, `objectMarqueeMode`,
+`objectSelectThrough`, `objectSnap` and `objectSnapPage`. The latter three use
+string booleans. `objectSelectThrough` controls individual group-content picking;
+it is not a rendered-pixel occlusion option. Settings are changed through
+`pdf-object-selection-options {key,value}` and the type filter through
+`pdf-object-selection-filter {value}`. The inspector exposes hierarchy navigation,
+similarity, inversion, selection/page/key alignment and gap/center distribution.
+
+The private `studioSetState` transport may omit `pdfEditing.objects` and
+`objectClips` after a successful full delivery, providing the same
+`objectInventoryKey`. Native validation additionally matches the document, model
+page, source, PDF page, object revision and projection before resolving that
+reference. The native inventory and ID index use shared ownership across snapshot
+clones. Unknown references return an error before changing state; the host retries
+once with a complete snapshot. Direct full snapshots remain supported, and public
+host `snapshot()` and native `studioState()` always return complete inventories.
+`pdfStudioHost.pdf.performance().uiState` reports the latest successful delivery's
+`reference`, `characters` and opaque `key` for read-only verification.
+
+See [precision selection](../../docs/pdf-object-selection.md) for gestures,
+algorithms, bounded approximations and the exact comparison scope.
 
 Path objects additionally supply a native `path` and normalized `viewPath`. The draft's
 `objectPathMode` switches object/node interaction. `pdf-object-node-select`, move, nudge,
@@ -413,6 +467,11 @@ expanded docked drawers preserve at least 360 logical pixels for the document.
 | `thumbnailInvalidations`                                                                 | Canvas repaint requests caused by a thumbnail that is currently a visible fallback; offscreen and higher-resolution resident pages are excluded.                   |
 | `gestureActive`, `inertiaActive`, `gesturesEnded`                                        | Observed native scroll gesture/inertia state and completed-gesture counter.                                                                                        |
 | `activePreviewCssMaxSide`, `activeImageWidth`, `activeImageHeight` | Active page's requested CSS edge and the currently delivered bitmap dimensions. |
+
+`objectPicking` reports current indexed-object and geometry-cache counts,
+`hoverId`, `hoverKind`, `hoverApproximate`, overlap count, broad/narrow-phase work,
+`limitReached`, and snap search/guide diagnostics. These values observe the same
+native queries used by pointer input; reading them does not perform a pick.
 
 Counters belong to the retained canvas lifetime; they are not document-history entries or
 performance guarantees. Reading diagnostics does not force layout, preview delivery or scrolling.

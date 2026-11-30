@@ -133,8 +133,7 @@ fn install_accessibility_state_notifications() {
 #[wasm_bindgen(js_name = studioSetState)]
 pub fn set_state(json: &str) -> Result<(), JsValue> {
     let snapshot = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    pdf_studio_ui::set_state(snapshot);
-    Ok(())
+    pdf_studio_ui::set_state(snapshot).map_err(|error| JsValue::from_str(&error))
 }
 
 /// Presentation-only entry points; the guide never performs an editor action

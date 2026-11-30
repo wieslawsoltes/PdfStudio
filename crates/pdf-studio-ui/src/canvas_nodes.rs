@@ -9,6 +9,8 @@ use serde_json::Value;
 #[derive(Clone)]
 pub(super) struct NodeManipulation {
     pub capture: Capture,
+    selection_revision: u64,
+    visual: Rc<crate::pdf_objects::PathVisual>,
     pub current: Vec<Segment>,
     pub original_point: [f64; 2],
     pub current_point: [f64; 2],
@@ -42,6 +44,8 @@ impl NodeManipulation {
         let capture = Self::record(scene, object, node, rect)?;
         let original_point = paths::point(&capture.path, node)?;
         Some(Self {
+            selection_revision: scene.selection_revision,
+            visual: object.path.clone()?,
             current: capture.path.clone(),
             capture,
             original_point,
@@ -61,14 +65,25 @@ impl NodeManipulation {
         else {
             return false;
         };
-        let Some(current) = Self::record(scene, object, node, rect) else {
-            return false;
-        };
-        self.capture.accepts(
-            &current,
-            &scene.selected,
-            scene.editable && object.edit_path,
-        )
+        scene.editable
+            && object.edit_path
+            && scene.selection_revision == self.selection_revision
+            && scene.source_id == self.capture.source
+            && scene.page_index == self.capture.page
+            && scene.revision == self.capture.revision
+            && object.id == self.capture.id
+            && object.fingerprint == self.capture.fingerprint
+            && node == self.capture.node
+            && object
+                .path
+                .as_ref()
+                .is_some_and(|path| Rc::ptr_eq(path, &self.visual))
+            && self
+                .capture
+                .view
+                .into_iter()
+                .zip([rect.x, rect.y, rect.width, rect.height])
+                .all(|(a, b)| (a - b).abs() < 1e-6)
     }
     pub fn update(&mut self, point: [f64; 2], shift: bool) {
         let metric = [self.capture.view[2], self.capture.view[3]];
@@ -103,7 +118,7 @@ impl NodeManipulation {
     }
     pub fn command(&self) -> Value {
         json!({"type":"pdf-object-node-move","sourceId":self.capture.source,"pageIndex":self.capture.page,
-            "objectRevision":self.capture.revision,"ids":[self.capture.id],
+            "objectRevision":self.capture.revision,"selectionRevision":self.selection_revision,"ids":[self.capture.id],
             "expected":[{"id":self.capture.id,"fingerprint":self.capture.fingerprint}],
             "segment":self.capture.node.segment,"handle":self.capture.node.handle.key(),
             "fromPoint":self.original_point,"point":self.current_point,"keepTangent":self.keep_tangent})

@@ -140,6 +140,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
         .iter()
         .map(|run| run["index"].as_u64().unwrap_or(0))
         .collect::<Vec<_>>();
+    let run_binding = editing.object_ui_binding(&["selectedRun"]);
     let can_replace = enabled && run.is_some_and(|run| flag(run, "editable"));
     let reason = run
         .and_then(|run| run["unsupported_reason"].as_str())
@@ -154,6 +155,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
                 .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
                     if let Some(index)=indices.get(*index as usize) {
                         let current=crate::snapshot();
+                        if !run_binding.matches(&current.pdf_editing){return;}
                         if current.pdf_editing["draft"]["selectedRun"].as_str()!=Some(&index.to_string()) {
                             dispatch(json!({"type":"pdf-select-run","index":index}));
                         }
@@ -194,6 +196,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
         .iter()
         .map(|image| string(image, "resource_name"))
         .collect::<Vec<_>>();
+    let image_binding = editing.object_ui_binding(&["selectedImage"]);
     let choices = images
         .iter()
         .map(|image| {
@@ -222,7 +225,9 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
                     .is_enabled(!state.busy).selected_index(selected_index)
                     .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
                         if let Some(name)=names.get(*index as usize) {
-                            if crate::snapshot().pdf_editing["draft"]["selectedImage"].as_str()!=Some(name.as_str()) {
+                            let current=crate::snapshot();
+                            if !image_binding.matches(&current.pdf_editing){return;}
+                            if current.pdf_editing["draft"]["selectedImage"].as_str()!=Some(name.as_str()) {
                                 dispatch(json!({"type":"pdf-select-image","name":name}));
                             }
                         }
@@ -482,6 +487,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
         .iter()
         .map(|field| string(field, "name"))
         .collect::<Vec<_>>();
+    let field_binding = editing.object_ui_binding(&["fieldName"]);
     let selected_index = names
         .iter()
         .position(|field| *field == name)
@@ -510,7 +516,9 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                         .selected_index(selected_index)
                         .on_changed(SelectingItemsControl::selected_index_property(),move |index|{
                             if let Some(name)=names.get(*index as usize) {
-                                if crate::snapshot().pdf_editing["draft"]["fieldName"].as_str()!=Some(name.as_str()) {
+                                let current=crate::snapshot();
+                                if !field_binding.matches(&current.pdf_editing){return;}
+                                if current.pdf_editing["draft"]["fieldName"].as_str()!=Some(name.as_str()) {
                                     dispatch(json!({"type":"pdf-select-field","name":name}));
                                 }
                             }

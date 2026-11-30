@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "pdf_editing_snapshot.rs"]
+mod pdf_editing_snapshot;
+pub use pdf_editing_snapshot::PdfEditingSnapshot;
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PageSummary {
@@ -333,7 +337,7 @@ pub struct UiSnapshot {
     pub workspace_mode: String,
     pub storage: StorageSnapshot,
     pub project_library: ProjectLibrarySnapshot,
-    pub pdf_editing: serde_json::Value,
+    pub pdf_editing: PdfEditingSnapshot,
     pub document_tools: serde_json::Value,
     pub signing: serde_json::Value,
     pub scan_report: Option<ScanReport>,
@@ -387,7 +391,7 @@ impl Default for UiSnapshot {
             workspace_mode: "guided".into(),
             storage: StorageSnapshot::default(),
             project_library: ProjectLibrarySnapshot::default(),
-            pdf_editing: serde_json::Value::Null,
+            pdf_editing: PdfEditingSnapshot::default(),
             document_tools: serde_json::Value::Null,
             signing: serde_json::Value::Null,
             scan_report: None,

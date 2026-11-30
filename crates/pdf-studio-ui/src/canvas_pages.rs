@@ -335,6 +335,28 @@ impl DocumentCanvas {
             .borrow()
             .as_ref()
             .and_then(|request| request.active.map(|(_, side)| side));
+        let object_picking = json!({
+            "indexedObjects":self.pdf_objects.borrow().index.as_ref().map_or(0,|i|i.len()),
+            "hoverId":self.object_hover.borrow().as_ref().and_then(|h|self.pdf_objects.borrow().objects.get(h.key).map(|o|o.id.clone())),
+            "hoverKind":self.object_hover.borrow().as_ref().map(|h|format!("{:?}",h.kind).to_lowercase()),
+            "hoverApproximate":self.object_hover.borrow().as_ref().is_some_and(|h|h.approximate),
+            "overlapCount":self.object_hover.borrow().as_ref().map_or(0,|h|h.count),
+            "visitedNodes":self.object_query_stats.get().visited_nodes,
+            "testedObjects":self.object_query_stats.get().tested_objects,
+            "testedSegments":self.object_query_stats.get().tested_segments,
+            "preparedShapes":self.object_query_stats.get().prepared_shapes,
+            "cacheHits":self.object_query_stats.get().cache_hits,
+            "limitReached":self.object_query_stats.get().limit_reached,
+            "cachedGeometry":self.object_query_cache.borrow().len(),
+            "cachedVertices":self.object_query_cache.borrow().vertex_count(),
+            "snapInspectedAnchors":self.object_snap_stats.get().inspected_anchors,
+            "snapBinarySearchSteps":self.object_snap_stats.get().binary_search_steps,
+            "snapLimitReached":self.object_snap_stats.get().limit_reached,
+            "snapGuides":match &*self.gesture.borrow() {
+                Gesture::PdfObjects(value)=>value.snap_guides.iter().enumerate().filter_map(|(axis,g)|g.map(|g|json!({"axis":axis,"coordinate":g.coordinate,"span":g.span,"key":g.key}))).collect::<Vec<_>>(),
+                _=>Vec::new(),
+            },
+        });
         let mut result = json!({
             "mode":format!("{:?}",self.page_mode.get()).to_lowercase(),
             "backend":"ferroui-logical-scroll",
@@ -349,6 +371,7 @@ impl DocumentCanvas {
             "thumbnailInvalidations":self.thumbnail_invalidations.get(),
             "scrollUpdates":self.scroll_updates.get(),
             "renderedPages":self.rendered_pages.get(),
+            "objectPicking":object_picking,
             "gestureActive":self.native_gesture_active.get(),"inertiaActive":self.native_inertia_active.get(),
             "gesturesEnded":self.native_gestures_ended.get(),
             "selectedIndex":self.selected_index.get(),

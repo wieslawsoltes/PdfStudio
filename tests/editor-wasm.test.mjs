@@ -585,7 +585,15 @@ if (binary) {
             reopened.setFont(font);
             assert.deepEqual(result.info, JSON.parse(reopened.inspect()));
             assert.deepEqual(result.runs, JSON.parse(reopened.textRuns(0)));
-            assert.deepEqual(result.objects, JSON.parse(reopened.objects(0)));
+            const scene = JSON.parse(reopened.objectScene(0));
+            assert.deepEqual(result.objects, scene.objects);
+            assert.deepEqual(result.objectClips, scene.clips);
+            // Legacy whole-document callers keep the lightweight inventory;
+            // precise hit metadata is explicit and only inspected per page.
+            assert.deepEqual(
+              result.objects.map(({ hit, ...object }) => object),
+              JSON.parse(reopened.objects(0)),
+            );
             assert.deepEqual(result.fonts, JSON.parse(reopened.fonts()));
           } finally {
             reopened.free();

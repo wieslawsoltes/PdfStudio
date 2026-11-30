@@ -358,6 +358,7 @@ export async function setupHost(runtime, { appearance } = {}) {
       // Read-only counters for integrations and reproducible performance checks.
       // They contain no PDF text, annotation contents, credentials, or source bytes.
       performance: async () => ({
+        uiState: studio.uiStateTransport?.lastDelivery || null,
         render: pdfRenderStatistics(studio.assets),
         editor: await studio.processor.request('pdf-cache-stats'),
         transport: studio.processor.stats?.() || null,

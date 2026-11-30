@@ -21,6 +21,10 @@ const IDENTITY: Matrix = [1., 0., 0., 1., 0., 0.];
 const MAX_PAINTS: usize = 20_000;
 const MAX_FORM_DEPTH: usize = 24;
 const MAX_COORD: f32 = 10_000_000.;
+const MAX_HIT_CLIPS: usize = 16_384;
+const MAX_HIT_CLIP_SEGMENTS: usize = 65_536;
+const MAX_HIT_CLIP_DEPTH: u16 = 128;
+const MAX_HIT_QUADS: usize = 200_000;
 fn mul(a: Matrix, b: Matrix) -> Matrix {
     [
         a[0] * b[0] + a[2] * b[1],
@@ -59,12 +63,7 @@ fn point(m: Matrix, x: f32, y: f32) -> [f32; 2] {
     [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]
 }
 fn bounds(m: Matrix, r: Rect) -> Rect {
-    let points = [
-        point(m, r[0], r[1]),
-        point(m, r[2], r[1]),
-        point(m, r[2], r[3]),
-        point(m, r[0], r[3]),
-    ];
+    let points = quad(m, r);
     let mut b = [
         f32::INFINITY,
         f32::INFINITY,
@@ -75,6 +74,14 @@ fn bounds(m: Matrix, r: Rect) -> Rect {
         include(&mut b, p);
     }
     b
+}
+fn quad(m: Matrix, r: Rect) -> [[f32; 2]; 4] {
+    [
+        point(m, r[0], r[1]),
+        point(m, r[2], r[1]),
+        point(m, r[2], r[3]),
+        point(m, r[0], r[3]),
+    ]
 }
 fn include(b: &mut Rect, p: [f32; 2]) {
     b[0] = b[0].min(p[0]);
@@ -134,14 +141,128 @@ fn translate(x: f32, y: f32) -> Matrix {
     [1., 0., 0., 1., x, y]
 }
 
+fn stroke_geometry(state: &State) -> crate::ObjectHitStroke {
+    crate::ObjectHitStroke {
+        matrix: state.matrix,
+        width: state.line.max(0.),
+        cap: state.cap,
+        join: state.join,
+        miter_limit: state.miter_limit.max(1.),
+        dash: state
+            .dash
+            .as_ref()
+            .map(|dash| dash.as_ref().clone())
+            .unwrap_or_default(),
+        dash_phase: state.dash_phase,
+    }
+}
+
+fn painted_text(state: &State) -> bool {
+    state.oc_visible
+        && state.compositing_visible
+        && ((matches!(state.render, 0 | 2 | 4 | 6) && state.opacity > 0.)
+            || (matches!(state.render, 1 | 2 | 5 | 6) && state.stroke_opacity > 0.))
+}
+
+fn add_text_quad(text: &mut TextData, transform: Matrix, rect: Rect) {
+    let Some(quads) = &mut text.hit_quads else {
+        return;
+    };
+    if quads.len() >= text.hit_limit {
+        text.hit_approximate = true;
+        text.hit_truncated = true;
+        return;
+    }
+    let points = quad(transform, rect);
+    if points
+        .iter()
+        .flatten()
+        .all(|v| v.is_finite() && v.abs() <= MAX_COORD)
+    {
+        quads.push(points);
+    } else {
+        text.hit_approximate = true;
+        text.hit_truncated = true;
+    }
+}
+
+fn register_clip(
+    scan: &mut Scan,
+    state: &mut State,
+    segments: Vec<crate::PathSegment>,
+    even_odd: bool,
+) {
+    if !scan.hit_metadata {
+        return;
+    }
+    if scan.clips.len() >= MAX_HIT_CLIPS
+        || state.hit_clip_depth >= MAX_HIT_CLIP_DEPTH
+        || segments.len() > MAX_HIT_CLIP_SEGMENTS.saturating_sub(scan.clip_segments)
+    {
+        state.hit_clip_approximate = true;
+        return;
+    }
+    scan.clip_segments += segments.len();
+    let id = scan.clips.len() as u32;
+    scan.clips.push(crate::ObjectClipPath {
+        parent: state.hit_clip,
+        segments,
+        even_odd,
+    });
+    state.hit_clip = Some(id);
+    state.hit_clip_depth += 1;
+}
+
+fn rectangle_segments(points: [[f32; 2]; 4]) -> Vec<crate::PathSegment> {
+    vec![
+        crate::PathSegment::Move { to: points[0] },
+        crate::PathSegment::Line { to: points[1] },
+        crate::PathSegment::Line { to: points[2] },
+        crate::PathSegment::Line { to: points[3] },
+        crate::PathSegment::Close,
+    ]
+}
+
+fn dash_pattern(array: &Object, phase: &Object) -> Option<(Arc<Vec<f32>>, f32)> {
+    let source = array.as_array().ok()?;
+    if source.len() > 256 {
+        return None;
+    }
+    let dash: Vec<f32> = source
+        .iter()
+        .map(util::number)
+        .collect::<Result<_>>()
+        .ok()?;
+    let phase = util::number(phase).ok()?;
+    if !phase.is_finite()
+        || phase < 0.
+        || phase > MAX_COORD
+        || dash
+            .iter()
+            .any(|v| !v.is_finite() || *v < 0. || *v > MAX_COORD)
+        || (!dash.is_empty() && dash.iter().all(|v| *v == 0.))
+    {
+        return None;
+    }
+    Some((Arc::new(dash), phase))
+}
+
 #[derive(Clone)]
 struct State {
     oc_visible: bool,
+    compositing_visible: bool,
     matrix: Matrix,
     fill: Option<Color>,
     stroke: Option<Color>,
     line: f32,
     opacity: f32,
+    stroke_opacity: f32,
+    cap: u8,
+    join: u8,
+    miter_limit: f32,
+    dash: Option<Arc<Vec<f32>>>,
+    dash_phase: f32,
+    soft_mask: bool,
     // Font selection is part of graphics state. Keep the selected font object,
     // since a called Form can omit or shadow the caller's resource name.
     font: Option<Object>,
@@ -158,17 +279,28 @@ struct State {
     clip: Option<Rect>,
     clip_uncertain: bool,
     text_clip: bool,
+    hit_clip: Option<u32>,
+    hit_clip_depth: u16,
+    hit_clip_approximate: bool,
     unsafe_op: bool,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
             oc_visible: true,
+            compositing_visible: true,
             matrix: IDENTITY,
             fill: Some([0., 0., 0.]),
             stroke: Some([0., 0., 0.]),
             line: 1.,
             opacity: 1.,
+            stroke_opacity: 1.,
+            cap: 0,
+            join: 0,
+            miter_limit: 10.,
+            dash: None,
+            dash_phase: 0.,
+            soft_mask: false,
             font: None,
             decoder: None,
             size: 12.,
@@ -183,6 +315,9 @@ impl Default for State {
             clip: None,
             clip_uncertain: false,
             text_clip: false,
+            hit_clip: None,
+            hit_clip_depth: 0,
+            hit_clip_approximate: false,
             unsafe_op: false,
         }
     }
@@ -196,9 +331,14 @@ struct TextData {
     first_size: Option<f32>,
     clipping: bool,
     paint: bool,
+    visible_paint: bool,
     uncertain: bool,
     runs: Vec<crate::RichTextRun>,
     decoded_exact: bool,
+    hit_quads: Option<Vec<[[f32; 2]; 4]>>,
+    hit_limit: usize,
+    hit_approximate: bool,
+    hit_truncated: bool,
 }
 struct MarkedScope {
     visible: bool,
@@ -245,9 +385,14 @@ struct Scan<'a> {
     hashes: HashMap<ObjectId, u64>,
     hashed_bytes: usize,
     limit: usize,
+    hit_metadata: bool,
+    clips: Vec<crate::ObjectClipPath>,
+    clip_segments: usize,
+    hit_quads_remaining: usize,
 }
 struct ScanResult {
     nodes: Vec<Node>,
+    clips: Vec<crate::ObjectClipPath>,
 }
 
 // Deterministic fingerprint includes the encoded owner stream, its resource
@@ -385,11 +530,32 @@ pub(crate) fn inspect(
         .map(|n| n.info)
         .collect())
 }
+pub(crate) fn inspect_scene(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<crate::ObjectScene> {
+    let result = scan_with_hit(doc, page, limit, cmaps, true)?;
+    Ok(crate::ObjectScene {
+        objects: result.nodes.into_iter().map(|node| node.info).collect(),
+        clips: result.clips,
+    })
+}
 fn scan(
     doc: &Document,
     page: ObjectId,
     limit: usize,
     cmaps: &crate::CMapRegistry,
+) -> Result<ScanResult> {
+    scan_with_hit(doc, page, limit, cmaps, false)
+}
+fn scan_with_hit(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+    cmaps: &crate::CMapRegistry,
+    hit_metadata: bool,
 ) -> Result<ScanResult> {
     let content = content::decode(doc, page, limit)?;
     let encoded = content.encode()?;
@@ -404,6 +570,10 @@ fn scan(
         hashes: HashMap::new(),
         hashed_bytes: 0,
         limit,
+        hit_metadata,
+        clips: vec![],
+        clip_segments: 0,
+        hit_quads_remaining: MAX_HIT_QUADS,
     };
     scan_scope(
         doc,
@@ -420,7 +590,10 @@ fn scan(
         &mut scan,
         Some(encoded),
     )?;
-    Ok(ScanResult { nodes: scan.nodes })
+    Ok(ScanResult {
+        nodes: scan.nodes,
+        clips: scan.clips,
+    })
 }
 fn num_entry(doc: &Document, d: &Dictionary, key: &[u8], fallback: f32) -> f32 {
     d.get(key)
@@ -565,8 +738,29 @@ fn legacy_text_show(
     let mut advance = 0.;
     let mut ascent: f32 = 1.;
     let mut descent: f32 = -0.25;
+    let transform = mul(state.matrix, state.text_matrix);
+    let painted = painted_text(state);
     for (index, code) in codes.iter().enumerate() {
         let (w, a, d, exact) = font_width(doc, fd, *code, chars.get(index).copied())?;
+        if painted
+            && (text.hit_quads.is_some() || !text.visible_paint)
+            && chars.get(index).is_none_or(|value| !value.is_whitespace())
+            && !(!wide && *code == 32)
+        {
+            text.visible_paint = true;
+            if text.hit_quads.is_some() {
+                add_text_quad(
+                    text,
+                    transform,
+                    [
+                        advance,
+                        d * state.size + state.rise,
+                        advance + w * state.size * state.hscale,
+                        a * state.size + state.rise,
+                    ],
+                );
+            }
+        }
         advance += (w * state.size
             + state.char_space
             + if !wide && *code == 32 {
@@ -579,7 +773,6 @@ fn legacy_text_show(
         descent = descent.min(d);
         text.uncertain |= !exact;
     }
-    let transform = mul(state.matrix, state.text_matrix);
     if text.first.is_none() {
         text.first = Some(mul(transform, [state.hscale, 0., 0., 1., 0., state.rise]));
         text.first_size = Some(state.size);
@@ -637,6 +830,7 @@ fn text_show(
         ));
         text.first_size = Some(state.size);
     }
+    let painted = painted_text(state);
     for glyph in glyphs {
         let transform = mul(state.matrix, state.text_matrix);
         let spacing = state.char_space
@@ -667,6 +861,34 @@ fn text_show(
                 [advance, 0.],
             )
         };
+        if painted
+            && (text.hit_quads.is_some() || !text.visible_paint)
+            && !glyph.word_space
+            && glyph
+                .text
+                .as_ref()
+                .is_none_or(|value| !value.chars().all(char::is_whitespace))
+        {
+            text.visible_paint = true;
+            if text.hit_quads.is_some() {
+                let hit_rect = if let Some([_, vx, vy]) = glyph.vertical {
+                    [
+                        -vx * state.size * state.hscale,
+                        (glyph.descent - vy) * state.size + state.rise,
+                        (glyph.width - vx) * state.size * state.hscale,
+                        (glyph.ascent - vy) * state.size + state.rise,
+                    ]
+                } else {
+                    [
+                        0.,
+                        glyph.descent * state.size + state.rise,
+                        glyph.width * state.size * state.hscale,
+                        glyph.ascent * state.size + state.rise,
+                    ]
+                };
+                add_text_quad(text, transform, hit_rect);
+            }
+        }
         text.bounds = union(text.bounds, bounds(transform, rect));
         text.uncertain |= !glyph.exact;
         if let Some(value) = glyph.text {
@@ -767,7 +989,7 @@ fn register(
     b: Rect,
     state: &State,
     marker: Option<String>,
-    text: Option<TextData>,
+    mut text: Option<TextData>,
     resource: Option<String>,
     clipped_path: bool,
     reason: Option<String>,
@@ -844,6 +1066,36 @@ fn register(
         reflow_text: safe && kind == "text" && text.as_ref().is_some_and(|t| t.decoded_exact),
     };
     let index = scan.nodes.len();
+    let hit = scan.hit_metadata.then(|| {
+        let quads = if kind == "image" {
+            vec![quad(state.matrix, [0., 0., 1., 1.])]
+        } else {
+            text.as_mut()
+                .and_then(|t| t.hit_quads.take())
+                .unwrap_or_default()
+        };
+        scan.hit_quads_remaining = scan.hit_quads_remaining.saturating_sub(quads.len());
+        crate::ObjectHitGeometry {
+            quads,
+            fill: matches!(kind, "image" | "text" | "shading"),
+            stroke: None,
+            clip_id: state.hit_clip,
+            approximate: kind == "shading"
+                || state.hit_clip_approximate
+                || state.text_clip
+                || state.soft_mask
+                || text.as_ref().is_some_and(|t| t.hit_approximate),
+            truncated: text.as_ref().is_some_and(|t| t.hit_truncated),
+        }
+    });
+    // Keep an otherwise editable transparent object available in the inspector
+    // while excluding it from canvas picking. It can be made visible again.
+    let painted = state.compositing_visible
+        && match kind {
+            "image" | "shading" => state.opacity > 0.,
+            "text" => text.as_ref().is_some_and(|text| text.visible_paint),
+            _ => true,
+        };
     scan.nodes.push(Node {
         info: PageObject {
             id,
@@ -861,7 +1113,7 @@ fn register(
             parent_id: scope.parent.clone(),
             resource_name: resource,
             editable: safe,
-            visible,
+            visible: visible && painted,
             clipped: clipped_text,
             capabilities,
             unsupported_reason: reason,
@@ -870,6 +1122,7 @@ fn register(
             text_frame: None,
             text_frame_matrix: None,
             text_basis: text.as_ref().and_then(|t| t.first),
+            hit,
         },
         path: scope.path.clone(),
         start,
@@ -924,6 +1177,7 @@ fn scan_scope(
     let mut path_state = state.clone();
     let mut path_bounds: Option<Rect> = None;
     let mut path_clip = false;
+    let mut path_clip_even_odd = false;
     let mut path_rectangle = false;
     let mut text_start = None;
     let mut text_state = state.clone();
@@ -991,6 +1245,38 @@ fn scan_scope(
             "cs" | "sc" | "scn" => state.fill = None,
             "CS" | "SC" | "SCN" => state.stroke = None,
             "w" => state.line = nums(operation, 1)?[0],
+            "J" | "j" if scan.hit_metadata => {
+                let value = nums(operation, 1)?[0];
+                if matches!(value, 0. | 1. | 2.) {
+                    if operator == "J" {
+                        state.cap = value as u8;
+                    } else {
+                        state.join = value as u8;
+                    }
+                } else {
+                    state.hit_clip_approximate = true;
+                }
+            }
+            "M" if scan.hit_metadata => {
+                let value = nums(operation, 1)?[0];
+                if value.is_finite() && value >= 1. {
+                    state.miter_limit = value;
+                } else {
+                    state.hit_clip_approximate = true;
+                }
+            }
+            "d" if scan.hit_metadata => {
+                if let [array, phase] = operation.operands.as_slice() {
+                    if let Some((dash, phase)) = dash_pattern(array, phase) {
+                        state.dash = Some(dash);
+                        state.dash_phase = phase;
+                    } else {
+                        state.hit_clip_approximate = true;
+                    }
+                } else {
+                    state.hit_clip_approximate = true;
+                }
+            }
             "gs" => {
                 let name = operation
                     .operands
@@ -1000,6 +1286,46 @@ fn scan_scope(
                 let resources = util::dict(doc, scope.resources.get(b"ExtGState")?)?;
                 let gs = util::dict(doc, resources.get(name)?)?;
                 state.opacity = num_entry(doc, gs, b"ca", state.opacity);
+                state.stroke_opacity = num_entry(doc, gs, b"CA", state.stroke_opacity);
+                if scan.hit_metadata {
+                    for (key, target) in [
+                        (b"LC".as_slice(), &mut state.cap),
+                        (b"LJ".as_slice(), &mut state.join),
+                    ] {
+                        if gs.has(key) {
+                            let value = num_entry(doc, gs, key, -1.);
+                            if matches!(value, 0. | 1. | 2.) {
+                                *target = value as u8;
+                            } else {
+                                state.hit_clip_approximate = true;
+                            }
+                        }
+                    }
+                    let miter = num_entry(doc, gs, b"ML", state.miter_limit);
+                    if miter.is_finite() && miter >= 1. {
+                        state.miter_limit = miter;
+                    } else {
+                        state.hit_clip_approximate = true;
+                    }
+                    if let Ok(value) = gs.get(b"D") {
+                        let array = util::resolve(doc, value)?.as_array()?;
+                        if let [dash, phase] = array.as_slice() {
+                            if let Some((dash, phase)) =
+                                dash_pattern(util::resolve(doc, dash)?, util::resolve(doc, phase)?)
+                            {
+                                state.dash = Some(dash);
+                                state.dash_phase = phase;
+                            } else {
+                                state.hit_clip_approximate = true;
+                            }
+                        } else {
+                            state.hit_clip_approximate = true;
+                        }
+                    }
+                    if let Ok(mask) = gs.get(b"SMask") {
+                        state.soft_mask = util::resolve(doc, mask)?.as_name().ok() != Some(b"None");
+                    }
+                }
                 if gs.has(b"LW") {
                     state.line = num_entry(doc, gs, b"LW", state.line);
                 }
@@ -1034,9 +1360,16 @@ fn scan_scope(
                     first_size: None,
                     clipping: false,
                     paint: false,
+                    visible_paint: false,
                     uncertain: false,
                     runs: vec![],
                     decoded_exact: true,
+                    hit_quads: scan.hit_metadata.then(Vec::new),
+                    hit_limit: scan.hit_quads_remaining,
+                    // Glyph metrics describe advances/ascent/descent, not the
+                    // outline of each painted glyph or its counter-shapes.
+                    hit_approximate: true,
+                    hit_truncated: false,
                 });
             }
             "ET" => {
@@ -1218,9 +1551,11 @@ fn scan_scope(
             }
             "W" | "W*" => {
                 path_clip = true;
+                path_clip_even_odd = operator == "W*";
             }
             "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
                 if let (Some(start), Some(mut b)) = (path_start.take(), path_bounds.take()) {
+                    let clip_bounds = b;
                     if operator != "n" {
                         if matches!(operator, "S" | "s" | "B" | "B*" | "b" | "b*") {
                             let pad = state.line.abs()
@@ -1236,6 +1571,12 @@ fn scan_scope(
                         paint.stroke = state.stroke;
                         paint.line = state.line;
                         paint.opacity = state.opacity;
+                        paint.stroke_opacity = state.stroke_opacity;
+                        paint.clip = state.clip;
+                        paint.hit_clip = state.hit_clip;
+                        paint.hit_clip_depth = state.hit_clip_depth;
+                        paint.hit_clip_approximate |= state.hit_clip_approximate;
+                        paint.soft_mask = state.soft_mask;
                         let node_index = register(
                             &scope,
                             scan,
@@ -1258,15 +1599,64 @@ fn scan_scope(
                             Ok(geometry) => scan.nodes[node_index].info.path = Some(geometry),
                             Err(_) => scan.nodes[node_index].info.capabilities.edit_path = false,
                         }
+                        let fill = matches!(operator, "f" | "F" | "f*" | "B" | "B*" | "b" | "b*")
+                            && state.opacity > 0.;
+                        let stroke = matches!(operator, "S" | "s" | "B" | "B*" | "b" | "b*")
+                            && state.stroke_opacity > 0.;
+                        let info = &mut scan.nodes[node_index].info;
+                        info.visible &= fill || stroke;
+                        if let Some(hit) = &mut info.hit {
+                            hit.fill = fill;
+                            hit.stroke = stroke.then(|| stroke_geometry(&state));
+                            hit.truncated = info.path.is_none();
+                            hit.approximate |= info.path.is_none()
+                                || state.line < 0.
+                                || (fill && state.fill.is_none())
+                                || (stroke && state.stroke.is_none());
+                        }
                     }
                     if path_clip {
                         state.clip_uncertain |= !path_rectangle;
-                        state.clip = Some(state.clip.map(|c| intersect(c, b)).unwrap_or(b));
+                        // Clipping uses the path's fill region, never the
+                        // expanded stroke envelope of a simultaneous paint.
+                        state.clip = Some(
+                            state
+                                .clip
+                                .map(|c| intersect(c, clip_bounds))
+                                .unwrap_or(clip_bounds),
+                        );
+                        if scan.hit_metadata {
+                            // Do not keep reparsing/cloning large clipping
+                            // paths after their metadata budget is exhausted.
+                            if scan.clips.len() >= MAX_HIT_CLIPS
+                                || scan.clip_segments >= MAX_HIT_CLIP_SEGMENTS
+                                || state.hit_clip_depth >= MAX_HIT_CLIP_DEPTH
+                            {
+                                state.hit_clip_approximate = true;
+                            } else {
+                                match crate::vector::inspect(
+                                    &scope.ops[start..index + 1],
+                                    path_state.matrix,
+                                ) {
+                                    Ok(geometry) => register_clip(
+                                        scan,
+                                        &mut state,
+                                        geometry.segments,
+                                        path_clip_even_odd,
+                                    ),
+                                    Err(_) => state.hit_clip_approximate = true,
+                                }
+                            }
+                        }
                     }
                 } else if operator != "n" {
                     return Err(invalid("paint operator without a current path"));
+                } else if path_clip {
+                    state.clip = Some([0.; 4]);
+                    register_clip(scan, &mut state, vec![], path_clip_even_odd);
                 }
                 path_clip = false;
+                path_clip_even_odd = false;
             }
             "Do" => {
                 if path_start.is_some() {
@@ -1296,7 +1686,7 @@ fn scan_scope(
                     .unwrap_or(b"");
                 let marker = markers.iter().rev().find_map(|m| m.id.clone());
                 if subtype == b"Image" {
-                    register(
+                    let node = register(
                         &scope,
                         scan,
                         scope_hash,
@@ -1311,6 +1701,15 @@ fn scan_scope(
                         false,
                         None,
                     )?;
+                    if let Some(hit) = &mut scan.nodes[node].info.hit {
+                        hit.approximate |= stream.dict.has(b"SMask")
+                            || stream.dict.has(b"Mask")
+                            || stream
+                                .dict
+                                .get(b"ImageMask")
+                                .and_then(Object::as_bool)
+                                .unwrap_or(false);
+                    }
                 } else if subtype == b"Form" {
                     let fm = stream
                         .dict
@@ -1335,6 +1734,14 @@ fn scan_scope(
                     let fm = mul(state.matrix, fm);
                     let bbox = util::rect(doc, stream.dict.get(b"BBox")?)?;
                     let b = bounds(fm, bbox);
+                    let transparency_group = stream
+                        .dict
+                        .get(b"Group")
+                        .ok()
+                        .and_then(|value| util::dict(doc, value).ok())
+                        .and_then(|group| group.get(b"S").ok())
+                        .and_then(|subtype| subtype.as_name().ok())
+                        == Some(b"Transparency");
                     let node_index = register(
                         &scope,
                         scan,
@@ -1350,6 +1757,9 @@ fn scan_scope(
                         false,
                         None,
                     )?;
+                    if transparency_group && paint_state.opacity <= 0. {
+                        scan.nodes[node_index].info.visible = false;
+                    }
                     if stream.dict.has(b"Group")
                         || stream.dict.has(b"OC")
                         || stream.dict.has(b"Ref")
@@ -1361,6 +1771,11 @@ fn scan_scope(
                     let cycle = id.is_some_and(|id| scan.forms.contains(&id));
                     if scope.path.len() >= MAX_FORM_DEPTH || cycle {
                         scan.nodes[node_index].info.unsupported_reason=Some("Nested Form content was not expanded because of its depth or a recursive reference; the Form remains an atomic object.".into());
+                        if let Some(hit) = &mut scan.nodes[node_index].info.hit {
+                            hit.quads.push(quad(fm, bbox));
+                            hit.fill = true;
+                            hit.approximate = true;
+                        }
                         continue;
                     }
                     let remaining = scan
@@ -1391,6 +1806,25 @@ fn scan_scope(
                     let mut initial = paint_state.clone();
                     initial.matrix = fm;
                     initial.clip_uncertain |= !axis_aligned(fm);
+                    if transparency_group {
+                        // Transparency groups composite with the caller's ca,
+                        // but their internal alpha constants start at one.
+                        // An outer soft mask still makes descendant coverage
+                        // approximate after the group's internal mask reset.
+                        initial.compositing_visible &= paint_state.opacity > 0.;
+                        initial.opacity = 1.;
+                        initial.stroke_opacity = 1.;
+                        initial.hit_clip_approximate |= initial.soft_mask;
+                        initial.soft_mask = false;
+                    }
+                    if scan.hit_metadata {
+                        register_clip(
+                            scan,
+                            &mut initial,
+                            rectangle_segments(quad(fm, bbox)),
+                            false,
+                        );
+                    }
                     let clip = Some(state.clip.map(|c| intersect(c, b)).unwrap_or(b));
                     if let Some(id) = id {
                         scan.forms.insert(id);
@@ -1422,6 +1856,10 @@ fn scan_scope(
                         scan.nodes[node_index].info.capabilities.ungroup = false;
                     }
                     if bounded_children {
+                        let editable_children = scan.nodes[node_index + 1..].iter().any(|child| {
+                            child.info.editable
+                                && child.info.parent_id.as_deref() == Some(parent.as_str())
+                        });
                         let visible_bounds = scan.nodes[node_index + 1..]
                             .iter()
                             .filter(|child| {
@@ -1436,16 +1874,25 @@ fn scan_scope(
                             form.bounds = bounds;
                         } else {
                             form.visible = false;
-                            form.editable = false;
-                            form.capabilities = ObjectCapabilities::default();
-                            form.unsupported_reason.get_or_insert_with(|| {
-                                "Form contains no visible paint within its clipping region.".into()
-                            });
+                            if !editable_children {
+                                form.editable = false;
+                                form.capabilities = ObjectCapabilities::default();
+                                form.unsupported_reason.get_or_insert_with(|| {
+                                    "Form contains no visible paint within its clipping region."
+                                        .into()
+                                });
+                            }
                         }
+                    } else if let Some(hit) = &mut scan.nodes[node_index].info.hit {
+                        // Unknown paints retain the Form's conservative region.
+                        // Expanded ordinary Forms are selected via descendants.
+                        hit.quads.push(quad(fm, bbox));
+                        hit.fill = true;
+                        hit.approximate = true;
                     }
                 } else {
                     bounded_paints = false;
-                    register(
+                    let node = register(
                         &scope,
                         scan,
                         scope_hash,
@@ -1460,6 +1907,10 @@ fn scan_scope(
                         false,
                         Some("Unsupported XObject subtype".into()),
                     )?;
+                    if let Some(hit) = &mut scan.nodes[node].info.hit {
+                        hit.approximate = true;
+                        hit.truncated = true;
+                    }
                 }
             }
             "BI" => {
@@ -1467,7 +1918,7 @@ fn scan_scope(
                     path_state.unsafe_op = true;
                 }
                 let valid = matches!(operation.operands.as_slice(), [Object::Stream(_)]);
-                register(
+                let node = register(
                     &scope,
                     scan,
                     scope_hash,
@@ -1482,6 +1933,22 @@ fn scan_scope(
                     false,
                     (!valid).then(|| "Inline image cannot be round-tripped by the parser".into()),
                 )?;
+                if let (Some(hit), [Object::Stream(stream)]) = (
+                    &mut scan.nodes[node].info.hit,
+                    operation.operands.as_slice(),
+                ) {
+                    hit.approximate |= stream.dict.has(b"SMask")
+                        || stream.dict.has(b"Mask")
+                        || [b"IM".as_slice(), b"ImageMask".as_slice()]
+                            .into_iter()
+                            .any(|key| {
+                                stream
+                                    .dict
+                                    .get(key)
+                                    .and_then(Object::as_bool)
+                                    .unwrap_or(false)
+                            });
+                }
             }
             "sh" => {
                 if path_start.is_some() {
@@ -1604,9 +2071,23 @@ fn scan_scope(
                         first_size: Some(size),
                         clipping: false,
                         paint: true,
+                        visible_paint: frame
+                            .runs
+                            .iter()
+                            .all(|run| run.text.chars().all(char::is_whitespace))
+                            || scan.nodes[first_node..]
+                                .iter()
+                                .any(|node| node.info.visible),
                         uncertain: false,
                         runs: frame.runs.clone(),
                         decoded_exact: true,
+                        hit_quads: scan
+                            .hit_metadata
+                            .then(|| vec![quad(before.matrix, frame.rect)]),
+                        hit_limit: 1,
+                        // This is the authored semantic frame, not glyph ink.
+                        hit_approximate: true,
+                        hit_truncated: false,
                     };
                     let mut appearance = before.clone();
                     appearance.fill = frame.runs.first().map(|r| r.color);

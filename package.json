@@ -21,7 +21,8 @@
     "format": "prettier --write web tests scripts apps/pdf-studio/wwwroot package.json .github/workflows/pages.yml",
     "format:check": "prettier --check web tests scripts apps/pdf-studio/wwwroot package.json .github/workflows/pages.yml",
     "test:browser:tools": "node tests/browser-document-tools.mjs",
-    "test:browser:guidance": "node tests/browser-guidance.mjs"
+    "test:browser:guidance": "node tests/browser-guidance.mjs",
+    "test:browser:object-selection": "node tests/browser-object-selection.mjs"
   },
   "dependencies": {
     "@pdf-lib/fontkit": "1.1.1",

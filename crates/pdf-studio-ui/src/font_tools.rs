@@ -1,16 +1,19 @@
 //! Shared staged font import for the object inspector and text-story composer.
-use crate::{command, dispatch, widgets::*};
+use crate::{command, dispatch, state::PdfEditingSnapshot, widgets::*};
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_controls::primitives::SelectingItemsControl;
 use ferroui_view::prelude::*;
 use serde_json::{json, Value};
 
-pub(crate) fn import_panel(editing: &Value, enabled: bool) -> Element {
+pub(crate) fn import_panel(editing: &PdfEditingSnapshot, enabled: bool) -> Element {
     let pending = &editing["pendingFont"];
     if pending.is_null() {
         return Element::Empty;
     }
     let faces = pending["faces"].as_array().cloned().unwrap_or_default();
+    let binding = editing.object_ui_binding(&[]);
+    let pending_file = pending["fileName"].clone();
+    let pending_format = pending["format"].clone();
     let face_index = pending["faceIndex"].as_u64().unwrap_or(0);
     let selected = faces
         .iter()
@@ -70,9 +73,13 @@ pub(crate) fn import_panel(editing: &Value, enabled: bool) -> Element {
             {combo_box().name("pdf-font-import-face").automation_properties_name(Some("Font collection face".into()))
                 .horizontal_alignment(HorizontalAlignment::Stretch).min_width(0.0).min_height(44.0).is_enabled(enabled&&!busy).selected_index(selected as i32)
                 .on_changed(SelectingItemsControl::selected_index_property(),move |index| {
+                    let current=crate::snapshot();
+                    let pending=&current.pdf_editing["pendingFont"];
+                    if !binding.matches(&current.pdf_editing)||pending["faceIndex"].as_u64()!=Some(face_index)
+                        ||pending["fileName"]!=pending_file||pending["format"]!=pending_format||pending["faces"].as_array()!=Some(&faces){return;}
                     if let Some(face) = faces.get(*index as usize) {
                         if let Some(index) = face["index"].as_u64() {
-                            if crate::snapshot().pdf_editing["pendingFont"]["faceIndex"].as_u64() != Some(index) {
+                            if pending["faceIndex"].as_u64() != Some(index) {
                                 dispatch(json!({"type":"pdf-font-face-select","index":index}));
                             }
                         }
