@@ -277,7 +277,10 @@ try {
       `(()=>{const all=${layoutExpression},view=all.find(x=>x.name==='pages-scroll');if(!view)return null;const row=all.filter(x=>x.name.startsWith('page-row-')&&x.name!==${JSON.stringify(`page-row-${excludedId}`)}&&x.y<view.y+view.height&&x.y+x.height>view.y).sort((a,b)=>Math.abs(a.y-view.y)-Math.abs(b.y-view.y))[0];return row?.name.slice('page-row-'.length);})()`,
     );
     assert(id, 'No realized row intersects the page-list viewport');
-    await scrollTo(`page-${id}`, 'pages-scroll');
+    // Align the complete 96px row, including its batch checkbox. The inner
+    // page button is only 90px tall and can already fit while the row remains
+    // clipped by 3px at either edge of a short phone viewport.
+    await scrollTo(`page-row-${id}`, 'pages-scroll');
     await frames();
     row = (await visibleRows()).find((item) => item.id === id);
     assert(row, 'A complete page row cannot fit in the page-list viewport');
