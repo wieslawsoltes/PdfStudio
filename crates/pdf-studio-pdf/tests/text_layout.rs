@@ -28,6 +28,8 @@ fn frame(text: &str) -> TextFrame {
         alignment: TextAlignment::Start,
         direction: TextDirection::Auto,
         writing_mode: WritingMode::Horizontal,
+        text_orientation: Default::default(),
+        story_link: None,
         line_spacing: 1.2,
         paragraph_spacing: 0.,
         overflow: TextOverflow::Error,

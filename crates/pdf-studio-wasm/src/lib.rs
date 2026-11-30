@@ -2,14 +2,18 @@
 //! Pixel and PDF buffers cross the boundary as typed arrays, never JSON arrays.
 
 mod composer;
+mod conversion;
 mod editor;
+mod font_tools;
 mod imaging;
 mod signing;
 
 pub use composer::PdfComposer;
+pub use conversion::OfficeExportArtifact;
 pub use editor::PdfEditorSession;
+pub use font_tools::*;
 pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
-pub use signing::PdfSigningSession;
+pub use signing::*;
 
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;

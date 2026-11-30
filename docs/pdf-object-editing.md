@@ -321,12 +321,10 @@ npm run test:browser:objects
 
 The browser run writes desktop/mobile captures, `tmp/object-editing.json`, and
 `tmp/object-edited.pdf`, and `tmp/object-cross-document.pdf`; CI retains these alongside the other editor evidence.
-This implementation extends native object manipulation and explicit text layout;
-it does not claim exhaustive Acrobat product coverage. Remaining boundaries
-include automatic document-wide reading-order/paragraph reconstruction, linked
-text-frame stories, arbitrary unavailable font programs, automatic mixed upright/
-sideways vertical typography, unsupported graphics-state isolation, XFA assembly,
-and application-specific catalog conflicts. Dedicated prepress, output-profile,
-accessibility remediation, signature-chain/revocation trust, and standards-validation
-workflows require their own implementations and verification. Successful native
-object editing alone does not establish those product capabilities.
+Native object manipulation is now integrated with [document tools](document-tools.md),
+including linked text stories, mixed vertical orientation, layer/configuration
+editing, tag authoring and tagged assembly, preflight/output-intent controls,
+certificate validation and Office conversion. Missing font programs, unresolved
+graphics-state dependencies, pure dynamic XFA layout, conflicting opaque private
+extensions and independently certified standards/product coverage remain explicit
+interoperability limits. See the [capability matrix](editing-workspace.md#precise-capability-boundaries).

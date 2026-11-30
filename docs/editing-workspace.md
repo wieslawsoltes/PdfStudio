@@ -64,17 +64,22 @@ The [Fluent workspace](fluent-workspace.md) describes the shared navigation and 
 
 ## Precise capability boundaries
 
-| Area | Implemented | Remaining boundary |
+| Area | Implemented | Explicit interoperability boundary |
 | --- | --- | --- |
-| Existing text | Mixed-style frame reflow, bidi/script shaping, font matching, embedded/registered font reuse, horizontal/vertical text, embedded and registered CMaps | No recovery of missing subset glyphs, automatic reconstruction of arbitrary page paragraphs, linked text frames, or document-wide layout inference; exact shaping requires an available font |
-| Images | Per-occurrence transforms/replacement, alpha soft masks, supported inline-image promotion, portable graph clipboard | Unsupported inline encodings and external/resource-dependent objects expose capability reasons; no arbitrary codec reconstruction |
-| Paths and Forms | Bézier anchors/controls, exact subdivision, line/cubic conversion, native grouping/ungrouping, nested occurrence editing, portable clipboard | Ungrouping rejects transparency/layer/reference Forms whose semantics cannot be flattened; unresolved graphics-state dependencies reject unsafe operations |
-| Forms | Common AcroForm values and new fields with appearances | XFA, JavaScript calculations/actions and signature-widget form editing are not implemented |
-| Review | Rich native annotations, replies/states, geometry/property editing, clipboard/layer ordering, XFDF | Unsupported imported appearance types remain intact in original saves |
-| Page editing | Native subset, reorder, duplicate and mixed-source saves retain supported catalogs, forms, links, labels and attachments | XFA assembly, combined tagged reading order, conflicting private extensions and arbitrary action-script field-name rewriting require specialized handling; scan/export layout retains separate semantics |
-| Signing | DocuSign configured workflows, complete pinned eSignature route catalog, incremental CMS preparation | Certificate trust, TSA/OCSP/CRL, PAdES/LTV, billing/entitlements and every provider-specific UI workflow are not supplied |
-| Standards/conversion | Native PDF creation, review and original-graph editing | No PDF/A/PDF/UA conformance certification, Office reconstruction, or Acrobat plug-in compatibility |
-| Encrypted files | Reusable Rust API accepts password and explicit decrypted-output policy | Browser import password UI is not yet exposed |
+| Existing text | Mixed styled frames, linked stories across pages, UTF-8 source ranges, overset preview, bidi/script shaping, CFF/CID font maps, collection-face import, mixed vertical orientation, reviewable paragraph/table/order analysis | Missing subset glyphs and arbitrary authoring intent cannot be recovered; geometric proposals require review; transformed WOFF2 cases outside the bounded decoder report normalization requirements |
+| Images and paths | Per-occurrence editing, alpha replacement, filtered inline-image framing/promotion, Bézier editing, grouping and portable resource graphs | Unresolved graphics dependencies and unsupported codecs remain capability-gated; edits do not synthesize absent resource data |
+| Layers and structure | OCG/OCMD visibility, usage, locks, configurations, occurrence/page membership, native tags, reading order, alternative text, ParentTree repair and tagged subset/duplicate/merge | Context-dependent usage needs its context; automatic tags and structural checks do not certify PDF/UA or semantic reading order |
+| Forms | Field authoring/properties/rename/delete, choices/radio/signature widgets, validated declarative calculations, XFA packet/dataset exchange and explicit native fallback conversion | No arbitrary PDF JavaScript/FormCalc execution or dynamic XFA layout engine; other readers display calculated values but do not execute private declarative rules |
+| Review and pages | Native annotations/appearances, threads/states, XFDF, graph-preserving assembly and remapped supported catalogs | Unsupported imported appearance types remain preserved; incompatible private extensions and opaque action scripts can block a conflicting transformation |
+| Signing | Configured DocuSign workflows and complete pinned eSignature routes; PKCS12/PKCS8 identities, RSA/ECDSA CMS, supplied trust-chain validation, RFC3161, OCSP/CRL and incremental DSS evidence | No automatic OS trust-store access, Adobe/qualified-provider accreditation, complete policy processing or blanket PAdES/LTV certification; provider account entitlements remain external |
+| Standards and conversion | Preflight findings, page boxes/labels, XMP, ICC output intent, sanitization, lossless optimization, attachments, comparison and editable DOCX/XLSX/PPTX exports | Prerequisite checks are not conformance certificates; output intent is not a color-conversion/separation engine; Office conversion reports layout substitutions and omitted artwork; proprietary Acrobat plug-in ABI compatibility is not supplied |
+| Protected documents | Native password-opening workflow, explicit editable decrypted copies, randomized AES-256 R6 export and permission controls | Supporting readers enforce permission flags; passwords/keys remain transient; ordinary content edits do not silently invalidate signatures |
+
+The [native document tools guide](document-tools.md) maps these capabilities to
+app panels and reusable APIs. The [certificate guide](certificate-signing.md)
+and [Office guide](office-export.md) state the exact cryptographic and conversion
+scope. These implemented workflows do not establish exhaustive commercial
+Acrobat or DocuSign product equivalence.
 
 ## Design references
 

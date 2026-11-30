@@ -111,6 +111,7 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                     {choice(draft,"Paragraph alignment","objectFrameAlignment",&[("start","Start"),("end","End"),("left","Left"),("center","Center"),("right","Right"),("justify","Justified")])}
                     {choice(draft,"Text direction","objectFrameDirection",&[("auto","Automatic"),("ltr","Left to right"),("rtl","Right to left")])}
                     {choice(draft,"Writing mode","objectFrameWritingMode",&[("horizontal","Horizontal"),("vertical_rl","Vertical · right to left"),("vertical_lr","Vertical · left to right")])}
+                    {choice(draft,"Vertical orientation","objectFrameOrientation",&[("upright","Keep glyphs upright"),("mixed","Mixed · rotate Latin"),("sideways","Sideways")])}
                     {field_grid([input(draft,"Line spacing (× font size)","objectFrameLineSpacing"),input(draft,"Paragraph spacing","objectFrameParagraphSpacing")],2)}
                     {choice(draft,"When text exceeds the frame","objectFrameOverflow",&[("error","Report overflow"),("clip","Clip to frame")])}
                 }

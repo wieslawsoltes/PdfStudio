@@ -24,6 +24,30 @@ const CMS_CONTAINER: &[u8] = &[
 ];
 
 #[test]
+fn rejects_unbounded_signature_metadata_before_loading_document() {
+    for options in [
+        SignatureOptions {
+            field_name: "s".repeat(257),
+            ..Default::default()
+        },
+        SignatureOptions {
+            reason: "r".repeat(4097),
+            ..Default::default()
+        },
+        SignatureOptions {
+            signer_name: "s".repeat(4097),
+            ..Default::default()
+        },
+        SignatureOptions {
+            location: "l".repeat(4097),
+            ..Default::default()
+        },
+    ] {
+        assert!(prepare_pdf_signature(&fixture(), options).is_err());
+    }
+}
+
+#[test]
 fn preserves_original_revision_and_signs_every_byte_except_contents() {
     let original = fixture();
     let prepared = prepare_pdf_signature(

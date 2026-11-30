@@ -8,6 +8,13 @@ use lopdf::{
     dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat,
 };
 
+#[path = "inline_images.rs"]
+mod inline_images;
+
+pub(crate) fn decode_bytes(bytes: &[u8], limit: usize) -> Result<Content> {
+    inline_images::decode(bytes, limit)
+}
+
 /// Decode every content stream against one cumulative budget. Unlike convenience
 /// extractors, this never treats failed decompression as raw PDF operators.
 pub(crate) fn decode(doc: &Document, page: ObjectId, limit: usize) -> Result<Content> {
@@ -45,7 +52,7 @@ pub(crate) fn decode(doc: &Document, page: ObjectId, limit: usize) -> Result<Con
     if let Ok(contents) = doc.get_dictionary(page)?.get(b"Contents") {
         collect(doc, contents, &mut bytes, limit, 0)?;
     }
-    Ok(Content::decode_strict(&bytes)?)
+    decode_bytes(&bytes, limit)
 }
 
 struct RunLocation {

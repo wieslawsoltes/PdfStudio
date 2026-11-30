@@ -373,10 +373,18 @@ if (binary) {
 
   test('actual worker exposes native editing and assembly and releases bounded sessions', async () => {
     const source = (await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8'))
-      .replace("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href))
+      .replaceAll("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href))
       .replace(
         "'./lib/pdf-native-assembly.js'",
         JSON.stringify(new URL('../web/lib/pdf-native-assembly.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/certificate-worker.js'",
+        JSON.stringify(new URL('../web/lib/certificate-worker.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/font-worker.js'",
+        JSON.stringify(new URL('../web/lib/font-worker.js', import.meta.url).href),
       );
     const worker = join(temporary, 'editing-worker.mjs');
     await writeFile(worker, source);
@@ -396,6 +404,25 @@ if (binary) {
         assert.equal(response.message.id, id);
         return response;
       };
+      const collection = new Uint8Array(
+        await readFile(
+          new URL('../crates/pdf-studio-pdf/tests/fixtures/fonts/fixture-cff.ttc', import.meta.url),
+        ),
+      );
+      const faces = await call({ operation: 'font-container-inspect', bytes: collection });
+      assert.equal(faces.message.result.faces.length, 2);
+      const extracted = await call({
+        operation: 'font-container-extract',
+        bytes: collection,
+        index: 1,
+      });
+      assert.equal(extracted.transfer[0], extracted.message.result.bytes.buffer);
+      const selectedFace = await call({
+        operation: 'font-container-inspect',
+        bytes: extracted.message.result.bytes,
+      });
+      assert.equal(selectedFace.message.result.faces.length, 1);
+      assert.equal(selectedFace.message.result.faces[0].name, faces.message.result.faces[1].name);
       const bytes = await fixture();
       const inspected = await call({ operation: 'pdf-inspect', bytes, page: 0 });
       assert.equal(inspected.message.result.info.fields.length, 2);

@@ -48,6 +48,15 @@ pub enum Pane {
     Export,
     Document,
     View,
+    Layers,
+    Accessibility,
+    Production,
+    Protect,
+    Compare,
+    Find,
+    Stories,
+    Attachments,
+    Convert,
 }
 
 impl Pane {
@@ -65,6 +74,15 @@ impl Pane {
             Self::Export => "export",
             Self::Document => "document",
             Self::View => "view",
+            Self::Layers => "layers",
+            Self::Accessibility => "accessibility",
+            Self::Production => "production",
+            Self::Protect => "protect",
+            Self::Compare => "compare-pdf",
+            Self::Find => "find-text",
+            Self::Stories => "text-stories",
+            Self::Attachments => "attachments",
+            Self::Convert => "convert",
         }
     }
 
@@ -82,6 +100,15 @@ impl Pane {
             Self::Export => "Save & export",
             Self::Document => "Document actions",
             Self::View => "View settings",
+            Self::Layers => "Layers",
+            Self::Accessibility => "Accessibility & tags",
+            Self::Production => "Print & document production",
+            Self::Protect => "Protect & certificates",
+            Self::Compare => "Compare documents",
+            Self::Find => "Find & replace",
+            Self::Stories => "Linked text stories",
+            Self::Attachments => "Attachments",
+            Self::Convert => "Export to Office",
         }
     }
 
@@ -97,8 +124,33 @@ impl Pane {
             "comments" => Self::Comments,
             "export" => Self::Export,
             "view" => Self::View,
+            "layers" => Self::Layers,
+            "accessibility" => Self::Accessibility,
+            "production" => Self::Production,
+            "protect" => Self::Protect,
+            "compare-pdf" => Self::Compare,
+            "find-text" => Self::Find,
+            "text-stories" => Self::Stories,
+            "attachments" => Self::Attachments,
+            "convert" => Self::Convert,
             _ => return None,
         })
+    }
+
+    pub fn document_tools(self) -> bool {
+        matches!(
+            self,
+            Self::Forms
+                | Self::Layers
+                | Self::Accessibility
+                | Self::Production
+                | Self::Protect
+                | Self::Compare
+                | Self::Find
+                | Self::Stories
+                | Self::Attachments
+                | Self::Convert
+        )
     }
 }
 

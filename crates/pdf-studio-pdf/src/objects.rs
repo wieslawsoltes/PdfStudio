@@ -126,12 +126,17 @@ fn op(name: &str) -> Operation {
 fn number_op(name: &str, values: &[f32]) -> Operation {
     Operation::new(name, values.iter().copied().map(Object::Real).collect())
 }
+fn axis_aligned(matrix: Matrix) -> bool {
+    (matrix[1].abs() < 1e-6 && matrix[2].abs() < 1e-6)
+        || (matrix[0].abs() < 1e-6 && matrix[3].abs() < 1e-6)
+}
 fn translate(x: f32, y: f32) -> Matrix {
     [1., 0., 0., 1., x, y]
 }
 
 #[derive(Clone)]
 struct State {
+    oc_visible: bool,
     matrix: Matrix,
     fill: Option<Color>,
     stroke: Option<Color>,
@@ -151,12 +156,14 @@ struct State {
     text_matrix: Matrix,
     line_matrix: Matrix,
     clip: Option<Rect>,
+    clip_uncertain: bool,
     text_clip: bool,
     unsafe_op: bool,
 }
 impl Default for State {
     fn default() -> Self {
         Self {
+            oc_visible: true,
             matrix: IDENTITY,
             fill: Some([0., 0., 0.]),
             stroke: Some([0., 0., 0.]),
@@ -174,6 +181,7 @@ impl Default for State {
             text_matrix: IDENTITY,
             line_matrix: IDENTITY,
             clip: None,
+            clip_uncertain: false,
             text_clip: false,
             unsafe_op: false,
         }
@@ -193,6 +201,7 @@ struct TextData {
     decoded_exact: bool,
 }
 struct MarkedScope {
+    visible: bool,
     id: Option<String>,
     start: usize,
     before: State,
@@ -223,7 +232,8 @@ struct Scope {
     parent: Option<String>,
     path: Vec<usize>,
 }
-struct Scan {
+struct Scan<'a> {
+    visibility: crate::layer_tools::LayerVisibility<'a>,
     nodes: Vec<Node>,
     cmaps: crate::CMapRegistry,
     // The renderer's initial page clip bounds unbounded shading only. Keep it
@@ -235,6 +245,9 @@ struct Scan {
     hashes: HashMap<ObjectId, u64>,
     hashed_bytes: usize,
     limit: usize,
+}
+struct ScanResult {
+    nodes: Vec<Node>,
 }
 
 // Deterministic fingerprint includes the encoded owner stream, its resource
@@ -372,7 +385,12 @@ pub(crate) fn inspect(
         .map(|n| n.info)
         .collect())
 }
-fn scan(doc: &Document, page: ObjectId, limit: usize, cmaps: &crate::CMapRegistry) -> Result<Scan> {
+fn scan(
+    doc: &Document,
+    page: ObjectId,
+    limit: usize,
+    cmaps: &crate::CMapRegistry,
+) -> Result<ScanResult> {
     let content = content::decode(doc, page, limit)?;
     let decoded = Content {
         operations: content.operations.clone(),
@@ -380,6 +398,7 @@ fn scan(doc: &Document, page: ObjectId, limit: usize, cmaps: &crate::CMapRegistr
     .encode()?
     .len();
     let mut scan = Scan {
+        visibility: crate::layer_tools::LayerVisibility::new(doc, None, &HashMap::new())?,
         nodes: vec![],
         cmaps: cmaps.clone(),
         page_clip: intersect(pages::media_box(doc, page)?, pages::crop_box(doc, page)?),
@@ -403,7 +422,7 @@ fn scan(doc: &Document, page: ObjectId, limit: usize, cmaps: &crate::CMapRegistr
         },
         &mut scan,
     )?;
-    Ok(scan)
+    Ok(ScanResult { nodes: scan.nodes })
 }
 fn num_entry(doc: &Document, d: &Dictionary, key: &[u8], fallback: f32) -> f32 {
     d.get(key)
@@ -759,7 +778,15 @@ fn register(
         return Err(PdfError::Limit("page paint occurrence count".into()));
     }
     let clipped = state.clip.map(|clip| intersect(b, clip));
-    let visible = clipped.is_none_or(|r| r[0] < r[2] && r[1] < r[3]);
+    let clipped_text = state.clip_uncertain
+        || state.text_clip
+        || clipped.is_some_and(|visible| {
+            visible
+                .into_iter()
+                .zip(b)
+                .any(|(a, b)| (a - b).abs() > 0.0001)
+        });
+    let visible = state.oc_visible && clipped.is_none_or(|r| r[0] < r[2] && r[1] < r[3]);
     let b = nonempty(clipped.filter(|r| r[0] < r[2] && r[1] < r[3]).unwrap_or(b));
     if b.iter().any(|n| !n.is_finite() || n.abs() > MAX_COORD) {
         return Err(PdfError::Limit("page object geometry".into()));
@@ -772,7 +799,13 @@ fn register(
         .unwrap_or(local_id);
     let reason = reason
         .or_else(|| {
-            (!visible).then(|| "Object is fully outside its current clipping region.".into())
+            (!visible).then(|| {
+                if state.oc_visible {
+                    "Object is fully outside its current clipping region.".into()
+                } else {
+                    "Object is hidden by its optional-content layer configuration.".into()
+                }
+            })
         })
         .or_else(|| {
             state
@@ -831,12 +864,14 @@ fn register(
             resource_name: resource,
             editable: safe,
             visible,
+            clipped: clipped_text,
             capabilities,
             unsupported_reason: reason,
             path: None,
             text_runs: text.as_ref().map(|t| t.runs.clone()).unwrap_or_default(),
             text_frame: None,
             text_frame_matrix: None,
+            text_basis: text.as_ref().and_then(|t| t.first),
         },
         path: scope.path.clone(),
         start,
@@ -880,11 +915,15 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
     let mut path_state = state.clone();
     let mut path_bounds: Option<Rect> = None;
     let mut path_clip = false;
+    let mut path_rectangle = false;
     let mut text_start = None;
     let mut text_state = state.clone();
     let mut text_data: Option<TextData> = None;
     let mut bounded_paints = true;
     for (index, operation) in scope.ops.iter().enumerate() {
+        // Optional-content scopes are independent of q/Q. Hidden operators still
+        // execute their graphics/text state changes; only paint visibility changes.
+        state.oc_visible = scope.initial.oc_visible && markers.iter().all(|scope| scope.visible);
         let operator = operation.operator.as_str();
         match operator {
             "q" => {
@@ -1080,6 +1119,12 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 let t = text_data
                     .as_mut()
                     .ok_or_else(|| invalid("text paint outside BT/ET"))?;
+                if t.paint {
+                    t.uncertain |= text_state.oc_visible != state.oc_visible;
+                    text_state.oc_visible |= state.oc_visible;
+                } else {
+                    text_state.oc_visible = state.oc_visible;
+                }
                 if operator == "'" || operator == "\"" {
                     if operator == "\"" {
                         if operation.operands.len() != 3 {
@@ -1134,6 +1179,9 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 if path_start.is_none() {
                     path_start = Some(index);
                     path_state = state.clone();
+                    path_rectangle = operator == "re" && axis_aligned(state.matrix);
+                } else {
+                    path_rectangle = false;
                 }
                 let pairs = match operator {
                     "m" | "l" => nums(operation, 2)?,
@@ -1174,6 +1222,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                             b = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
                         }
                         let mut paint = path_state.clone();
+                        paint.oc_visible = state.oc_visible;
                         paint.fill = state.fill;
                         paint.stroke = state.stroke;
                         paint.line = state.line;
@@ -1202,6 +1251,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         }
                     }
                     if path_clip {
+                        state.clip_uncertain |= !path_rectangle;
                         state.clip = Some(state.clip.map(|c| intersect(c, b)).unwrap_or(b));
                     }
                 } else if operator != "n" {
@@ -1226,6 +1276,10 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 let xobjects = util::dict(doc, scope.resources.get(b"XObject")?)?;
                 let value = xobjects.get(name)?;
                 let stream = util::resolve(doc, value)?.as_stream()?;
+                let mut paint_state = state.clone();
+                if let Ok(membership) = stream.dict.get(b"OC") {
+                    paint_state.oc_visible &= scan.visibility.visible(membership)?;
+                }
                 let subtype = stream
                     .dict
                     .get(b"Subtype")
@@ -1241,7 +1295,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         index + 1,
                         "image",
                         bounds(state.matrix, [0., 0., 1., 1.]),
-                        &state,
+                        &paint_state,
                         marker,
                         None,
                         Some(String::from_utf8_lossy(name).into()),
@@ -1280,7 +1334,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         index + 1,
                         "form",
                         b,
-                        &state,
+                        &paint_state,
                         marker,
                         None,
                         Some(String::from_utf8_lossy(name).into()),
@@ -1309,7 +1363,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     if scan.decoded > scan.limit {
                         return Err(PdfError::Limit("nested Form content bytes".into()));
                     }
-                    let ops = Content::decode_strict(&bytes)?.operations;
+                    let ops = content::decode_bytes(&bytes, scan.limit)?.operations;
                     let resources = form_resources(doc, stream, &scope.resources)?;
                     if let Some(reason) = color_space_conflict(
                         doc,
@@ -1325,8 +1379,9 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     }
                     let mut path = scope.path.clone();
                     path.push(index);
-                    let mut initial = state.clone();
+                    let mut initial = paint_state.clone();
                     initial.matrix = fm;
+                    initial.clip_uncertain |= !axis_aligned(fm);
                     let clip = Some(state.clip.map(|c| intersect(c, b)).unwrap_or(b));
                     if let Some(id) = id {
                         scan.forms.insert(id);
@@ -1444,6 +1499,22 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                 )?;
             }
             "BMC" | "BDC" => {
+                let visible = if operator == "BDC"
+                    && operation.operands.first().and_then(|v| v.as_name().ok()) == Some(b"OC")
+                {
+                    let membership = operation
+                        .operands
+                        .get(1)
+                        .ok_or_else(|| invalid("optional-content property is missing"))?;
+                    let membership = if let Object::Name(name) = membership {
+                        util::dict(doc, scope.resources.get(b"Properties")?)?.get(name)?
+                    } else {
+                        membership
+                    };
+                    scan.visibility.visible(membership)?
+                } else {
+                    true
+                };
                 let marker = if operator == "BDC"
                     && operation.operands.first().and_then(|x| x.as_name().ok())
                         == Some(b"PdfStudioObject")
@@ -1479,6 +1550,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                     None
                 };
                 markers.push(MarkedScope {
+                    visible,
                     id: marker,
                     start: index,
                     before: state.clone(),
@@ -1488,6 +1560,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
             }
             "EMC" => {
                 let MarkedScope {
+                    visible: _,
                     id: marker,
                     start,
                     before,
@@ -1535,6 +1608,9 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         appearance.opacity = painted.info.opacity;
                         appearance.line = painted.info.stroke_width;
                     }
+                    let clipped_children = scan.nodes[first_node..]
+                        .iter()
+                        .any(|node| node.info.clipped);
                     scan.nodes.truncate(first_node);
                     let new = register(
                         &scope,
@@ -1551,6 +1627,7 @@ fn scan_scope(doc: &Document, scope: Scope, scan: &mut Scan) -> Result<bool> {
                         false,
                         None,
                     )?;
+                    scan.nodes[new].info.clipped |= clipped_children;
                     scan.nodes[new].info.text_frame = Some(frame);
                     scan.nodes[new].info.text_frame_matrix = Some(before.matrix);
                 }
@@ -2302,6 +2379,7 @@ fn selected_nodes(nodes: &[Node], targets: &[ObjectTarget]) -> Result<BTreeSet<S
 fn check_edit(node: &Node, edit: &ObjectEdit) -> Result<()> {
     let c = &node.info.capabilities;
     let enabled = match edit {
+        ObjectEdit::AssignLayer { .. } => c.transform,
         ObjectEdit::Group => c.group,
         ObjectEdit::Ungroup => c.ungroup,
         ObjectEdit::ReplacePath { .. } => c.edit_path,
@@ -2427,7 +2505,7 @@ fn rewrite_scope(
             .clone();
         let child_resources = form_resources(doc, &original, &resources)?;
         let bytes = original.get_plain_content_with_limit(context.limit)?;
-        let child_ops = Content::decode_strict(&bytes)?.operations;
+        let child_ops = content::decode_bytes(&bytes, context.limit)?.operations;
         let mut child_path = path.to_vec();
         child_path.push(index);
         let (child_ops, child_resources) =
@@ -2570,9 +2648,11 @@ fn rewrite_scope(
                     .as_stream()?
                     .clone();
             let mut prefix = form_prefix(doc, &source)?;
-            let child_ops =
-                Content::decode_strict(&source.get_plain_content_with_limit(context.limit)?)?
-                    .operations;
+            let child_ops = content::decode_bytes(
+                &source.get_plain_content_with_limit(context.limit)?,
+                context.limit,
+            )?
+            .operations;
             let child_resources = form_resources(doc, &source, &resources)?;
             let mut child_path = node.path.clone();
             child_path.push(node.paint_start);
@@ -2888,6 +2968,25 @@ fn rewrite_scope(
                 prefix.extend(body);
                 body = prefix;
             }
+            ObjectEdit::AssignLayer { id } => {
+                let layer = crate::layer_tools::inspect(doc)?
+                    .layers
+                    .into_iter()
+                    .find(|layer| layer.id == *id)
+                    .ok_or_else(|| PdfError::NotFound("optional-content layer".into()))?;
+                if layer.locked {
+                    return Err(invalid("unlock the layer before assigning content"));
+                }
+                let id = crate::layer_tools::parse_id(id)?;
+                let name = add_resource(doc, &mut resources, b"Properties", "PSLayer", id)?;
+                let mut scoped = vec![Operation::new(
+                    "BDC",
+                    vec![Object::Name(b"OC".to_vec()), Object::Name(name)],
+                )];
+                scoped.extend(body);
+                scoped.push(op("EMC"));
+                body = scoped;
+            }
             _ => {}
         }
         if let Some(id) = context.image {
@@ -2941,7 +3040,7 @@ fn object_form(doc: &mut Document, page: ObjectId, node: &Node, limit: usize) ->
             .clone();
         let child_resources = form_resources(doc, &original, &resources)?;
         let bytes = original.get_plain_content_with_limit(limit)?;
-        let child_ops = Content::decode_strict(&bytes)?.operations;
+        let child_ops = content::decode_bytes(&bytes, limit)?.operations;
         let (child_ops, child_resources) = build(
             doc,
             child_ops,
@@ -3026,7 +3125,8 @@ pub(crate) fn edit(
             let form = doc.get_object(id)?.as_stream()?.clone();
             let source_resources = util::dict(doc, form.dict.get(b"Resources")?)?.clone();
             let mut body =
-                Content::decode_strict(&form.get_plain_content_with_limit(limit)?)?.operations;
+                content::decode_bytes(&form.get_plain_content_with_limit(limit)?, limit)?
+                    .operations;
             merge_resources(
                 doc,
                 &mut group_resources,

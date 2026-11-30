@@ -1,6 +1,9 @@
 //! Explicit, measured text frames. Layout coordinates use PDF default user space.
 //! Unicode text is shaped before PDF glyph codes are assigned; rich runs remain
 //! separate styling records while line wrapping works across run boundaries.
+#[path = "vertical_orientation.rs"]
+mod vertical_orientation;
+
 use crate::{
     error::invalid,
     font::{self, FontState, ResolvedFont},
@@ -103,6 +106,31 @@ pub enum WritingMode {
     VerticalRl,
     VerticalLr,
 }
+/// Vertical glyph orientation. Mixed follows Unicode 17 UAX #50, with
+/// font-provided vert/vrt2 substitutions and documented rotated fallbacks.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum TextOrientation {
+    #[default]
+    Upright,
+    Mixed,
+    Sideways,
+}
+
+/// Stable, document-local linkage; offsets are UTF-8 bytes in the story source.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TextStoryLink {
+    pub story_id: String,
+    pub frame_index: usize,
+    pub frame_count: usize,
+    pub source_start: usize,
+    pub source_end: usize,
+    /// Base direction of a paragraph continued from an earlier frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_direction: Option<TextDirection>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TextOverflow {
@@ -124,6 +152,10 @@ pub struct TextFrame {
     pub direction: TextDirection,
     #[serde(default)]
     pub writing_mode: WritingMode,
+    #[serde(default)]
+    pub text_orientation: TextOrientation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_link: Option<TextStoryLink>,
     #[serde(default = "line_spacing")]
     pub line_spacing: f32,
     #[serde(default)]
@@ -146,12 +178,19 @@ pub struct TextGlyph {
     pub color: Color,
     pub run_index: usize,
     pub line_index: usize,
+    /// Clockwise rotation in degrees, applied in glyph space before placement.
+    #[serde(default)]
+    pub rotation_degrees: i16,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextLine {
     pub start: usize,
     pub end: usize,
+    /// Logical source consumed by this line, including trailing whitespace and
+    /// a paragraph separator. Unlike end, this is suitable for linked-frame flow.
+    #[serde(default)]
+    pub source_end: usize,
     pub bounds: Rect,
     pub baseline: [f32; 2],
     pub advance: f32,
@@ -471,6 +510,7 @@ fn shape_piece(
                 color: run.color,
                 run_index,
                 line_index: 0,
+                rotation_degrees: 0,
             };
             output.push(glyph);
             cursor += advance;
@@ -530,11 +570,87 @@ fn shape_piece(
                 color: run.color,
                 run_index,
                 line_index: 0,
+                rotation_degrees: 0,
             });
             cursor += advance;
         }
     }
     Ok((output, cursor))
+}
+
+fn oriented_pieces(
+    text: &str,
+    range: Range<usize>,
+    script: Script,
+    frame: &TextFrame,
+    font: &ResolvedFont,
+) -> Vec<(Range<usize>, Script, bool)> {
+    use vertical_orientation::Orientation;
+    let vertical = frame.writing_mode != WritingMode::Horizontal;
+    if !vertical || frame.text_orientation == TextOrientation::Upright {
+        return vec![(range, script, false)];
+    }
+    if frame.text_orientation == TextOrientation::Sideways {
+        return vec![(range, script, true)];
+    }
+    let mut result: Vec<(Range<usize>, Script, bool)> = vec![];
+    for (offset, grapheme) in text[range.clone()].grapheme_indices(true) {
+        let orientation = vertical_orientation::orientation(grapheme.chars().next().unwrap());
+        let sideways = match orientation {
+            Orientation::Upright | Orientation::TransformUpright => false,
+            Orientation::Rotated => true,
+            Orientation::TransformRotated => {
+                // Tr uses a font's actual vertical alternate. Without one the
+                // specified UAX #50 fallback is clockwise rotation, not a guess.
+                let alternate = font
+                    .data
+                    .as_ref()
+                    .and_then(|data| rustybuzz::Face::from_slice(data, 0))
+                    .is_some_and(|face| {
+                        let shape = |direction| {
+                            let mut buffer = rustybuzz::UnicodeBuffer::new();
+                            buffer.push_str(grapheme);
+                            buffer.set_direction(direction);
+                            buffer.guess_segment_properties();
+                            rustybuzz::shape(&face, &[], buffer)
+                                .glyph_infos()
+                                .iter()
+                                .map(|g| g.glyph_id)
+                                .collect::<Vec<_>>()
+                        };
+                        shape(rustybuzz::Direction::TopToBottom)
+                            != shape(rustybuzz::Direction::LeftToRight)
+                    });
+                !alternate
+            }
+        };
+        let start = range.start + offset;
+        let end = start + grapheme.len();
+        if let Some((last, _, _)) = result
+            .last_mut()
+            .filter(|(_, _, previous)| *previous == sideways)
+        {
+            last.end = end;
+        } else {
+            result.push((start..end, script, sideways));
+        }
+    }
+    result
+}
+
+fn positioned_glyph_box(font: &ResolvedFont, glyph: &TextGlyph) -> Rect {
+    let b = glyph_box(font, glyph.glyph_id, glyph.size);
+    let b = if glyph.rotation_degrees == 90 {
+        [b[1], -b[2], b[3], -b[0]]
+    } else {
+        b
+    };
+    [
+        b[0] + glyph.position[0],
+        b[1] + glyph.position[1],
+        b[2] + glyph.position[0],
+        b[3] + glyph.position[1],
+    ]
 }
 
 fn shape_line(
@@ -574,13 +690,17 @@ fn shape_line(
                 continue;
             }
             for (piece, script) in script_segments(text, start..end) {
-                pieces.push((piece, script, span));
+                for (piece, script, sideways) in
+                    oriented_pieces(text, piece, script, frame, &fonts[&span.font])
+                {
+                    pieces.push((piece, script, span, sideways));
+                }
             }
         }
         if rtl && !vertical {
             pieces.reverse()
         }
-        for (piece, script, span) in pieces {
+        for (piece, script, span, sideways) in pieces {
             let run = &frame.runs[span.run];
             let font = &fonts[&span.font];
             let (a, d) = metrics(font, run.size);
@@ -588,9 +708,23 @@ fn shape_line(
             descent = descent.max(d + (-run.baseline_shift).max(0.));
             line_height = line_height.max(run.size * frame.line_spacing);
             let (mut next, width) = shape_piece(
-                text, piece, span.run, run, font, rtl, vertical, script, work,
+                text,
+                piece,
+                span.run,
+                run,
+                font,
+                rtl,
+                vertical && !sideways,
+                script,
+                work,
             )?;
             for glyph in &mut next {
+                if sideways {
+                    let center = (a - d) / 2.;
+                    glyph.position = [glyph.position[1] - center, -glyph.position[0]];
+                    glyph.advance = [0., -glyph.advance[0]];
+                    glyph.rotation_degrees = 90;
+                }
                 if vertical {
                     glyph.position[1] -= advance
                 } else {
@@ -613,16 +747,10 @@ fn shape_line(
     }
     let mut bounds = empty_bounds();
     for glyph in &glyphs {
-        let b = glyph_box(&fonts[&glyph.font], glyph.glyph_id, glyph.size);
         include(
             &mut bounds,
-            [
-                b[0] + glyph.position[0],
-                b[1] + glyph.position[1],
-                b[2] + glyph.position[0],
-                b[3] + glyph.position[1],
-            ],
-        )
+            positioned_glyph_box(&fonts[&glyph.font], glyph),
+        );
     }
     if glyphs.is_empty() {
         bounds = [0., -descent, 0., ascent]
@@ -716,8 +844,28 @@ fn prepare(doc: &Document, state: &FontState, frame: &TextFrame, limit: usize) -
     let mut work = 0usize;
     let paragraphs = paragraphs(&text);
     for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
+        if frame.story_link.is_some()
+            && paragraph_index > 0
+            && paragraph.is_empty()
+            && paragraph.end == text.len()
+        {
+            break;
+        }
         let para = &text[paragraph.clone()];
-        let bidi = ParagraphBidiInfo::new(para, level);
+        let initial = if paragraph_index == 0 {
+            frame
+                .story_link
+                .as_ref()
+                .and_then(|link| link.initial_direction)
+                .and_then(|direction| match direction {
+                    TextDirection::Ltr => Some(Level::ltr()),
+                    TextDirection::Rtl => Some(Level::rtl()),
+                    TextDirection::Auto => None,
+                })
+        } else {
+            None
+        };
+        let bidi = ParagraphBidiInfo::new(para, initial.or(level));
         let rtl = bidi.paragraph_level.is_rtl();
         let measured = shape_line(
             &text,
@@ -908,6 +1056,13 @@ fn prepare(doc: &Document, state: &FontState, frame: &TextFrame, limit: usize) -
             layout.lines.push(TextLine {
                 start,
                 end: trimmed,
+                source_end: if last {
+                    paragraphs
+                        .get(paragraph_index + 1)
+                        .map_or(text.len(), |next| next.start)
+                } else {
+                    end
+                },
                 bounds: line_bounds,
                 baseline,
                 advance: shaped.advance,
@@ -1084,11 +1239,31 @@ pub(crate) fn render(
         let mut position = glyph.position;
         if vertical && font.wide {
             if let Some(origin) = font.origins.get(&code) {
+                let origin = if glyph.rotation_degrees == 90 {
+                    [origin[1], -origin[0]]
+                } else {
+                    *origin
+                };
                 position[0] += origin[0] * glyph.size / 1000.;
                 position[1] += origin[1] * glyph.size / 1000.;
             }
         }
-        operations.push(nums("Tm", &[1., 0., 0., 1., position[0], position[1]]));
+        let basis = if glyph.rotation_degrees == 90 {
+            [0., -1., 1., 0.]
+        } else {
+            [1., 0., 0., 1.]
+        };
+        operations.push(nums(
+            "Tm",
+            &[
+                basis[0],
+                basis[1],
+                basis[2],
+                basis[3],
+                position[0],
+                position[1],
+            ],
+        ));
         operations.push(Operation::new(
             "Tj",
             vec![Object::String(

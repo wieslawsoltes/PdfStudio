@@ -128,6 +128,29 @@ const nativeCommand = {
   },
 };
 
+test('password form fields never retain an editable secret draft or submit persisted values', async () => {
+  const { editing, requests } = await workspace();
+  await editing.refresh();
+  editing.info.fields = [
+    {
+      name: 'credentials.password',
+      field_type: 'Tx',
+      flags: 1 << 13,
+      editable: true,
+      value: { kind: 'text', value: '' },
+    },
+  ];
+  editing.draft.fieldName = 'credentials.password';
+  const requestCount = requests.length;
+  assert.throws(() => editing.option('fieldValue', 'do-not-retain'), /transient/);
+  assert.equal(editing.draft.fieldValue, '');
+  editing.draft.fieldValue = 'stale-secret';
+  assert.equal(editing.snapshot().draft.fieldValue, '');
+  await assert.rejects(editing.action('pdf-set-field'), /transient/);
+  assert.equal(editing.draft.fieldValue, '');
+  assert.equal(requests.length, requestCount);
+});
+
 function recognized(page, text) {
   page.ocr = [{ text, box: [0.1, 0.2, 0.5, 0.05], confidence: 98 }];
   page.ocrText = text;

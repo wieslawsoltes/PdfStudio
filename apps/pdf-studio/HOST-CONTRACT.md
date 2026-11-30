@@ -120,6 +120,53 @@ or history transition can initiate a new request. Active original-object selecti
 requests inspection when the phone properties sheet is closed. Global destinations do
 not initiate inspection, and late results remain subject to the host's document/page/source/epoch checks.
 
+### Native document tools
+
+`UiSnapshot.documentTools` is a transient inspection/workflow snapshot. It contains
+`loaded`, `editable`, source/document/page identity, independently available
+`data` sections (`document`, `layers`, `accessibility`, `production`, `forms`,
+`stories`, `warnings`), the editable `draft`, and optional search, comparison,
+preflight, text-analysis, story-layout and Office reports. Reports belong to one
+immutable source revision. Page-local analysis additionally belongs to its page.
+Passwords and pending binary imports are private host state; snapshots expose
+file metadata and control-reset epochs. `studioLayout()` omits masked TextBox
+contents.
+
+The native task catalog opens `layers`, `accessibility`, `production`, `protect`,
+`compare`, `find`, `stories`, `attachments` and `convert` in the existing adaptive
+drawer. Forms also uses the document-tools inspection gate. Opening a tool only
+requests inspection when visible, needed and idle; it does not automatically
+mutate or export a document. Commands use `doc-*` and `cert-*` prefixes and the
+shared host dispatcher. See [the task/workflow map](../../docs/document-tools.md)
+for user-facing behavior.
+
+The processing worker exposes `pdf-tools`, `pdf-preflight`, `pdf-search`,
+`pdf-compare`, `pdf-story-layout`, `pdf-analysis`, `pdf-office-preview`,
+`pdf-office-export`, `pdf-protect`, `pdf-unlock`, `pdf-attachment`,
+`pdf-xfa-datasets`, `pdf-xfa-packet` and `pdf-form-data`. Mutations still pass
+through `pdf-edit`: graph commands are JSON and attachment, ICC or form-data
+imports use separate typed binary fields. Font-container inspection/extraction
+uses `font-container-*`; certificate operations use `certificate-*`. Outputs are
+bounded and binary buffers are transferred, not expanded into JSON arrays.
+
+Successful graph mutations create one immutable source revision and update all
+project page references to that source. They preserve page identity and use the
+existing undo/autosave path. Page appearances and OCR are invalidated according
+to affected content; reports are invalidated by revision. Ordinary field-value
+batches recalculate dependent fields once after staging all input changes. An
+explicit unsigned-copy command is the only document-tool path that opts into
+removing certificate signatures from a new revision.
+
+`signing.operations` is the transient catalog/request snapshot for the collapsed
+**Account & service tools** section. `signing-ops-*` commands browse, prepare,
+execute, cancel and download catalog operations. Preparation creates an immutable
+account-bound single-use preview. Execution requires that exact preview ID;
+changing the request or account invalidates it. Provider URLs and returned text
+remain data. Complete uploads, transport bodies and responses stay private to
+the helper; bounded views and file metadata enter the UI snapshot. See
+[DocuSign service tools](../../docs/docusign-service-tools.md) for limits and
+the reusable adapter contract.
+
 ### Original PDF object editing
 
 `tool: "pdf-object"` selects original page content. `pdfEditing.objects` contains

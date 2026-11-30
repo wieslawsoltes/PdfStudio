@@ -21,7 +21,7 @@ impl Budget {
     }
 }
 
-fn properties(doc: &Document) -> Result<Option<Dictionary>> {
+pub(crate) fn properties(doc: &Document) -> Result<Option<Dictionary>> {
     doc.catalog()?
         .get(b"OCProperties")
         .ok()
@@ -29,7 +29,7 @@ fn properties(doc: &Document) -> Result<Option<Dictionary>> {
         .transpose()
 }
 
-fn groups(doc: &Document, props: &Dictionary) -> Result<Vec<ObjectId>> {
+pub(crate) fn groups(doc: &Document, props: &Dictionary) -> Result<Vec<ObjectId>> {
     let values = util::resolve(doc, props.get(b"OCGs")?)?.as_array()?;
     if values.len() > MAX_GROUPS {
         return Err(PdfError::Limit("optional-content group count".into()));
@@ -50,7 +50,7 @@ fn groups(doc: &Document, props: &Dictionary) -> Result<Vec<ObjectId>> {
         .collect()
 }
 
-fn config(doc: &Document, props: &Dictionary) -> Result<Dictionary> {
+pub(crate) fn config(doc: &Document, props: &Dictionary) -> Result<Dictionary> {
     props
         .get(b"D")
         .ok()
@@ -59,7 +59,7 @@ fn config(doc: &Document, props: &Dictionary) -> Result<Dictionary> {
         .map(Option::unwrap_or_default)
 }
 
-fn intent(doc: &Document, config: &Dictionary) -> Result<BTreeSet<Vec<u8>>> {
+pub(crate) fn intent(doc: &Document, config: &Dictionary) -> Result<BTreeSet<Vec<u8>>> {
     let Some(value) = config.get(b"Intent").ok() else {
         return Ok(BTreeSet::from([b"View".to_vec()]));
     };
@@ -75,7 +75,11 @@ fn intent(doc: &Document, config: &Dictionary) -> Result<BTreeSet<Vec<u8>>> {
     }
 }
 
-fn config_groups(doc: &Document, value: &Object, all: &HashSet<ObjectId>) -> Result<Vec<ObjectId>> {
+pub(crate) fn config_groups(
+    doc: &Document,
+    value: &Object,
+    all: &HashSet<ObjectId>,
+) -> Result<Vec<ObjectId>> {
     let array = util::resolve(doc, value)?.as_array()?;
     if array.len() > MAX_GROUPS {
         return Err(PdfError::Limit(
@@ -96,7 +100,7 @@ fn config_groups(doc: &Document, value: &Object, all: &HashSet<ObjectId>) -> Res
         .collect()
 }
 
-fn config_set(
+pub(crate) fn config_set(
     doc: &Document,
     config: &Dictionary,
     key: &[u8],
@@ -226,93 +230,27 @@ fn append_array(
     Ok(())
 }
 
-/// Merge only OCGs included by a resource-copy map. With `None`, source objects
-/// have already been renumbered and installed in the destination (page merge).
-/// Existing destination OCGs keep their state and identity.
-pub(crate) fn merge(
-    destination: &mut Document,
+fn compose_configuration(
+    destination: &Document,
     source: &Document,
-    remap: Option<&HashMap<ObjectId, ObjectId>>,
-) -> Result<()> {
-    let source_props = properties(source)?;
-    let copied_ocgs = remap
-        .map(|ids| {
-            ids.keys()
-                .filter(|id| {
-                    source.get_dictionary(**id).is_ok_and(|d| {
-                        d.get(b"Type").and_then(Object::as_name).ok() == Some(b"OCG")
-                    })
-                })
-                .copied()
-                .collect::<HashSet<_>>()
-        })
-        .unwrap_or_default();
-    let Some(source_props) = source_props else {
-        return if copied_ocgs.is_empty() {
-            Ok(())
-        } else {
-            Err(invalid(
-                "copied OCGs lack source OCProperties visibility state",
-            ))
-        };
-    };
-    let source_ids = groups(source, &source_props)?;
+    source_config: &Dictionary,
+    mut destination_config: Dictionary,
+    source_ids: &[ObjectId],
+    destination_ids: &[ObjectId],
+    map: &HashMap<ObjectId, ObjectId>,
+) -> Result<Dictionary> {
     let all: HashSet<_> = source_ids.iter().copied().collect();
-    if !copied_ocgs.is_subset(&all) {
-        return Err(invalid(
-            "copied optional-content group is absent from source catalog",
-        ));
+    if !destination_config.has(b"Order") && !destination_ids.is_empty() {
+        destination_config.set("Order", refs(destination_ids.iter().copied()));
     }
-    let mut destination_props = properties(destination)?.unwrap_or_default();
-    let destination_ids = if destination_props.has(b"OCGs") {
-        groups(destination, &destination_props)?
-    } else {
-        vec![]
-    };
-    let existing: HashSet<_> = destination_ids.iter().copied().collect();
-    let map = source_ids
-        .iter()
-        .filter_map(|id| {
-            let mapped = remap.map_or(Some(*id), |map| map.get(id).copied())?;
-            (!existing.contains(&mapped)).then_some((*id, mapped))
-        })
-        .collect::<HashMap<_, _>>();
-    if map.is_empty() {
-        return Ok(());
-    }
-    if destination_ids.len().saturating_add(map.len()) > MAX_GROUPS {
-        return Err(PdfError::Limit(
-            "combined optional-content group count".into(),
-        ));
-    }
-    for id in map.values() {
-        if destination.get_dictionary(*id)?.get(b"Type")?.as_name()? != b"OCG" {
-            return Err(invalid("copied optional-content group mapping is invalid"));
-        }
-    }
-    if let Ok(configs) = source_props.get(b"Configs") {
-        if !util::resolve(source, configs)?.as_array()?.is_empty() {
-            return Err(PdfError::Unsupported("alternate optional-content configurations cannot be combined independently; select a document with one default layer configuration".into()));
-        }
-    }
-    if let Ok(configs) = destination_props.get(b"Configs") {
-        if !util::resolve(destination, configs)?.as_array()?.is_empty() {
-            return Err(PdfError::Unsupported(
-                "destination alternate optional-content configurations cannot be extended independently".into(),
-            ));
-        }
-    }
-    let source_config = config(source, &source_props)?;
-    let mut destination_config = config(destination, &destination_props)?;
-    // An absent OCGs entry applies to all groups that existed in that document.
-    // Materialize that scope before appending foreign groups, so its meaning
-    // cannot expand silently during the merge.
+    // ISO 32000-1 Table 103 defines absent AS/OCGs as an empty scope. Preserve
+    // that meaning explicitly; it must never expand to imported or local OCGs.
     if let Ok(value) = destination_config.get(b"AS") {
         let mut scoped = vec![];
         for value in util::resolve(destination, value)?.as_array()? {
             let mut application = util::dict(destination, value)?.clone();
             if !application.has(b"OCGs") {
-                application.set("OCGs", refs(destination_ids.iter().copied()));
+                application.set("OCGs", refs([]));
             }
             scoped.push(Object::Dictionary(application));
             if scoped.len() > MAX_WORK {
@@ -358,7 +296,7 @@ pub(crate) fn merge(
         .collect();
     let mut new_on = vec![];
     let mut new_off = vec![];
-    for id in &source_ids {
+    for id in source_ids {
         let Some(mapped) = map.get(id) else { continue };
         let visible = if off.contains(id) {
             false
@@ -427,7 +365,7 @@ pub(crate) fn merge(
                 .ok()
                 .map(|v| config_groups(source, v, &all))
                 .transpose()?
-                .unwrap_or_else(|| source_ids.clone());
+                .unwrap_or_default();
             let mapped = ids
                 .into_iter()
                 .filter_map(|id| map.get(&id).copied())
@@ -449,6 +387,177 @@ pub(crate) fn merge(
         }
     }
     append_array(destination, &mut destination_config, b"AS", applications)?;
+    Ok(destination_config)
+}
+
+fn alternate_configurations(doc: &Document, props: &Dictionary) -> Result<Vec<Dictionary>> {
+    let Some(values) = props.get(b"Configs").ok() else {
+        return Ok(vec![]);
+    };
+    let values = util::resolve(doc, values)?.as_array()?;
+    if values.len() > 1_000 {
+        return Err(PdfError::Limit(
+            "optional-content configuration count".into(),
+        ));
+    }
+    values.iter().map(|v| util::dict(doc, v).cloned()).collect()
+}
+
+// Alternate configurations inherit these UI constraints from D. Resolve an
+// Unchanged alternate against D when transferring it to a new document: this
+// preserves its opening presentation without importing another viewer's state.
+fn portable_alternate(
+    doc: &Document,
+    default: &Dictionary,
+    mut value: Dictionary,
+    ids: &[ObjectId],
+) -> Result<Dictionary> {
+    for key in [b"Order".as_slice(), b"RBGroups", b"Locked"] {
+        if !value.has(key) {
+            if let Ok(v) = default.get(key) {
+                value.set(key.to_vec(), v.clone());
+            }
+        }
+    }
+    if value.get(b"BaseState").and_then(Object::as_name).ok() == Some(b"Unchanged") {
+        let previous = crate::layer_tools::states(doc, default, ids, None)?;
+        let states = crate::layer_tools::states(doc, &value, ids, Some(&previous))?;
+        value.set("BaseState", Object::Name(b"ON".to_vec()));
+        value.remove(b"ON");
+        value.set("OFF", refs(ids.iter().copied().filter(|id| !states[id])));
+    }
+    Ok(value)
+}
+
+/// Merge only OCGs included by a resource-copy map. With `None`, source objects
+/// have already been renumbered and installed in the destination (page merge).
+/// Existing destination OCGs keep their state and identity.
+pub(crate) fn merge(
+    destination: &mut Document,
+    source: &Document,
+    remap: Option<&HashMap<ObjectId, ObjectId>>,
+) -> Result<()> {
+    let source_props = properties(source)?;
+    let copied_ocgs = remap
+        .map(|ids| {
+            ids.keys()
+                .filter(|id| {
+                    source.get_dictionary(**id).is_ok_and(|d| {
+                        d.get(b"Type").and_then(Object::as_name).ok() == Some(b"OCG")
+                    })
+                })
+                .copied()
+                .collect::<HashSet<_>>()
+        })
+        .unwrap_or_default();
+    let Some(source_props) = source_props else {
+        return if copied_ocgs.is_empty() {
+            Ok(())
+        } else {
+            Err(invalid(
+                "copied OCGs lack source OCProperties visibility state",
+            ))
+        };
+    };
+    let source_ids = groups(source, &source_props)?;
+    let all: HashSet<_> = source_ids.iter().copied().collect();
+    if !copied_ocgs.is_subset(&all) {
+        return Err(invalid(
+            "copied optional-content group is absent from source catalog",
+        ));
+    }
+    let mut destination_props = properties(destination)?.unwrap_or_default();
+    let destination_ids = if destination_props.has(b"OCGs") {
+        groups(destination, &destination_props)?
+    } else {
+        vec![]
+    };
+    let existing: HashSet<_> = destination_ids.iter().copied().collect();
+    let map = source_ids
+        .iter()
+        .filter_map(|id| {
+            let mapped = remap.map_or(Some(*id), |map| map.get(id).copied())?;
+            (!existing.contains(&mapped)).then_some((*id, mapped))
+        })
+        .collect::<HashMap<_, _>>();
+    if map.is_empty() {
+        return Ok(());
+    }
+    if destination_ids.len().saturating_add(map.len()) > MAX_GROUPS {
+        return Err(PdfError::Limit(
+            "combined optional-content group count".into(),
+        ));
+    }
+    for id in map.values() {
+        if destination.get_dictionary(*id)?.get(b"Type")?.as_name()? != b"OCG" {
+            return Err(invalid("copied optional-content group mapping is invalid"));
+        }
+    }
+    let source_config = config(source, &source_props)?;
+    let destination_config = config(destination, &destination_props)?;
+    let combined = compose_configuration(
+        destination,
+        source,
+        &source_config,
+        destination_config.clone(),
+        &source_ids,
+        &destination_ids,
+        &map,
+    )?;
+    let mut alternatives = Vec::new();
+    for alternative in alternate_configurations(destination, &destination_props)? {
+        let alternative = portable_alternate(
+            destination,
+            &destination_config,
+            alternative,
+            &destination_ids,
+        )?;
+        alternatives.push(compose_configuration(
+            destination,
+            source,
+            &source_config,
+            alternative,
+            &source_ids,
+            &destination_ids,
+            &map,
+        )?);
+    }
+    for alternative in alternate_configurations(source, &source_props)? {
+        let alternative = portable_alternate(source, &source_config, alternative, &source_ids)?;
+        let mut combined_alternative = compose_configuration(
+            destination,
+            source,
+            &alternative,
+            destination_config.clone(),
+            &source_ids,
+            &destination_ids,
+            &map,
+        )?;
+        // A source presentation changes its own groups while retaining the
+        // destination opening presentation. Existing destination presentations
+        // similarly retain the imported groups' opening state.
+        for key in [b"Name".as_slice(), b"Creator"] {
+            if let Ok(value) = alternative.get(key) {
+                combined_alternative.set(
+                    key.to_vec(),
+                    config_value(source, value, &all, &map, &mut Budget::default(), 0)?,
+                );
+            }
+        }
+        alternatives.push(combined_alternative);
+    }
+    if alternatives.len() > 1_000 {
+        return Err(PdfError::Limit(
+            "combined optional-content configurations".into(),
+        ));
+    }
+    if !alternatives.is_empty() {
+        destination_props.set(
+            "Configs",
+            Object::Array(alternatives.into_iter().map(Object::Dictionary).collect()),
+        );
+    }
+    let destination_config = combined;
     destination_props.set(
         "OCGs",
         refs(

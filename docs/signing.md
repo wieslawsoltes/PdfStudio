@@ -1,6 +1,6 @@
 # Signing architecture and integration
 
-Pdf Studio has two distinct signing paths: DocuSign eSignature workflows and local PDF detached-CMS preparation. A drawn or typed signature annotation remains a visual annotation; the certificate path adds an actual `/Sig` field and `/ByteRange`.
+Pdf Studio has two distinct signing paths: DocuSign eSignature workflows and local PDF certificate signing. A drawn or typed signature annotation remains a visual annotation; the certificate path adds an actual `/Sig` field and `/ByteRange`. See [local certificate workflows](certificate-signing.md) for identity import, cryptographic verification, trust, revocation, timestamps, and DSS/VRI storage.
 
 ## Reusable packages
 
@@ -39,6 +39,10 @@ Official setup references:
 7. Refresh status or download the combined envelope PDF and completion certificate. Active envelopes expose a separate **Correct envelope** action that opens the provider's correction experience. Resend and void are separate user actions; void requires a reason.
 
 Draft construction and request planning perform no network activity. Creating a remote draft, sending, resending, voiding, opening an embedded recipient experience, and retrieving documents each require an explicit client method call. The implementation and tests never contact recipients or use a live account.
+
+## Account and service tools
+
+The native E-sign panel now exposes the full pinned catalog through an optional, collapsed **Account & service tools** section. Search/group filters, declared parameters, JSON/binary/multipart bodies, schema-property insertion, concrete account-bound request preview, separate one-shot Execute, bounded response inspection and downloads are available without crowding the standard agreement workflow. See [service tools](docusign-service-tools.md) for the reusable helper, limits and validation.
 
 ## API coverage and extension points
 
@@ -127,13 +131,13 @@ Use an authenticated `clientUserId` and matching recipient identity for embedded
 
 `prepare_pdf_signature(original_bytes, options)` uses an incremental PDF revision. The full original byte sequence remains an identical prefix of the prepared document. It adds an AcroForm signature widget, `/Sig`, `/Filter /Adobe.PPKLite`, `/SubFilter /adbe.pkcs7.detached`, fixed-width `/ByteRange`, and a zero-filled hexadecimal `/Contents` reservation. It preserves existing form fields and sets the append-only/signature flags.
 
-The prepared object provides two signed byte slices and their SHA-256 digest. Your external certificate signer must construct detached DER CMS ContentInfo/SignedData over exactly those slices (or their SHA-256 digest, according to that signer's API). CMS signed attributes, certificate chain and signature algorithm are the external signer's responsibility. `complete(cms)` checks container framing/capacity and embeds CMS without changing file length, offsets, or bytes outside `/Contents`.
+The prepared object provides two signed byte slices and their SHA-256 digest. `SigningIdentity::sign_prepared` constructs detached DER CMS ContentInfo/SignedData over those slices using a locally imported RSA or ECDSA identity. External providers can supply their own CMS over the same slices. `complete_verified(cms, options)` verifies cryptographic integrity before embedding. The legacy `complete(cms)` checks only container framing/capacity; it remains available for adapters and does not establish cryptographic validity.
 
 The default CMS capacity is 32 KiB, configurable from 1 KiB to 1 MiB. An oversized CMS requires a new reservation and a new signature; it cannot be inserted by growing the existing range. Signature names must be unique. The browser bridge accepts PDF inputs up to 128 MiB and option JSON up to 64 KiB. It owns one reservation and consumes it on completion attempt, or releases it on `cancel`.
 
 Core signing preparation rejects encrypted input, XFA forms, certification permissions (`/Perms`/DocMDP), and field-lock policies until an adapter can evaluate those policies. Ordinary earlier approval signatures retain their original bytes when an additional signature revision is appended. Whether an existing signature's certification permissions allow a subsequent change is a separate question from preservation of its hash input.
 
-The crate **does not** claim to construct or cryptographically verify CMS, establish certificate trust, perform OCSP/CRL checks, acquire trusted timestamps, or implement PDF/A or PAdES B-T/LT/LTA conformance. It does not contain private-key management or a certificate chooser. These operations have explicit integration points instead of being simulated by a visual signature stamp.
+The crate constructs and verifies CMS, imports memory-only identities, validates explicit-anchor paths, verifies OCSP/CRL evidence and RFC 3161 timestamps, and appends DSS/VRI evidence. The app supplies a native certificate chooser and user-driven TSA/OCSP transport. These implemented mechanisms do not constitute complete RFC 5280 policy processing, Adobe trust-list membership, qualified signing accreditation, or PDF/A/PAdES B-T/LT/LTA conformance; the exact supported profile and limits are documented in [certificate signing](certificate-signing.md).
 
 ```rust,ignore
 use pdf_studio_signing::{prepare_pdf_signature, SignatureOptions};
@@ -154,7 +158,7 @@ The external signer shown above is a caller-supplied integration, not a built-in
 ## Verification
 
 ```sh
-node --test tests/docusign.test.mjs tests/signing-composer.test.mjs tests/signing-workspace.test.mjs
+node --test tests/docusign.test.mjs tests/signing-composer.test.mjs tests/signing-workspace.test.mjs tests/signing-operations.test.mjs
 cargo test -p pdf-studio-signing -p pdf-studio-docusign \
   --features pdf-studio-docusign/reqwest-transport
 ```

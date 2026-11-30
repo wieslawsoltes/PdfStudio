@@ -245,7 +245,17 @@ pub fn layout() -> String {
             let text = visual
                 .cast::<TextBlock>()
                 .and_then(|v| v.text())
-                .or_else(|| visual.cast::<TextBox>().and_then(|v| v.text()));
+                .or_else(|| {
+                    visual.cast::<TextBox>().and_then(|v| {
+                        // Diagnostic layout data is public to the host/test bridge.
+                        // Masked inputs must never expose their backing text here.
+                        if v.password_char() != '\0' {
+                            None
+                        } else {
+                            v.text()
+                        }
+                    })
+                });
             if name.is_empty() && text.is_none() && visual.cast::<Button>().is_none() {
                 return None;
             }

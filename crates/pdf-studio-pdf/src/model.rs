@@ -362,6 +362,8 @@ pub struct PageObject {
     pub resource_name: Option<String>,
     pub editable: bool,
     pub visible: bool,
+    #[serde(default)]
+    pub clipped: bool,
     pub capabilities: ObjectCapabilities,
     pub unsupported_reason: Option<String>,
     #[serde(default)]
@@ -372,6 +374,8 @@ pub struct PageObject {
     pub text_frame: Option<crate::TextFrame>,
     #[serde(default)]
     pub text_frame_matrix: Option<[f32; 6]>,
+    #[serde(default)]
+    pub text_basis: Option<[f32; 6]>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -416,6 +420,10 @@ pub enum ObjectOrder {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectEdit {
+    /// Add optional-content membership without removing inherited memberships.
+    AssignLayer {
+        id: String,
+    },
     ReplaceTextFrame {
         frame: crate::TextFrame,
         #[serde(default)]
@@ -477,6 +485,21 @@ pub struct ObjectTransform {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    FormWorkflow {
+        command: crate::FormWorkflowCommand,
+    },
+    Accessibility {
+        command: crate::AccessibilityCommand,
+    },
+    ApplyTextStory {
+        story: crate::TextStory,
+    },
+    Production {
+        command: crate::ProductionCommand,
+    },
+    Layers {
+        command: crate::LayerCommand,
+    },
     AddTextFrame {
         page: usize,
         frame: crate::TextFrame,

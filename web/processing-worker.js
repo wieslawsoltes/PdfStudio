@@ -1,4 +1,7 @@
 import { MAX_NATIVE_ASSEMBLY_BYTES } from './lib/pdf-native-assembly.js';
+import { createCertificateDispatcher } from './lib/certificate-worker.js';
+import { createFontDispatcher } from './lib/font-worker.js';
+import * as certificateEngine from './engine/pdf_studio_wasm.js';
 import init, {
   analyze,
   detect,
@@ -10,6 +13,8 @@ import init, {
 } from './engine/pdf_studio_wasm.js';
 
 const ready = init();
+const certificateDispatch = createCertificateDispatcher(certificateEngine);
+const fontDispatch = createFontDispatcher(certificateEngine);
 const composers = new Map();
 const signatures = new Map();
 const nativeAssemblies = new Map();
@@ -91,6 +96,19 @@ self.onmessage = async ({ data }) => {
     await ready;
     if (operation === 'ready') {
       self.postMessage({ id, result: true });
+      return;
+    }
+    if (operation.startsWith('certificate-')) {
+      const result = await certificateDispatch(operation, data);
+      self.postMessage(
+        { id, result },
+        result?.bytes instanceof Uint8Array ? [result.bytes.buffer] : [],
+      );
+      return;
+    }
+    if (operation.startsWith('font-container-')) {
+      const result = await fontDispatch(operation, data);
+      self.postMessage({ id, result }, result.bytes ? [result.bytes.buffer] : []);
       return;
     }
     if (operation === 'pdf-native-begin') {
@@ -189,16 +207,87 @@ self.onmessage = async ({ data }) => {
       return;
     }
     if (
-      ['pdf-inspect', 'pdf-edit', 'pdf-font', 'pdf-export-objects', 'pdf-layout-text'].includes(
-        operation,
-      )
+      [
+        'pdf-inspect',
+        'pdf-edit',
+        'pdf-font',
+        'pdf-export-objects',
+        'pdf-layout-text',
+        'pdf-tools',
+        'pdf-preflight',
+        'pdf-search',
+        'pdf-compare',
+        'pdf-protect',
+        'pdf-unlock',
+        'pdf-attachment',
+        'pdf-story-layout',
+        'pdf-analysis',
+        'pdf-office-preview',
+        'pdf-office-export',
+        'pdf-xfa-datasets',
+        'pdf-xfa-packet',
+        'pdf-form-data',
+      ].includes(operation)
     ) {
       const editor = new PdfEditorSession(new Uint8Array(data.bytes), asJson(data.options || {}));
       try {
         const cmapWarnings = await prepareCMaps(editor);
         if (data.font) editor.setFont(new Uint8Array(data.font));
         for (const font of data.fonts || [])
-          editor.registerFont(font.name, new Uint8Array(font.bytes));
+          editor.registerFontFace(font.name, new Uint8Array(font.bytes), font.faceIndex || 0);
+        let toolResult;
+        if (operation === 'pdf-tools') toolResult = JSON.parse(editor.documentTools());
+        else if (operation === 'pdf-preflight')
+          toolResult = JSON.parse(editor.preflight(asJson(data.profile || 'general')));
+        else if (operation === 'pdf-search')
+          toolResult = JSON.parse(editor.findText(asJson(data.query)));
+        else if (operation === 'pdf-compare')
+          toolResult = JSON.parse(
+            editor.compareWith(new Uint8Array(data.otherBytes), asJson(data.otherOptions || {})),
+          );
+        else if (operation === 'pdf-story-layout')
+          toolResult = JSON.parse(editor.layoutTextStory(asJson(data.story)));
+        else if (operation === 'pdf-analysis')
+          toolResult = JSON.parse(editor.analyzeText(data.page));
+        else if (operation === 'pdf-office-preview')
+          toolResult = JSON.parse(editor.analyzeOffice(asJson(data.conversion || {})));
+        else if (operation === 'pdf-office-export') {
+          const artifact = editor.exportOffice(asJson(data.conversion || {}));
+          try {
+            toolResult = {
+              bytes: artifact.bytes(),
+              mimeType: artifact.mimeType(),
+              extension: artifact.extension(),
+              report: JSON.parse(artifact.report()),
+            };
+          } finally {
+            artifact.free();
+          }
+        } else if (operation === 'pdf-protect')
+          toolResult = {
+            bytes: editor.saveProtected(
+              asJson(data.protection || {}),
+              data.userPassword || '',
+              data.ownerPassword || '',
+            ),
+          };
+        else if (operation === 'pdf-unlock') toolResult = { bytes: editor.saveDecrypted() };
+        else if (operation === 'pdf-attachment')
+          toolResult = { bytes: editor.attachment(data.attachmentId) };
+        else if (operation === 'pdf-xfa-datasets') toolResult = { bytes: editor.xfaDatasets() };
+        else if (operation === 'pdf-xfa-packet')
+          toolResult = { bytes: editor.xfaPacket(data.packetIndex) };
+        else if (operation === 'pdf-form-data')
+          toolResult = {
+            bytes: editor.exportFormData(asJson(data.format), asJson(data.fields || [])),
+          };
+        if (toolResult !== undefined) {
+          self.postMessage(
+            { id, result: toolResult },
+            toolResult.bytes ? [toolResult.bytes.buffer] : [],
+          );
+          return;
+        }
         if (operation === 'pdf-font') {
           self.postMessage({ id, result: true });
           return;
@@ -214,6 +303,34 @@ self.onmessage = async ({ data }) => {
         }
         const outcomes =
           operation === 'pdf-edit' ? JSON.parse(editor.apply(asJson(data.commands || []))) : [];
+        if (operation === 'pdf-edit' && data.attachmentBytes)
+          outcomes.push(
+            JSON.parse(
+              editor.addAttachment(
+                asJson(data.attachmentOptions),
+                new Uint8Array(data.attachmentBytes),
+              ),
+            ),
+          );
+        if (operation === 'pdf-edit' && data.formDataBytes)
+          outcomes.push(
+            ...JSON.parse(
+              editor.importFormData(
+                asJson(data.formDataFormat),
+                new Uint8Array(data.formDataBytes),
+                !!data.formDataIgnoreUnknown,
+              ),
+            ),
+          );
+        if (operation === 'pdf-edit' && data.outputProfileBytes)
+          outcomes.push(
+            JSON.parse(
+              editor.setOutputIntent(
+                data.outputProfileName,
+                new Uint8Array(data.outputProfileBytes),
+              ),
+            ),
+          );
         if (operation === 'pdf-edit' && data.clipboardBytes)
           outcomes.push(
             JSON.parse(

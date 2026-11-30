@@ -67,9 +67,15 @@ Open a PDF through **Open files** on Home. Importing while a document is open ad
 
 **Edit PDF** and **Fill & prepare forms** load available PDF details automatically when opened. **Select objects** selects original text, image, vector-path, and supported nested Form occurrences directly on the page. Move and resize with mouse or touch; use the contextual drawer for precise geometry, rotation, flipping, text/font/color replacement, vector appearance, Bézier anchors and handles, grouping, clipping, stacking, alignment, distribution, and portable copy/cut/paste between PDFs and projects. Replacing one image placement preserves other uses of its shared resource; RGBA replacement retains transparency. The phone sheet closes for selection and reopens through Object properties.
 
-Text frames provide styled runs, wrapping, alignment, leading, bidirectional/script shaping, and font matching; changes preserve the frame’s affine placement. Supported inline images can be promoted to editable image resources. Edit PDF also adds Unicode text/images, changes page crop boxes, edits document properties, and adds bookmarks. Forms fills text, checkbox, radio, and choice fields and creates text/multiline/checkbox fields with native appearances. Native content edits become immutable source revisions inside the same project undo history, refreshing only affected page previews. Capability flags and explicit reasons guard unsupported content; failed inspection remains visible for an explicit retry. See [PDF object editing](docs/pdf-object-editing.md) for the reusable APIs, coordinate model, tested workflows, and precise boundaries.
+Text frames provide styled runs, wrapping, alignment, leading, bidirectional/script shaping, and font matching; changes preserve the frame’s affine placement. Supported inline images can be promoted to editable image resources. Edit PDF also adds Unicode text/images, changes page crop boxes, edits document properties, and adds bookmarks. Forms fills and creates text, multiline, checkbox, dropdown, list, radio and empty signature fields. Field properties, declarative calculations and XFA dataset/native-fallback workflows share the same drawer. Native content edits become immutable source revisions inside the same project undo history, refreshing only affected page previews. Capability flags and explicit reasons guard unsupported content; failed inspection remains visible for an explicit retry. See [PDF object editing](docs/pdf-object-editing.md) for the reusable APIs, coordinate model, tested workflows, and precise boundaries.
 
 Light, Dark, and System appearance are available in **Settings**. The preference persists; System follows operating-system changes while the app is open. Native controls, workspace surfaces, the document canvas surround, and the loading screen follow the same theme.
+
+## Native document tools
+
+**All tools** now exposes Find & replace, Linked text stories, Layers, Accessibility & tags, Print & document production, Attachments, Compare documents, Protect & certificates, and Export to Office. Each uses a focused native drawer with icon-aligned actions and bounded lists. Existing PDF text, forms and graph structure remain editable; drafts commit only through explicit actions.
+
+Open protected PDFs with a transient password, export randomized AES-256 protected copies, review layer configurations and reading order, run prerequisite checks, set page boxes/labels/XMP/output intent, manage embedded files, and compare PDF revisions. DOCX, XLSX and PPTX exports have reviewable table selection and conversion reports. See [the workflow and reusable API map](docs/document-tools.md).
 
 ## Signing and DocuSign
 
@@ -77,7 +83,7 @@ The **E-sign** task connects a configured DocuSign account using browser PKCE. C
 
 The reusable DocuSign client includes all **414 operations** and **619 schema definitions** from its pinned official eSignature v2.1 specification, alongside typed common workflows, templates, tabs, embedded views, audit/form data, reminders, and an optional Rust native HTTP transport. API availability still depends on account entitlements and provider configuration. This routing coverage is not a claim that every DocuSign product or account feature has a dedicated app screen.
 
-The independent signing crate prepares an incremental PDF signature revision, exact ByteRange and SHA-256 digest, and a reserved detached-CMS container. Browser integrations use `pdfStudioHost.signatures` with an external certificate signer. Certificate trust, timestamping, revocation checks, and PAdES/LTV validation are explicit integration responsibilities. The app does not receive private keys or claim to verify certificate trust.
+**Protect & certificates** imports PKCS12 or supported PEM identities into the processing worker, signs with RSA/ECDSA, verifies signatures against explicitly supplied trust roots, checks supplied OCSP/CRL evidence, requests RFC3161 timestamps and appends DSS validation evidence. Keys and passwords are transient and excluded from UI snapshots/history. The reusable signing crate also retains the external-signer ByteRange/CMS API. Exact algorithms, trust-policy limits and verification evidence are documented in [certificate signing](docs/certificate-signing.md); this is not a blanket PAdES/LTV or qualified-signature certification.
 
 See [editing and integration boundaries](docs/editing-workspace.md) and [DocuSign/signing setup](docs/signing.md).
 
@@ -101,8 +107,9 @@ Cloud sign-in uses public OAuth application registrations configured once for th
 | `pdf-studio-document` | Document model, atomic editing commands, history, layout, Unicode text, PDF 1.7 generation, and a portable rich review layer with validated thread/geometry operations. No UI dependency.              |
 | `pdf-studio-storage`  | Provider-neutral metadata, project catalog projections, capabilities, paging, conflicts, request planning, resumable transfers, cancellation, and an optional native HTTP transport. No UI dependency. |
 | `pdf-studio-pdf`      | Transactional existing-PDF editing: occurrence-based text/image/path/Form manipulation, nested resource isolation, annotations, forms, page trees, outlines, and metadata.                               |
-| `pdf-studio-signing`  | Provider-neutral signing models and incremental PDF ByteRange / detached-CMS preparation.                                                                                                              |
+| `pdf-studio-signing`  | Certificate identity import, CMS signing/verification, supplied trust-chain and revocation evaluation, RFC3161, incremental PDF signatures and DSS evidence.                                                                                                              |
 | `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter.                                                                          |
+| `pdf-studio-office` | Bounded host-neutral editable DOCX/XLSX/PPTX package generation, table acceptance and conversion reports. |
 | `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                                         |
 | `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                             |
 | `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                                          |
@@ -129,7 +136,7 @@ Open `http://localhost:8080`. Camera access requires HTTPS or localhost. The app
 ### Verify
 
 ```sh
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign
+cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign -p pdf-studio-office
 cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
 npm ci
 npm test
@@ -141,7 +148,7 @@ GitHub Actions builds the real browser application, tests the engines and adapte
 
 ## Scope and data handling
 
-Pdf Studio provides document creation, review, supported native editing, form filling, and signing integrations. It does not claim exhaustive Adobe Acrobat or DocuSign product parity, automatic reconstruction of unavailable font glyphs or arbitrary document layouts, PDF/A or PDF/UA certification, certificate-trust validation, or automatic neural reconstruction of curved books. The imaging crate provides a reusable manual curved-page mesh primitive; the editor exposes planar perspective and radial distortion controls. Image codec availability depends on the browser. See the [feature boundaries](docs/user-guide.md#feature-boundaries) for precise behavior.
+Pdf Studio provides document creation, review, supported native editing, form filling, and signing integrations. It does not claim exhaustive Adobe Acrobat or DocuSign product parity, automatic reconstruction of unavailable font glyphs or arbitrary document layouts, PDF/A or PDF/UA certification, qualified-signature accreditation, or automatic neural reconstruction of curved books. The imaging crate provides a reusable manual curved-page mesh primitive; the editor exposes planar perspective and radial distortion controls. Image codec availability depends on the browser. See the [feature boundaries](docs/user-guide.md#feature-boundaries) for precise behavior.
 
 No document-processing server is required. OCR downloads its selected language data on first use and processes pages in a worker on the device. Cloud storage communicates directly with the provider you connect. Browser data can be cleared by browser settings, so save project files for portable copies. A project retains originals and undoable edits; distribute the exported PDF when redactions should be applied.
 

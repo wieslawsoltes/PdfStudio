@@ -9,11 +9,11 @@ use lopdf::{
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
-struct Field {
-    id: ObjectId,
-    name: String,
-    inherited: Dictionary,
-    widgets: Vec<ObjectId>,
+pub(crate) struct Field {
+    pub(crate) id: ObjectId,
+    pub(crate) name: String,
+    pub(crate) inherited: Dictionary,
+    pub(crate) widgets: Vec<ObjectId>,
 }
 
 pub(crate) fn has_xfa(doc: &Document) -> bool {
@@ -24,7 +24,7 @@ pub(crate) fn has_xfa(doc: &Document) -> bool {
         .is_some_and(|form| form.has(b"XFA"))
 }
 
-fn fields(doc: &Document) -> Result<Vec<Field>> {
+pub(crate) fn fields(doc: &Document) -> Result<Vec<Field>> {
     fn visit(
         doc: &Document,
         id: ObjectId,
@@ -133,7 +133,7 @@ fn fields(doc: &Document) -> Result<Vec<Field>> {
     Ok(output)
 }
 
-fn field_type(field: &Field) -> String {
+pub(crate) fn field_type(field: &Field) -> String {
     field
         .inherited
         .get(b"FT")
@@ -141,7 +141,7 @@ fn field_type(field: &Field) -> String {
         .and_then(util::name)
         .unwrap_or_else(|| "Unknown".into())
 }
-fn flags(field: &Field) -> i64 {
+pub(crate) fn flags(field: &Field) -> i64 {
     field
         .inherited
         .get(b"Ff")
@@ -199,7 +199,12 @@ fn appearance_states(doc: &Document, id: ObjectId) -> Vec<String> {
         .collect()
 }
 
-fn value(doc: &Document, field: &Field) -> Result<FieldValue> {
+pub(crate) fn value(doc: &Document, field: &Field) -> Result<FieldValue> {
+    // ISO 32000-1, Table 228: password values are transient input. Do not
+    // publish a malformed source file's stored password through inspectors.
+    if field_type(field) == "Tx" && flags(field) & (1 << 13) != 0 {
+        return Ok(FieldValue::Empty);
+    }
     let value = match field.inherited.get(b"V") {
         Ok(value) => util::resolve(doc, value)?,
         Err(_) => return Ok(FieldValue::Empty),
@@ -222,6 +227,26 @@ fn value(doc: &Document, field: &Field) -> Result<FieldValue> {
         )),
         _ => Ok(FieldValue::Empty),
     }
+}
+
+pub(crate) fn has_password_values(doc: &Document, field: &Field) -> Result<bool> {
+    for key in [b"V".as_slice(), b"DV"] {
+        if let Ok(value) = field.inherited.get(key) {
+            match util::resolve(doc, value)? {
+                Object::Null => {}
+                Object::String(value, _) if value.is_empty() => {}
+                _ => return Ok(true),
+            }
+        }
+    }
+    if let Ok(value) = doc.get_dictionary(field.id)?.get(b"RV") {
+        return Ok(match util::resolve(doc, value)? {
+            Object::Null => false,
+            Object::String(value, _) => !value.is_empty(),
+            _ => true,
+        });
+    }
+    Ok(false)
 }
 
 fn unsupported(field: &Field, xfa: bool) -> Option<String> {
@@ -401,22 +426,22 @@ pub(crate) fn set_value(
                 _ => return Err(invalid("text fields require a text value")),
             };
             util::validate_text(text)?;
+            let password = flags & (1 << 13) != 0;
+            if password && !text.is_empty() {
+                return Err(PdfError::Unsupported("password field values are transient input and cannot be stored in a PDF; only clearing the field is supported".into()));
+            }
             if let Ok(max) = field.inherited.get(b"MaxLen").and_then(Object::as_i64) {
                 if max >= 0 && text.chars().count() > max as usize {
                     return Err(invalid("field value exceeds MaxLen"));
                 }
             }
-            let display = if flags & (1 << 13) != 0 {
-                "•".repeat(text.chars().count())
-            } else {
-                text.into()
-            };
+            let display = text;
             for &widget in &field.widgets {
                 set_text_appearance(
                     doc,
                     fonts,
                     widget,
-                    &display,
+                    display,
                     default_size(field),
                     flags & (1 << 12) != 0,
                     default_color(field),
@@ -424,8 +449,22 @@ pub(crate) fn set_value(
                 )?;
             }
             let node = doc.get_dictionary_mut(field.id)?;
-            node.set("V", lopdf::text_string(text));
+            if password {
+                node.remove(b"V");
+                node.remove(b"DV");
+            } else {
+                node.set("V", lopdf::text_string(text));
+            }
             node.remove(b"RV");
+            if password {
+                let cleared = fields(doc)?
+                    .into_iter()
+                    .find(|candidate| candidate.id == field.id)
+                    .ok_or_else(|| invalid("cleared password field disappeared"))?;
+                if has_password_values(doc, &cleared)? {
+                    return Err(PdfError::Unsupported("password values are inherited from a shared parent; clear those parent values before editing this field".into()));
+                }
+            }
         }
         "Ch" => {
             let selected = match new_value {

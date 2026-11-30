@@ -19,3 +19,11 @@ unicode-script = "0.5.8"
 unicode-segmentation = "1.12"
 sha2 = "0.10.9"
 
+
+flate2 = "1"
+
+getrandom = { version = "0.3", features = ["wasm_js"] }
+zeroize = "1.8"
+quick-xml = "0.38"
+
+brotli-decompressor = "5"

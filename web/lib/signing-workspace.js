@@ -1,6 +1,7 @@
 import { DocuSignClient, envelopeFromPdf } from './docusign.js';
 import { download, safeFilename } from './storage.js';
 import { SigningComposer, validateSigningRecipients } from './signing-composer.js';
+import { SigningOperations } from './signing-operations.js';
 
 const recipientSummary = (recipients) =>
   Object.entries(recipients)
@@ -74,6 +75,11 @@ export class SigningWorkspace {
     this.studio = studio;
     this.client = client || new DocuSignClient({ onChange: () => studio.publish() });
     this.download = downloadImpl;
+    this.operations = new SigningOperations({
+      client: this.client,
+      downloadImpl,
+      onChange: () => studio.publish(),
+    });
     this.generation = 0;
     this.composer = new SigningComposer();
     this.reviewGeneration = 0;
@@ -114,6 +120,7 @@ export class SigningWorkspace {
       selectedEnvelopeId: this.selectedEnvelopeId,
       selectedRecipients: this.selectedRecipients,
       status: this.status,
+      operations: this.operations.snapshot(),
     };
   }
   option(key, value) {
@@ -207,6 +214,7 @@ export class SigningWorkspace {
     return this.selectedEnvelopeId;
   }
   resetAccountState() {
+    this.operations.reset();
     this.generation++;
     this.reviewGeneration++;
     this.refreshGeneration++;
@@ -243,6 +251,37 @@ export class SigningWorkspace {
   }
   async action(type, command = {}, popup) {
     switch (type) {
+      case 'signing-ops-option':
+        return this.operations.option(command.key, command.value);
+      case 'signing-ops-select':
+        return this.operations.select(command.id);
+      case 'signing-ops-parameter':
+        return this.operations.parameter(command.location, command.name, command.value);
+      case 'signing-ops-schema-insert':
+        return this.operations.insertSchemaField(command.name);
+      case 'signing-ops-file':
+        return this.operations.pickFile();
+      case 'signing-ops-file-remove':
+        return this.operations.removeFile(command.id);
+      case 'signing-ops-preview':
+        return this.operations.preview();
+      case 'signing-ops-cancel':
+        return this.operations.cancel();
+      case 'signing-ops-download':
+        return this.operations.downloadResult();
+      case 'signing-ops-clear':
+        return this.operations.clearResult();
+      case 'signing-ops-execute': {
+        const writes = this.operations.snapshot().preview?.writes;
+        try {
+          return await this.operations.execute(command.id);
+        } finally {
+          // Service tools may change the selected envelope's recipients or
+          // state. Existing review/send must reload its current provider data.
+          if (writes) this.selectedRecipients = [];
+          this.studio.publish();
+        }
+      }
       case 'signing-configure': {
         const config = {
           clientId: this.draft.clientId.trim(),
@@ -427,6 +466,8 @@ export class SigningWorkspace {
 }
 
 export function dispatchSigning(studio, command) {
+  if (command.type.startsWith('signing-ops-') && command.type !== 'signing-ops-execute')
+    return studio.signing.action(command.type, command).catch((error) => studio.fail(error));
   if (command.type === 'signing-option') return studio.signing.option(command.key, command.value);
   if (command.type.startsWith('signing-recipient-') || command.type.startsWith('signing-field-'))
     return studio.signing.compose(command);

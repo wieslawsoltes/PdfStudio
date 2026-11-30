@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 
 #[path = "signing_composer.rs"]
 mod composer;
+#[path = "signing_operations.rs"]
+mod operations;
 
 fn string(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
@@ -335,6 +337,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                 }
             }
         }
+        {operations::panel(&signing["operations"],available)}
     }}
 }
 

@@ -43,6 +43,7 @@ import {
 import { exportXfdf, importXfdf, mergeXfdf } from './xfdf.js';
 import { PagePreviewScheduler } from './page-previews.js';
 import { ProjectLibrary } from './project-library.js';
+import { DocumentToolsWorkspace } from './document-tools.js';
 
 export class StudioController {
   constructor(runtime, { storageConfig = globalThis.pdfStudioStorageConfig || {} } = {}) {
@@ -101,6 +102,7 @@ export class StudioController {
     this.exportNotices = null;
     this.pdfEditing = new PdfEditingWorkspace(this);
     this.signing = new SigningWorkspace(this);
+    this.documentTools = new DocumentToolsWorkspace(this);
     this.workspaceMode = 'guided';
     try {
       if (localStorage.getItem('pdf-studio-workspace-mode') === 'advanced')
@@ -161,6 +163,7 @@ export class StudioController {
         this.exportNotices?.documentId === this.document.id ? this.exportNotices.warnings : [],
       pdfEditing: this.pdfEditing?.snapshot() || null,
       signing: this.signing?.snapshot() || null,
+      documentTools: this.documentTools?.snapshot() || null,
       canPasteAnnotation: !!this.annotationClipboard,
       pages: this.document.pages.map((p) => {
         const [width, height] = pipelinePlan(p, p.width, p.height).logicalSize;
@@ -512,7 +515,8 @@ export class StudioController {
           ),
         );
       } catch (error) {
-        failures.push(`${file.name || 'Photo'}: ${error.message || error}`);
+        if (error?.name === 'PasswordException') this.documentTools.queueLocked(file);
+        else failures.push(`${file.name || 'Photo'}: ${error.message || error}`);
       }
     }
     if (imported.length) {

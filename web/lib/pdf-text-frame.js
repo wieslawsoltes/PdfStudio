@@ -8,6 +8,7 @@ export const TEXT_FRAME_DRAFT = Object.freeze({
   objectFrameAlignment: 'left',
   objectFrameDirection: 'auto',
   objectFrameWritingMode: 'horizontal',
+  objectFrameOrientation: 'upright',
   objectFrameLineSpacing: '1.2',
   objectFrameParagraphSpacing: '0',
   objectFrameOverflow: 'error',
@@ -137,6 +138,7 @@ export class PdfTextFrameDraft {
     d.objectFrameAlignment = f.alignment;
     d.objectFrameDirection = f.direction;
     d.objectFrameWritingMode = f.writing_mode;
+    d.objectFrameOrientation = f.text_orientation || 'upright';
     d.objectFrameLineSpacing = format(f.line_spacing);
     d.objectFrameParagraphSpacing = format(f.paragraph_spacing);
     d.objectFrameOverflow = f.overflow;
@@ -269,8 +271,13 @@ export class PdfTextFrameDraft {
       ['horizontal', 'vertical_rl', 'vertical_lr'],
       'writing mode',
     );
+    frame.text_orientation = choice(
+      d.objectFrameOrientation || 'upright',
+      ['upright', 'mixed', 'sideways'],
+      'vertical orientation',
+    );
     frame.overflow = choice(d.objectFrameOverflow, ['error', 'clip'], 'overflow behavior');
-    frame.line_spacing = numeric(d.objectFrameLineSpacing, 'Line spacing', 0.1, 20);
+    frame.line_spacing = numeric(d.objectFrameLineSpacing, 'Line spacing', 0.5, 10);
     frame.paragraph_spacing = numeric(d.objectFrameParagraphSpacing, 'Paragraph spacing', 0, 10000);
     return { frame, matrix };
   }

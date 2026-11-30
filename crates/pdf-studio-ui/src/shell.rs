@@ -8,8 +8,8 @@ use crate::workspace::{
     Workspace as WorkspaceState,
 };
 use crate::{
-    catalog, edit, files, home, icons, inspector, pages, review, settings, signing, toolbars,
-    widgets::*,
+    catalog, document_tools, edit, files, home, icons, inspector, pages, review, settings, signing,
+    structure_tools, text_tools, toolbars, widgets::*,
 };
 use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
@@ -79,7 +79,10 @@ pub fn Workspace() -> Element {
     let intent = workspace.get();
     let destination = if state.camera_open {
         Destination::Document
-    } else if state.pages.is_empty() && intent.destination == Destination::Document {
+    } else if state.pages.is_empty()
+        && intent.destination == Destination::Document
+        && intent.pane != Some(Pane::Protect)
+    {
         Destination::Home
     } else {
         intent.destination
@@ -129,6 +132,48 @@ pub fn Workspace() -> Element {
     );
 
     let inspection_gate = use_hook(|| Rc::new(RefCell::new(InspectionGate::default())));
+    let tools_gate = use_hook(|| Rc::new(RefCell::new(InspectionGate::default())));
+    use_effect_with(
+        (
+            pane,
+            state.document_tools["documentId"].clone(),
+            state.document_tools["sourceId"].clone(),
+            state.document_tools["modelPageId"].clone(),
+            state.document_tools["loaded"].clone(),
+            state.busy,
+        ),
+        move |(visible_pane, _, _, _, _, _)| {
+            let latest = crate::snapshot();
+            let tools = &latest.document_tools;
+            let active = visible_pane.is_some_and(Pane::document_tools);
+            let request = tools_gate.borrow_mut().should_request(
+                (
+                    tools["documentId"].as_str().unwrap_or_default(),
+                    tools["modelPageId"].as_str().unwrap_or_default(),
+                    tools["sourceId"].as_str().unwrap_or_default(),
+                    tools["pageIndex"].as_u64().unwrap_or(0),
+                ),
+                active && tools["available"].as_bool().unwrap_or(false),
+                tools["loaded"].as_bool().unwrap_or(false),
+                latest.busy,
+            );
+            if request {
+                crate::command("doc-tools-inspect");
+            }
+        },
+    );
+    use_effect_with(
+        state.document_tools["unlockEpoch"].as_u64().unwrap_or(0),
+        move |epoch| {
+            if *epoch > 0
+                && crate::snapshot().document_tools["pendingUnlock"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+            {
+                workspace.update(|w| w.open(Pane::Protect));
+            }
+        },
+    );
     use_effect_with(
         (
             pane,
@@ -439,6 +484,15 @@ pub fn Workspace() -> Element {
         Pane::Pages => pages::pane(&state, layout.phone),
         Pane::Document => toolbars::document_actions(&state, layout, workspace),
         Pane::View => toolbars::view_settings(&state, layout, workspace),
+        Pane::Layers => structure_tools::layers_panel(&state),
+        Pane::Accessibility => structure_tools::accessibility_panel(&state),
+        Pane::Production => document_tools::production_panel(&state),
+        Pane::Protect => document_tools::protection_panel(&state),
+        Pane::Compare => document_tools::compare_panel(&state),
+        Pane::Find => text_tools::find_panel(&state),
+        Pane::Stories => text_tools::stories_panel(&state),
+        Pane::Attachments => document_tools::attachments_panel(&state),
+        Pane::Convert => document_tools::conversion_panel(&state),
     };
     let scroll_key = if matches!(selected_panel, Pane::Comments | Pane::Annotate) {
         format!(

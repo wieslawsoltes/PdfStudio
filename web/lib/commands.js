@@ -16,6 +16,7 @@ import { validOcrLanguage } from './ocr.js';
 import { dispatchPdfEditing } from './pdf-editing.js';
 import { dispatchSigning } from './signing-workspace.js';
 import { dispatchProject } from './project-library.js';
+import { dispatchDocumentTools } from './document-tools.js';
 
 /** UI commands, keyboard shortcuts, and integrations share the same dispatcher. */
 export function installCommands(studio, pickers) {
@@ -66,6 +67,8 @@ export function installCommands(studio, pickers) {
       )
         return;
       if (type.startsWith('storage-')) return dispatchStorage(studio, command);
+      if (type.startsWith('doc-') || type.startsWith('cert-'))
+        return dispatchDocumentTools(studio, command, pickers);
       if (type === 'project-import') {
         studio.projectImportRequested = true;
         pickers.files.click();

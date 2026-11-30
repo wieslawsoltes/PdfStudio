@@ -5,23 +5,59 @@
 //! they are not incremental signature-preserving updates or secure redaction.
 mod annotations;
 mod clipboard;
+mod document_analysis;
+mod text_analysis;
 mod text_cmap;
 mod text_layout;
-pub use font::PdfFontInfo;
+mod text_stories;
+pub use document_analysis::{
+    ComparisonPage, ComparisonReport, SearchMatch, SearchQuery, SearchReport,
+};
+pub use font::{
+    extract_font_face, inspect_font_container, FontContainerInfo, FontFaceInfo, PdfFontInfo,
+};
+pub use text_analysis::{
+    TextAnalysisSource, TextCandidateProvenance, TextPageAnalysis, TextParagraphCandidate,
+    TextReadingOrderCandidate, TextTableCandidate, TextTableCellCandidate,
+};
 pub use text_cmap::{CMapRegistry, PdfCMap, PdfCharacterCode};
 pub use text_layout::{
     RichTextRun, TextAlignment, TextDirection, TextFrame, TextGlyph, TextLayout, TextLine,
-    TextOverflow, WritingMode,
+    TextOrientation, TextOverflow, TextStoryLink, WritingMode,
+};
+pub use text_stories::{
+    StoredTextStory, StoryOverflow, TextStory, TextStoryFrame, TextStoryFrameLayout,
+    TextStoryLayout,
 };
 mod content;
 mod error;
 mod font;
+pub mod form_workflows;
 mod forms;
+pub use form_workflows::{
+    CalculationExpression, FieldCalculation, FieldProperties, FieldPropertiesPatch, FormDataFormat,
+    FormWorkflowCommand, FormWorkflowReport, RadioWidget, XfaConversionMode, XfaInfo,
+    XfaPacketData, XfaPacketInfo,
+};
+pub mod layer_tools;
 mod layers;
+pub use layer_tools::{LayerCommand, LayerConfiguration, LayerDocument, LayerInfo, LayerOrder};
+pub mod accessibility;
+pub use accessibility::{
+    AccessibilityCommand, AccessibilityIssue, AccessibilityReport, StructureContent, StructureNode,
+    StructurePatch,
+};
 mod model;
 mod objects;
 mod outlines;
 mod pages;
+pub mod production;
+mod protection;
+pub use production::{
+    AttachmentInfo, AttachmentOptions, PageBoxes, PageLabelRange, PreflightFinding,
+    PreflightProfile, PreflightReport, ProductionCommand, ProductionInfo, SanitizationOptions,
+};
+pub use protection::ProtectionOptions;
 mod standard_metrics;
 mod util;
 mod vector;
@@ -104,6 +140,160 @@ impl PdfEditor {
         self.fonts.set(bytes)
     }
 
+    pub fn register_font_face(&mut self, name: &str, bytes: &[u8], face_index: u32) -> Result<()> {
+        self.fonts.register_face(name, bytes, face_index)
+    }
+
+    pub fn layers(&self) -> Result<LayerDocument> {
+        layer_tools::inspect(&self.document)
+    }
+
+    pub fn accessibility(&self) -> Result<AccessibilityReport> {
+        accessibility::inspect(&self.document, self.options.max_pages)
+    }
+
+    pub fn search(&self, query: &SearchQuery) -> Result<SearchReport> {
+        document_analysis::search(
+            &self.document,
+            &self.fonts.cmaps,
+            query,
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+        )
+    }
+
+    pub fn analyze_text(&self, page: usize) -> Result<TextPageAnalysis> {
+        text_analysis::analyze(
+            &self.document,
+            pages::at(&self.document, page, self.options.max_pages)?,
+            page,
+            self.options.max_stream_bytes,
+            &self.fonts.cmaps,
+        )
+    }
+
+    pub fn compare(&self, other: &PdfEditor) -> Result<ComparisonReport> {
+        document_analysis::compare(
+            &self.document,
+            &other.document,
+            &self.fonts.cmaps,
+            self.options.max_pages.min(other.options.max_pages),
+            self.options
+                .max_stream_bytes
+                .min(other.options.max_stream_bytes),
+        )
+    }
+
+    pub fn layout_text_story(&self, story: &TextStory) -> Result<TextStoryLayout> {
+        text_stories::layout(
+            &self.document,
+            &self.fonts,
+            story,
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+        )
+    }
+
+    pub fn stories(&self) -> Result<Vec<StoredTextStory>> {
+        text_stories::list(
+            &self.document,
+            &self.fonts,
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+        )
+    }
+
+    pub fn production(&self) -> Result<ProductionInfo> {
+        production::inspect(
+            &self.document,
+            self.options.max_pages,
+            self.options.max_stream_bytes,
+        )
+    }
+    pub fn form_workflows(&self) -> Result<FormWorkflowReport> {
+        form_workflows::inspect(
+            &self.document,
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+        )
+    }
+    pub fn xfa_packets(&self) -> Result<Vec<XfaPacketData>> {
+        form_workflows::export_xfa_packets(&self.document, self.options.max_stream_bytes)
+    }
+    pub fn xfa_datasets(&self) -> Result<Option<Vec<u8>>> {
+        form_workflows::export_xfa_datasets(&self.document, self.options.max_stream_bytes)
+    }
+    pub fn export_form_data(&self, format: FormDataFormat, fields: &[String]) -> Result<Vec<u8>> {
+        form_workflows::export_form_data(
+            &self.document,
+            format,
+            fields,
+            self.options.max_stream_bytes,
+            self.options.max_pages,
+        )
+    }
+
+    pub fn preflight(&self, profile: PreflightProfile) -> Result<PreflightReport> {
+        production::preflight(
+            &self.document,
+            profile,
+            self.options.max_pages,
+            self.options.max_stream_bytes,
+        )
+    }
+
+    pub fn attachment(&self, id: &str) -> Result<Vec<u8>> {
+        production::attachment_bytes(&self.document, id, self.options.max_stream_bytes)
+    }
+
+    pub fn add_attachment(
+        &mut self,
+        options: &AttachmentOptions,
+        bytes: &[u8],
+    ) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let accepted = self.accept_source_bytes(bytes.len())?;
+        let mut document = self.document.clone();
+        let outcome =
+            production::attach(&mut document, options, bytes, self.options.max_stream_bytes)?;
+        self.commit_binary_edit(document, &outcome)?;
+        self.accepted_source_bytes = accepted;
+        Ok(outcome)
+    }
+
+    pub fn set_output_intent(&mut self, identifier: &str, profile: &[u8]) -> Result<EditOutcome> {
+        self.may_modify()?;
+        let accepted = self.accept_source_bytes(profile.len())?;
+        let mut document = self.document.clone();
+        let outcome = production::set_output_intent(&mut document, identifier, profile)?;
+        self.commit_binary_edit(document, &outcome)?;
+        self.accepted_source_bytes = accepted;
+        Ok(outcome)
+    }
+
+    /// Produce an explicitly requested decrypted copy, even when no content was
+    /// changed. The ordinary save path still returns untouched originals.
+    pub fn save_decrypted(&self) -> Result<Vec<u8>> {
+        self.may_modify()?;
+        let mut document = self.document.clone();
+        document.encryption_state = None;
+        document.trailer.remove(b"Encrypt");
+        document.prune_objects();
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub fn save_protected(
+        &self,
+        options: &ProtectionOptions,
+        user_password: &str,
+        owner_password: &str,
+    ) -> Result<Vec<u8>> {
+        self.may_modify()?;
+        protection::save(&self.document, options, user_password, owner_password)
+    }
+
     pub fn inspect(&self) -> Result<DocumentInfo> {
         let ids = pages::list(&self.document, self.options.max_pages)?;
         let mut pages = Vec::with_capacity(ids.len());
@@ -131,7 +321,7 @@ impl PdfEditor {
             original_bytes: self.original.len(),
             dirty: self.dirty,
             encrypted_input: self.encrypted_input,
-            has_signatures: self.signed_input,
+            has_signatures: has_signatures(&self.document),
             has_xfa: forms::has_xfa(&self.document),
             tagged: self.document.catalog()?.has(b"StructTreeRoot"),
             metadata,
@@ -412,6 +602,22 @@ impl PdfEditor {
                 return Err(PdfError::Limit("PDF object count after edit".into()));
             }
         }
+        if commands
+            .iter()
+            .any(|command| matches!(command, Command::SetFieldValue { .. }))
+        {
+            let calculated =
+                form_workflows::recalculate(&mut document, &mut fonts, self.options.max_pages)?;
+            if let Some(outcome) = outcomes.last_mut() {
+                outcome.object_ids.extend(calculated.object_ids);
+                outcome.warnings.extend(calculated.warnings);
+            }
+            if document.objects.len() > self.options.max_objects {
+                return Err(PdfError::Limit(
+                    "PDF object count after form calculation".into(),
+                ));
+            }
+        }
         pages::list(&document, self.options.max_pages)?;
         util::ensure_version(&mut document, "1.7");
         self.document = document;
@@ -509,6 +715,49 @@ fn execute(
 ) -> Result<EditOutcome> {
     let page = |doc: &Document, index| pages::at(doc, index, options.max_pages);
     match command {
+        Command::Layers { command } => {
+            return layer_tools::apply_with_limits(
+                doc,
+                command,
+                options.max_stream_bytes,
+                options.max_pages,
+            )
+        }
+        Command::Accessibility { command } => {
+            return accessibility::apply(
+                doc,
+                command,
+                options.max_stream_bytes,
+                options.max_pages,
+                &fonts.cmaps,
+            )
+        }
+        Command::Production { command } => {
+            if matches!(command, ProductionCommand::RemoveSignatures)
+                && !options.allow_invalidate_signatures
+            {
+                return Err(PdfError::SignedDocument);
+            }
+            return production::apply(doc, command, options.max_pages);
+        }
+        Command::FormWorkflow { command } => {
+            return form_workflows::apply_with_fonts(
+                doc,
+                fonts,
+                command,
+                options.max_stream_bytes,
+                options.max_pages,
+            )
+        }
+        Command::ApplyTextStory { story } => {
+            return text_stories::apply(
+                doc,
+                fonts,
+                story,
+                options.max_stream_bytes,
+                options.max_pages,
+            )
+        }
         Command::AddTextFrame { page: index, frame } => {
             return objects::add_text_frame(
                 doc,

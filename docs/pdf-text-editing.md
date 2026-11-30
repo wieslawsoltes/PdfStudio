@@ -62,6 +62,7 @@ Font size is limited to 1–1000. Frame line spacing is a multiplier between 0.5
 | `alignment` | `start`, `end`, `left`, `center`, `right`, `justify` |
 | `direction` | `auto`, `ltr`, `rtl` |
 | `writing_mode` | `horizontal`, `vertical_rl`, `vertical_lr` |
+| `text_orientation` | `upright` (default), `mixed`, `sideways` |
 | `overflow` | `error`, `clip` |
 
 Wrapping crosses style boundaries, respects Unicode line-break opportunities,
@@ -77,25 +78,34 @@ changing the document. `overflow: "error"` makes an overflowing edit fail atomic
 the frame. Line bounds describe typographic line boxes; italic ink overhang can
 extend beyond its advance. An explicit clip always limits visible paint.
 
-Vertical modes use upright glyphs with top-to-bottom advances and right-to-left or
-left-to-right columns. The output uses `Identity-V` and explicit `W2`/`DW2` metrics
-for embedded TrueType fonts. Automatic sideways orientation of Latin within a
-vertical paragraph is not currently inferred.
+Vertical modes use top-to-bottom advances and right-to-left or left-to-right
+columns. `text_orientation: "upright"` keeps every glyph upright. `mixed` follows
+the pinned Unicode 17 Vertical_Orientation data: Latin normally rotates clockwise,
+while ideographs remain upright. `Tr` characters use an actual font-provided
+vertical alternate when shaping supplies one, otherwise the glyph rotates;
+`Tu` characters remain upright if no alternate exists. `sideways` shapes horizontal
+runs and rotates them. Orientation is split at grapheme boundaries, and each
+positioned glyph reports `rotation_degrees`. Embedded fonts carry `W2`/`DW2`
+vertical metrics, with the glyph origin compensated in the rotated basis.
 
 An authored frame is one logical selectable text object, including its underline
 and strike paths. Its rich runs, frame settings and coordinate basis persist in
 marked-content metadata through save/reopen, affine edits and portable copy.
 `ActualText` carries the logical frame text, and per-glyph ToUnicode mappings carry
-the shaped clusters. The output includes an explicit CID-to-glyph map, so glyph
-substitution does not change text extraction into glyph IDs.
+the shaped clusters. TrueType output includes an explicit CID-to-glyph map; CFF output uses an
+explicit character-code-to-CID CMap and the real CFF charset. Glyph substitution
+does not turn extracted logical text into glyph IDs.
 
 ## Fonts and portable reuse
 
 The engine exposes:
 
 ```rust
-editor.set_default_font(ttf_bytes)?;
-editor.register_font("Report Sans", ttf_bytes)?;
+let container = inspect_font_container(font_file_bytes)?;
+// Display container.faces, including embeddable/reason, before selecting a face.
+let selected = extract_font_face(font_file_bytes, face_index)?;
+editor.set_default_font(&selected)?;
+editor.register_font_face("Report Sans", font_file_bytes, face_index)?;
 let available = editor.fonts()?;
 let measured = editor.layout_text_frame(&frame)?;
 ```
@@ -109,24 +119,155 @@ style with that exact face produces a warning if the actual face differs. The
 renderer does not synthesize bold or italic outlines.
 
 Newly saved frame metadata normalizes font references to
-`embedded:<SHA-256 of the actual TrueType program>` or `standard:<BaseFont>`.
+`embedded:<SHA-256 of the normalized standalone font program>` or `standard:<BaseFont>`.
 The associated font resource stores the same identity. Reopening or copying a frame
 to another document can therefore reflow with the exact embedded font even after
 PDF object numbers change or a session registration disappears. The resolver
-verifies the program bytes against the stored identity. FontFile2 resources are
-reused by actual decoded bytes rather than by a potentially ambiguous font name.
+verifies the program bytes against the stored identity. FontFile2 and OpenType FontFile3 resources are reused by actual decoded program
+bytes rather than by a potentially ambiguous font name.
 
-Registered programs must be standalone TrueType fonts with `glyf` outlines. CFF,
-Type 1, Type 3, TTC and WOFF programs already in a PDF remain preserved, but this
-new-text renderer requires an available TrueType program or a supported standard
-Latin face. A subset font may lack the newly entered characters; missing glyphs
-produce an explicit error and require choosing a suitable font. The engine neither
-downloads fonts nor invents substitute glyphs.
+Supported input containers and emitted PDF resources:
 
-Limits include 32 MiB per registered program, 64 named registrations and 128 MiB
-for named programs plus the default. Frame layout also caps distinct fonts and
-their combined program bytes, caches repeated resolution, and bounds shaping work,
-glyph count, text size, run count and line count.
+| Input | Registration and embedding |
+| --- | --- |
+| Standalone TrueType with `glyf` | Full FontFile2 program and CIDFontType2 with explicit CIDToGIDMap. |
+| CFF1 OpenType, name-keyed | FontFile3 `/Subtype /OpenType`, CIDFontType0 and an explicit Encoding CMap; CID equals the glyph index as required by the PDF OpenType convention. |
+| CFF1 OpenType, CID-keyed | CIDFontType0, actual CFF charset CIDs and the font's ROS collection identity; no CIDToGIDMap is written. |
+| TTC / OTC | The selected actual face is extracted to a standalone sfnt. Shared collection tables remain referenced only during inspection, avoiding repeated full copies. |
+| WOFF1 | Bounded zlib decompression, table extent/length/checksum checks, and standalone sfnt reconstruction. |
+| WOFF2 without transformed tables | Bounded Brotli decompression and sfnt reconstruction, including CFF1 OpenType. Null-transform `glyf`/`loca` is supported. |
+
+The browser stages a font file, displays actual face names, weight, italic state,
+and any embedding restriction, and imports only after **Import selected face**.
+Inspection and extraction run in the worker through `inspectFontContainer` and
+`extractFontFace`; source bytes stay transient and are omitted from UI snapshots.
+A changed document/selection invalidates the pending import. The existing named
+font payload contains normalized standalone bytes, so later worker operations do
+not silently choose face zero from a collection.
+
+WOFF2 transformed `glyf`, `loca`, `hmtx`, and collection reconstruction are explicit
+unsupported cases with the table/transform reason. Supply a static TTF/OTF or
+WOFF1 for those files. CFF2 requires static CFF1 or `glyf` instantiation; raw Type 1,
+raw CFF without a Unicode cmap, Type 3, and bitmap-only/color-only outline-less
+programs cannot be registered for this text shaper. Existing PDF resources remain
+preserved when unrelated content is edited. No missing glyph is fabricated, and
+embedding flags that prohibit outline embedding are rejected. Variable font axis
+selection and color-glyph paint reconstruction are not implemented; use a static
+outline face for deterministic portable editing.
+
+A subset font may lack newly entered characters. Missing glyphs produce an error
+before committing an edit and require choosing a font containing those glyphs.
+A font-family request selects an available actual face; bold/italic outlines are
+not synthesized and no system or network font is silently downloaded.
+
+Limits include 32 MiB per source container and expanded program, 256 collection
+faces, 4,095 sfnt tables, 64 named registrations, and 128 MiB for registered/default
+programs. Layout caps distinct fonts at 64 and combined programs at 128 MiB, with
+1,024 runs, 1,000,000 source UTF-8 bytes, 200,000 glyphs, 4,096 lines and bounded
+shaping work per frame. Font size is 1–1,000 PDF units.
+
+## Linked text stories
+
+`Command::ApplyTextStory { story }` creates or replaces a complete ordered frame
+chain. `layout_text_story(&story)` previews the same layout without mutation;
+`stories()` returns stored source, refreshed target fingerprints, missing frames,
+ambiguous duplicated linkage and warnings.
+
+```json
+{
+  "id": "article-1",
+  "runs": [{"text": "Complete rich source text flows through these frames.", "size": 12}],
+  "frames": [
+    {"page": 0, "rect": [40, 60, 280, 740]},
+    {"page": 1, "rect": [40, 60, 280, 740]}
+  ],
+  "alignment": "start",
+  "direction": "auto",
+  "writing_mode": "horizontal",
+  "text_orientation": "upright",
+  "line_spacing": 1.2,
+  "paragraph_spacing": 0,
+  "overflow": "error"
+}
+```
+
+Each frame optionally names an existing `target: {id, fingerprint}` and a six-value
+`matrix`. Omitted matrices retain the authored target's exact frame basis, or use
+page coordinates for a new frame. `target_page` identifies the source page when a
+target moves to a different destination `page`. The destination receives native
+text with the requested basis, and the old occurrence is removed inside the same
+transaction. Frames removed from the new chain are retired rather than leaving
+stale duplicated text on their previous pages.
+
+Preview records `source_start`/`source_end` UTF-8 byte offsets for every frame,
+`overset_start`, `overset_text`, and `complete`. Complete measured lines consume
+source whitespace and paragraph separators once. Continuations retain the original
+paragraph's resolved base direction even when the next frame begins in another
+script. Run styles are sliced on valid source boundaries. All targets, fingerprints,
+geometry and layouts are validated before the editor commits any page change.
+
+`overflow: "error"` rejects unplaced source atomically. `keep_overset` saves all
+logical source, including text that is not painted. A versioned private catalog
+manifest stores the source and frame ordering; per-frame marked-content metadata
+stores its linkage. Content-addressed font resources needed only by overset source
+remain reachable during save pruning. Reopening can therefore enlarge a frame and
+shape previously unpainted text without requiring the original font registration.
+
+Stories are bounded to 128 frames, 256 stored stories and 16 MiB of cumulative
+source considered across frame layout attempts. Missing or copied/ambiguous frames
+are reported for repair. Story linking is explicit authoring; it is not inferred
+silently from unrelated PDF paint operations.
+
+The native story composer separates source, frame/page layout and typography into
+expanders, previews consumed ranges and overset source, and applies the chain as
+one undoable source revision. Selecting an existing story preserves its rich runs
+and affine geometry. Find/replace on a linked frame updates the corresponding
+UTF-8 range of the complete story source and reflows the chain atomically; rich
+ordinary frames retain their per-run styles and saved coordinate basis.
+
+## Reviewable paragraph, table and reading-order analysis
+
+`analyze_text(page)` returns source occurrence IDs/fingerprints, exact bounds,
+visibility, clipping provenance, available Unicode, authored-frame presence, and transform provenance.
+`PageObject.text_basis` records the first text-show basis including CTM, Tm,
+horizontal scale and rise; `matrix` alone is the graphics CTM. An authored
+`text_frame_matrix` takes precedence. The first-show basis is not evidence that
+all glyphs in an arbitrary BT/ET sequence share one transform.
+
+The analysis proposes horizontal paragraph groups from nearby visual lines,
+rectangular tables from repeated nonoverlapping column starts, and separate
+geometric versus original paint-order candidates. Every candidate includes the
+algorithm/version, geometric evidence, explicit limitations and an uncalibrated
+heuristic score. Rotated/skewed text remains in source provenance and is excluded
+from horizontal paragraph/table grouping. Hidden optional-content paint and clipped logical text are not included in
+visible structure proposals. `PageObject.clipped` includes truncated paint bounds,
+text clipping, conservative nonrectangular clip uncertainty, and clipped children
+inside authored frames. This prevents overset logical text from becoming inferred
+paragraph/table content during conversion.
+
+Parallel columns can resemble tables; headers, spanning cells, numeric data types,
+footnote relations and accessibility roles are not guessed. Preview separators are
+clearly identified as inserted spaces/newlines. Selecting a candidate selects its
+actual source objects; assigning semantics or exporting it as a table requires
+review. Analysis does not modify the PDF and caps visible text occurrences at
+10,000 per page. Editable Office conversion uses these explicit source models;
+see [Office export](office-export.md).
+
+## Filtered inline images
+
+Native content inspection recognizes deterministic inline-image boundaries for
+Flate, ASCIIHex, ASCII85, RunLength, LZW and JPEG/DCT first filters. LZW handles
+`EarlyChange` 0/1; JPEG framing skips metadata segments and entropy stuffing.
+Filter chains and DecodeParms are preserved. An embedded ` EI ` byte sequence
+inside actual encoded samples cannot prematurely end the image.
+
+Promotion writes an Image XObject with the original encoded samples and filter
+pipeline, retaining the occurrence's transform and neighboring content. Raw images
+with known color-space/component counts use exact sample lengths. Unknown raw
+color-space lengths and unsupported framing fail closed; inline CCITT requires a
+fax bitstream decoder and reports that exact reason. The helper does not claim to
+re-encode arbitrary image codecs. Existing XObject image replacement APIs remain
+independent from this inline-image boundary handling.
 
 ## Character maps from existing PDFs
 
@@ -166,25 +307,36 @@ than scanning all entries for every glyph.
 
 ## Verification
 
-The native text tests exercise Arabic and Latin ligatures, Hebrew mixed with Latin,
-combining sequences, Polish/Greek/Cyrillic text, style-preserving wrapping,
-grapheme-safe emergency wrapping, alignment, justification, paragraph spacing,
-upright vertical columns, actual saved font resources, registry-free font reuse,
-transactional overflow and total font memory limits. CMap tests include packed
-Japanese resources, inherited vertical maps, exact collection Unicode, malformed
-input, missing resources and portable registry-free reopen.
+Native regression tests cover shaped Arabic/Latin ligatures, Hebrew/Latin bidi,
+combining sequences, style-preserving wrapping, grapheme emergency wrapping,
+vertical mixed orientation, actual CFF and deliberately nonidentity CID-keyed
+resources, TTC face extraction, WOFF1/WOFF2 normalization, font permission failures,
+registry-free save/reopen, UTF-8 source continuation, retained overset-only fonts,
+frame relocation/retirement, stale-target rollback, geometric candidate provenance,
+and filtered inline-image sample preservation.
 
-To additionally verify every CMap shipped with the application's pinned PDF.js:
+```bash
+cargo test -p pdf-studio-pdf --test text_interop --test text_layout --test objects
+node --test tests/text-tools.test.mjs tests/font-import.test.mjs tests/pdf-text-frame-host.test.mjs
+```
+
+`PDF_STUDIO_TEXT_ARTIFACT_DIR` retains interoperability PDFs when running the native
+text tests. Independent Poppler text extraction and rasterization were exercised
+for the CFF/CID/WOFF/TTC, mixed vertical, linked-story and filtered-inline fixtures;
+CFF/CID glyph paint and logical Unicode extraction were both checked. Synthetic
+font outlines are test geometry, not application fallback fonts.
+
+To verify every CMap in the pinned PDF.js bundle:
 
 ```bash
 PDF_STUDIO_ALL_CMAPS="$PWD/node_modules/pdfjs-dist/cmaps" \
   cargo test --locked -p pdf-studio-pdf --test text_cmaps
 ```
 
-`PDF_STUDIO_TEXT_ARTIFACT_DIR` can be set while running `--test text_layout` to
-retain rich and vertical PDF fixtures for independent rendering/extraction.
+## Primary format references
 
-Frames remain explicit editing units. This implementation does not infer arbitrary
-document-wide paragraph threads, table cells or linked text boxes from unrelated
-paint operations. Reflow affects the selected frame's logical runs; existing
-surrounding page content remains native and untouched.
+- [ISO 32000-1 PDF specification](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf), particularly composite fonts, CMaps, FontFile3/OpenType and inline images.
+- [Microsoft OpenType CFF specification](https://learn.microsoft.com/en-us/typography/opentype/spec/cff), CFF1 outlines and charset identity.
+- [ttf-parser CFF table API](https://docs.rs/ttf-parser/0.25.1/ttf_parser/cff/struct.Table.html), actual glyph-to-CID lookup.
+- [W3C WOFF1 specification](https://www.w3.org/TR/WOFF/) and [WOFF2 specification](https://www.w3.org/TR/WOFF2/), wrapper tables, transforms and sfnt reconstruction.
+- [Unicode UAX #50](https://www.unicode.org/reports/tr50/) and the pinned [Unicode 17 VerticalOrientation data](https://www.unicode.org/Public/17.0.0/ucd/VerticalOrientation.txt). The source license is in `crates/pdf-studio-pdf/UNICODE-LICENSE.txt`.

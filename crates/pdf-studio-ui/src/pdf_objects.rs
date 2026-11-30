@@ -471,6 +471,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                 ])}
             }
         }
+        {crate::font_tools::import_panel(editing,enabled)}
         Border{is_visible:count>0,
             StackPanel{spacing:10.0,
                 Border{is_visible:!reasons.is_empty(),{caption(reasons)}}

@@ -1,10 +1,16 @@
-//! Full-font TrueType embedding with an explicit Unicode-to-CID-to-glyph map.
+//! Full-font TrueType and CFF1 OpenType embedding with explicit code/CID/glyph maps.
 //! Font programs are caller supplied; the engine has no system-font or network dependency.
 use crate::{error::invalid, util, PdfError, Result};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
+
+#[path = "cff_metadata.rs"]
+mod cff_metadata;
+#[path = "font_container.rs"]
+mod containers;
+pub use containers::{extract_font_face, inspect_font_container, FontContainerInfo, FontFaceInfo};
 
 #[derive(Clone, Default)]
 pub(crate) struct FontState {
@@ -15,9 +21,10 @@ pub(crate) struct FontState {
 }
 impl FontState {
     pub(crate) fn set(&mut self, data: &[u8]) -> Result<()> {
-        if data.len() > 32 * 1024 * 1024 {
-            return Err(PdfError::Limit("font program exceeds 32 MiB".into()));
-        }
+        self.set_face(data, 0)
+    }
+
+    pub(crate) fn set_face(&mut self, data: &[u8], index: u32) -> Result<()> {
         if self
             .registered
             .values()
@@ -30,53 +37,29 @@ impl FontState {
                 "registered font programs and default exceed 128 MiB".into(),
             ));
         }
-        if !matches!(data.get(..4), Some([0, 1, 0, 0]) | Some(b"true")) {
-            return Err(PdfError::Unsupported(
-                "supply a standalone TrueType font with glyf outlines (not CFF, TTC, or WOFF)"
-                    .into(),
+        let program = containers::normalize(data, index)?;
+        containers::validate_program(&program)?;
+        let total = self
+            .registered
+            .values()
+            .map(|program| program.len())
+            .sum::<usize>()
+            .saturating_add(program.len());
+        if total > 128 * 1024 * 1024 {
+            return Err(PdfError::Limit(
+                "registered font programs and default exceed 128 MiB".into(),
             ));
         }
-        let face = ttf_parser::Face::parse(data, 0)
-            .map_err(|_| invalid("invalid TrueType font program"))?;
-        if face.tables().glyf.is_none() {
-            return Err(PdfError::Unsupported(
-                "the font must contain TrueType glyf outlines".into(),
-            ));
-        }
-        // OS/2 fsType is an embedding-license declaration, not an access-control mechanism.
-        let tables = data
-            .get(4..6)
-            .map(|v| u16::from_be_bytes([v[0], v[1]]) as usize)
-            .unwrap_or(0);
-        for index in 0..tables {
-            let record = data
-                .get(12 + 16 * index..28 + 16 * index)
-                .ok_or_else(|| invalid("truncated font table directory"))?;
-            if &record[..4] == b"OS/2" {
-                let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
-                let start = offset
-                    .checked_add(8)
-                    .ok_or_else(|| invalid("invalid OS/2 offset"))?;
-                let end = offset
-                    .checked_add(10)
-                    .ok_or_else(|| invalid("invalid OS/2 offset"))?;
-                let bits = data
-                    .get(start..end)
-                    .ok_or_else(|| invalid("truncated OS/2 embedding flags"))?;
-                let flags = u16::from_be_bytes([bits[0], bits[1]]);
-                if flags & (0x0002 | 0x0200) != 0 {
-                    return Err(PdfError::Unsupported(
-                        "font embedding flags prohibit outline embedding".into(),
-                    ));
-                }
-            }
-        }
-        self.data = Some(Arc::new(data.to_vec()));
+        self.data = Some(Arc::new(program));
         self.descriptor = None;
         Ok(())
     }
 
     pub(crate) fn register(&mut self, name: &str, data: &[u8]) -> Result<()> {
+        self.register_face(name, data, 0)
+    }
+
+    pub(crate) fn register_face(&mut self, name: &str, data: &[u8], index: u32) -> Result<()> {
         if name.trim().is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
             return Err(invalid(
                 "font name must contain between one and 256 non-control bytes",
@@ -85,7 +68,7 @@ impl FontState {
         if self.registered.len() >= 64 && !self.registered.contains_key(name) {
             return Err(PdfError::Limit("registered font count".into()));
         }
-        let total = self
+        let accepted_total = self
             .registered
             .iter()
             .filter(|(key, _)| key.as_str() != name)
@@ -93,15 +76,27 @@ impl FontState {
             .sum::<usize>()
             .saturating_add(self.data.as_ref().map_or(0, |program| program.len()))
             .saturating_add(data.len());
+        if accepted_total > 128 * 1024 * 1024 {
+            return Err(PdfError::Limit(
+                "registered font programs exceed 128 MiB".into(),
+            ));
+        }
+        let program = containers::normalize(data, index)?;
+        containers::validate_program(&program)?;
+        let total = self
+            .registered
+            .iter()
+            .filter(|(key, _)| key.as_str() != name)
+            .map(|(_, data)| data.len())
+            .sum::<usize>()
+            .saturating_add(self.data.as_ref().map_or(0, |program| program.len()))
+            .saturating_add(program.len());
         if total > 128 * 1024 * 1024 {
             return Err(PdfError::Limit(
                 "registered font programs exceed 128 MiB".into(),
             ));
         }
-        let mut checked = Self::default();
-        checked.set(data)?;
-        self.registered
-            .insert(name.to_owned(), checked.data.unwrap());
+        self.registered.insert(name.to_owned(), Arc::new(program));
         Ok(())
     }
 }
@@ -228,6 +223,16 @@ fn descriptor_object<'a>(doc: &'a Document, font: &'a Dictionary) -> Result<Opti
     Ok(font.get(b"FontDescriptor").ok())
 }
 
+fn reusable_program<'a>(doc: &'a Document, descriptor: &'a Dictionary) -> Option<&'a Object> {
+    if let Ok(program) = descriptor.get(b"FontFile2") {
+        return Some(program);
+    }
+    let program = descriptor.get(b"FontFile3").ok()?;
+    let stream = util::resolve(doc, program).ok()?.as_stream().ok()?;
+    (stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"OpenType"))
+        .then_some(program)
+}
+
 pub(crate) fn inventory(doc: &Document, state: &FontState) -> Result<Vec<PdfFontInfo>> {
     let mut output = vec![];
     if let Some(data) = &state.data {
@@ -258,7 +263,7 @@ pub(crate) fn inventory(doc: &Document, state: &FontState) -> Result<Vec<PdfFont
             .and_then(|d| util::dict(doc, d).ok());
         let embedded = descriptor
             .is_some_and(|d| d.has(b"FontFile") || d.has(b"FontFile2") || d.has(b"FontFile3"));
-        let reusable = descriptor.is_some_and(|d| d.has(b"FontFile2"))
+        let reusable = descriptor.is_some_and(|d| reusable_program(doc, d).is_some())
             || STANDARD_FONTS.contains(&name.as_str());
         let weight = descriptor
             .and_then(|d| d.get(b"FontWeight").ok())
@@ -271,7 +276,7 @@ pub(crate) fn inventory(doc: &Document, state: &FontState) -> Result<Vec<PdfFont
             .is_some_and(|v| v != 0.)
             || name.contains("Italic")
             || name.contains("Oblique");
-        output.push(PdfFontInfo {key:format!("pdf:{}:{}",id.0,id.1), family:name.split('-').next().unwrap_or(&name).into(), postscript_name:name.clone(),name,weight,italic,embedded,registered:false,reusable,reason:(!reusable).then(||"New text requires an available TrueType glyph program or a Standard 14 font; the existing PDF font remains untouched.".into())});
+        output.push(PdfFontInfo {key:format!("pdf:{}:{}",id.0,id.1), family:name.split('-').next().unwrap_or(&name).into(), postscript_name:name.clone(),name,weight,italic,embedded,registered:false,reusable,reason:(!reusable).then(||"New text requires an embedded TrueType or CFF1 OpenType program with Unicode cmap, or a supported Standard 14 font. Raw Type1/CFF programs without cmap cannot shape new Unicode text.".into())});
         if output.len() > 2048 {
             return Err(PdfError::Limit("font inventory count".into()));
         }
@@ -332,7 +337,7 @@ pub(crate) fn resolve_font(
             .cloned()
             .ok_or_else(|| {
                 PdfError::Unsupported(format!(
-                    "font '{requested}' is not available; register its TrueType program"
+                    "font '{requested}' is not available; register its OpenType or TrueType program"
                 ))
             })?
     } else if state.data.is_some() {
@@ -382,15 +387,14 @@ pub(crate) fn resolve_font(
         let font = doc.get_dictionary(id)?;
         if let Some(descriptor) = descriptor_object(doc, font)? {
             let dict = util::dict(doc, descriptor)?;
-            if let Ok(program) = dict.get(b"FontFile2") {
+            if let Some(program) = reusable_program(doc, dict) {
                 let bytes = util::resolve(doc, program)?
                     .as_stream()?
                     .get_plain_content_with_limit(limit.min(32 * 1024 * 1024))?;
-                let mut checked = FontState::default();
-                checked.set(&bytes)?;
+                containers::validate_program(&bytes)?;
                 let resolved = ResolvedFont {
                     info,
-                    data: checked.data,
+                    data: Some(Arc::new(bytes)),
                     descriptor: descriptor.as_reference().ok(),
                 };
                 if expected_program.is_some_and(|key| key != portable_key(&resolved)) {
@@ -429,7 +433,7 @@ fn embed_descriptor(
     // producers. Font names alone are not an identity or a coverage guarantee.
     if let Some(id) = doc.objects.iter().find_map(|(&id, object)| {
         let dictionary = object.as_dict().ok()?;
-        let program = util::resolve(doc, dictionary.get(b"FontFile2").ok()?)
+        let program = util::resolve(doc, reusable_program(doc, dictionary)?)
             .ok()?
             .as_stream()
             .ok()?;
@@ -438,19 +442,29 @@ fn embed_descriptor(
     }) {
         return Ok(id);
     }
-    let mut program = Stream::new(dictionary! {"Length1"=>data.len() as i64}, data.to_vec());
+    let cff = face.tables().cff.is_some();
+    let mut program_dictionary = dictionary! {"Length1"=>data.len() as i64};
+    if cff {
+        program_dictionary.set("Subtype", "OpenType");
+    }
+    let mut program = Stream::new(program_dictionary, data.to_vec());
     program.compress()?;
     let font_file = doc.add_object(program);
     let bbox = face.global_bounding_box();
     let scale = 1000. / face.units_per_em() as f32;
-    Ok(doc.add_object(dictionary!{
+    let mut descriptor = dictionary! {
         "Type"=>"FontDescriptor","FontName"=>Object::Name(font.info.postscript_name.as_bytes().to_vec()),
         "Flags"=>32+if face.is_italic(){64}else{0}+if face.is_monospaced(){1}else{0},
         "FontBBox"=>util::array(&[bbox.x_min as f32*scale,bbox.y_min as f32*scale,bbox.x_max as f32*scale,bbox.y_max as f32*scale]),
         "ItalicAngle"=>face.italic_angle(),"Ascent"=>face.ascender() as f32*scale,"Descent"=>face.descender() as f32*scale,
         "CapHeight"=>face.capital_height().unwrap_or(face.ascender()) as f32*scale,"StemV"=>80,
-        "FontWeight"=>face.weight().to_number() as i64,"FontFile2"=>font_file,
-    }))
+        "FontWeight"=>face.weight().to_number() as i64,
+    };
+    descriptor.set(if cff { "FontFile3" } else { "FontFile2" }, font_file);
+    if cff && doc.version.parse::<f32>().unwrap_or(1.0) < 1.6 {
+        doc.version = "1.6".into();
+    }
+    Ok(doc.add_object(descriptor))
 }
 
 pub(crate) fn encode_shaped(
@@ -501,13 +515,12 @@ pub(crate) fn encode_shaped(
     let mut codes = BTreeMap::new();
     let mut origins = BTreeMap::new();
     let mut cid_to_gid = vec![0u8, 0u8];
-    let mut widths = vec![Object::Integer(0)];
-    let mut vertical_widths = vec![
-        Object::Integer(-1000),
-        Object::Integer(0),
-        Object::Integer(880),
-    ];
+    let cff = face.tables().cff.as_ref();
+    let cid_system_info = cff_metadata::cid_system_info(&face)?;
+    let mut widths = BTreeMap::<u16, f32>::new();
+    let mut vertical_widths = BTreeMap::<u16, [f32; 3]>::new();
     let mut mappings = vec![];
+    let mut cid_mappings = vec![];
     for (index, key) in unique.into_iter().enumerate() {
         let code = (index + 1) as u16;
         let gid = ttf_parser::GlyphId(key.0);
@@ -523,30 +536,45 @@ pub(crate) fn encode_shaped(
             face.glyph_y_origin(gid).unwrap_or(face.ascender()) as f32 * 1000. / unit,
         ];
         cid_to_gid.extend_from_slice(&key.0.to_be_bytes());
-        widths.push(Object::Real(advance));
-        vertical_widths.extend([
-            Object::Real(-vadvance),
-            Object::Real(origin[0]),
-            Object::Real(origin[1]),
-        ]);
+        let cid = cff.map_or(code, |table| table.glyph_cid(gid).unwrap_or(key.0));
+        widths.insert(cid, advance);
+        vertical_widths.insert(cid, [-vadvance, origin[0], origin[1]]);
+        cid_mappings.push(format!("<{code:04X}> {cid}\n"));
         let unicode = key
             .1
             .encode_utf16()
             .map(|c| format!("{c:04X}"))
             .collect::<String>();
-        mappings.push(format!("<{code:04X}> <{unicode}>\n"));
+        if !unicode.is_empty() {
+            mappings.push(format!("<{code:04X}> <{unicode}>\n"));
+        }
         origins.insert(code, origin);
         codes.insert(key, code);
     }
-    let gid_map = doc.add_object(Stream::new(Dictionary::new(), cid_to_gid));
-    let mut descendant = dictionary! {"Type"=>"Font","Subtype"=>"CIDFontType2","BaseFont"=>name.clone(),
-    "CIDSystemInfo"=>dictionary!{"Registry"=>Object::string_literal("Adobe"),"Ordering"=>Object::string_literal("Identity"),"Supplement"=>0},
-    "FontDescriptor"=>descriptor,"CIDToGIDMap"=>gid_map,"DW"=>1000,"W"=>vec![Object::Integer(0),Object::Array(widths)]};
+    let width_array = widths
+        .into_iter()
+        .flat_map(|(cid, width)| {
+            [
+                Object::Integer(i64::from(cid)),
+                Object::Array(vec![Object::Real(width)]),
+            ]
+        })
+        .collect::<Vec<_>>();
+    let mut descendant = dictionary! {"Type"=>"Font","Subtype"=>if cff.is_some() {"CIDFontType0"} else {"CIDFontType2"},"BaseFont"=>name.clone(),
+    "CIDSystemInfo"=>cid_system_info.clone(),
+    "FontDescriptor"=>descriptor,"DW"=>1000,"W"=>width_array};
+    if cff.is_none() {
+        let gid_map = doc.add_object(Stream::new(Dictionary::new(), cid_to_gid));
+        descendant.set("CIDToGIDMap", gid_map);
+    }
     if vertical {
         descendant.set("DW2", vec![880.into(), (-1000).into()]);
         descendant.set(
             "W2",
-            vec![Object::Integer(0), Object::Array(vertical_widths)],
+            vertical_widths
+                .into_iter()
+                .flat_map(|(cid, values)| [Object::Integer(i64::from(cid)), util::array(&values)])
+                .collect::<Vec<_>>(),
         );
     }
     let descendant = doc.add_object(descendant);
@@ -560,7 +588,37 @@ pub(crate) fn encode_shaped(
     }
     cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     let unicode = doc.add_object(Stream::new(Dictionary::new(), cmap.into_bytes()));
-    let id=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>name,"Encoding"=>if vertical {"Identity-V"}else{"Identity-H"},"DescendantFonts"=>vec![Object::Reference(descendant)],"ToUnicode"=>unicode,"PdfStudioFontKey"=>Object::string_literal(portable_key(font))});
+    let encoding = if cff.is_some() {
+        let hex_string = |key: &[u8]| -> Result<String> {
+            Ok(cid_system_info
+                .get(key)?
+                .as_str()?
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect())
+        };
+        let registry = hex_string(b"Registry")?;
+        let ordering = hex_string(b"Ordering")?;
+        let supplement = cid_system_info.get(b"Supplement")?.as_i64()?;
+        let mut cmap = format!("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry <{registry}> /Ordering <{ordering}> /Supplement {supplement} >> def\n/CMapName /PdfStudioCffEncoding def\n/CMapType 1 def\n/WMode {} def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n", if vertical {1} else {0});
+        for chunk in cid_mappings.chunks(100) {
+            cmap.push_str(&format!("{} begincidchar\n", chunk.len()));
+            for mapping in chunk {
+                cmap.push_str(mapping);
+            }
+            cmap.push_str("endcidchar\n");
+        }
+        cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+        Object::Reference(doc.add_object(Stream::new(dictionary! {"Type"=>"CMap", "CMapName"=>"PdfStudioCffEncoding", "WMode"=>if vertical {1} else {0},
+            "CIDSystemInfo"=>cid_system_info}, cmap.into_bytes())))
+    } else {
+        Object::Name(if vertical {
+            b"Identity-V".to_vec()
+        } else {
+            b"Identity-H".to_vec()
+        })
+    };
+    let id=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type0","BaseFont"=>name,"Encoding"=>encoding,"DescendantFonts"=>vec![Object::Reference(descendant)],"ToUnicode"=>unicode,"PdfStudioFontKey"=>Object::string_literal(portable_key(font))});
     Ok(EncodedGlyphFont {
         id,
         codes,
@@ -608,96 +666,34 @@ pub(crate) fn prepare(doc: &mut Document, state: &mut FontState, text: &str) -> 
     if let Some(data) = &state.data {
         let face =
             ttf_parser::Face::parse(data, 0).map_err(|_| invalid("invalid registered font"))?;
-        let unit = face.units_per_em() as f32;
-        let mut codes = BTreeMap::new();
         let mut widths = BTreeMap::new();
-        let mut glyphs = vec![0u8, 0u8];
-        let mut pdf_widths = vec![Object::Integer(0)];
-        let mut mappings = Vec::new();
-        for (index, &character) in characters.iter().enumerate() {
-            let code = u16::try_from(index + 1).map_err(|_| {
-                PdfError::Limit("more than 65534 Unicode characters in one text object".into())
-            })?;
+        let mut glyphs = Vec::new();
+        for &character in &characters {
             let glyph = face.glyph_index(character).ok_or_else(|| {
                 PdfError::Unsupported(format!(
                     "the supplied font has no glyph for U+{:04X}",
                     character as u32
                 ))
             })?;
-            let advance =
-                face.glyph_hor_advance(glyph).unwrap_or(face.units_per_em()) as f32 / unit;
-            codes.insert(character, code);
-            widths.insert(character, advance);
-            glyphs.extend_from_slice(&glyph.0.to_be_bytes());
-            pdf_widths.push(Object::Real(advance * 1000.));
-            let unicode = character
-                .encode_utf16(&mut [0; 2])
-                .iter()
-                .map(|c| format!("{c:04X}"))
-                .collect::<String>();
-            mappings.push(format!("<{code:04X}> <{unicode}>\n"));
+            widths.insert(
+                character,
+                face.glyph_hor_advance(glyph).unwrap_or(face.units_per_em()) as f32
+                    / face.units_per_em() as f32,
+            );
+            glyphs.push((glyph.0, character.to_string()));
         }
-        // Browser hosts commonly reopen the PDF for each atomic edit. Locate a
-        // matching embedded program in that graph before adding another full
-        // font. The comparison is on decoded bytes, never just a font name.
-        if state.descriptor.is_none() {
-            state.descriptor = doc.objects.iter().find_map(|(&id, object)| {
-                let descriptor = object.as_dict().ok()?;
-                if descriptor.get(b"FontName").and_then(Object::as_name).ok()
-                    != Some(b"PdfStudioUnicode")
-                {
-                    return None;
-                }
-                let program = util::resolve(doc, descriptor.get(b"FontFile2").ok()?)
-                    .ok()?
-                    .as_stream()
-                    .ok()?;
-                let decoded = program.get_plain_content_with_limit(data.len()).ok()?;
-                (decoded.as_slice() == data.as_slice()).then_some(id)
-            });
-        }
-        let descriptor = if let Some(id) = state.descriptor {
-            id
-        } else {
-            let font_file = doc.add_object(Stream::new(
-                dictionary! { "Length1" => data.len() as i64 },
-                data.as_ref().clone(),
-            ));
-            let bbox = face.global_bounding_box();
-            let scale = 1000. / unit;
-            let id = doc.add_object(dictionary! {
-                "Type" => "FontDescriptor", "FontName" => "PdfStudioUnicode", "Flags" => 32,
-                "FontBBox" => util::array(&[bbox.x_min as f32 * scale, bbox.y_min as f32 * scale, bbox.x_max as f32 * scale, bbox.y_max as f32 * scale]),
-                "ItalicAngle" => face.italic_angle(), "Ascent" => face.ascender() as f32 * scale,
-                "Descent" => face.descender() as f32 * scale, "CapHeight" => face.capital_height().unwrap_or(face.ascender()) as f32 * scale,
-                "StemV" => 80, "FontFile2" => font_file,
-            });
-            state.descriptor = Some(id);
-            id
+        let font = ResolvedFont {
+            info: registered_info("default", data)?,
+            data: Some(data.clone()),
+            descriptor: state.descriptor,
         };
-        let gid_map = doc.add_object(Stream::new(Dictionary::new(), glyphs));
-        let descendant = doc.add_object(dictionary! {
-            "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => "PdfStudioUnicode",
-            "CIDSystemInfo" => dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 },
-            "FontDescriptor" => descriptor, "CIDToGIDMap" => gid_map,
-            "DW" => 1000, "W" => vec![Object::Integer(0), Object::Array(pdf_widths)],
-        });
-        let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /PdfStudioUnicode def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
-        for chunk in mappings.chunks(100) {
-            cmap.push_str(&format!("{} beginbfchar\n", chunk.len()));
-            for item in chunk {
-                cmap.push_str(item);
-            }
-            cmap.push_str("endbfchar\n");
-        }
-        cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
-        let unicode = doc.add_object(Stream::new(Dictionary::new(), cmap.into_bytes()));
-        let id = doc.add_object(dictionary! {
-            "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "PdfStudioUnicode", "Encoding" => "Identity-H",
-            "DescendantFonts" => vec![Object::Reference(descendant)], "ToUnicode" => unicode,
-        });
+        let encoded = encode_shaped(doc, &font, &glyphs, false)?;
+        let codes = glyphs
+            .into_iter()
+            .map(|key| (key.1.chars().next().unwrap(), encoded.codes[&key]))
+            .collect();
         Ok(TextFont {
-            id,
+            id: encoded.id,
             codes,
             widths,
             wide: true,

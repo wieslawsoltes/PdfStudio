@@ -1,0 +1,19 @@
+[ tsa ]
+default_tsa = tsa_config
+[ tsa_config ]
+dir = .
+serial = $dir/tsa-serial
+crypto_device = builtin
+signer_cert = $dir/tsa.pem
+certs = $dir/root.pem
+signer_key = $dir/tsa-key.pem
+signer_digest = sha256
+default_policy = 1.2.3.4.1
+other_policies = 1.2.3.4.2
+digests = sha256, sha384, sha512
+accuracy = secs:1, millisecs:500
+clock_precision_digits = 3
+ordering = yes
+tsa_name = yes
+ess_cert_id_chain = yes
+ess_cert_id_alg = sha256

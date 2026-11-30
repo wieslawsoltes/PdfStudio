@@ -1,15 +1,28 @@
-//! Provider-neutral signing definitions and an external-CMS PDF signing protocol.
-//!
-//! A drawn signature appearance is not a cryptographic signature. This crate prepares
-//! a real PDF signature dictionary incrementally, returns the exact bytes/digest to
-//! sign, and embeds caller-provided detached CMS without rewriting signed bytes.
-//! Certificate selection, CMS construction, private keys, trust validation and
-//! timestamp authorities belong to the caller's explicit signing implementation.
+//! Portable PDF signatures, local certificate identities and offline validation.
+//! Trust anchors, verification time and fetched evidence are supplied explicitly by
+//! the host. The core performs no network requests and never persists private keys.
+//! A drawn signature appearance is separate from a cryptographic signature.
 
+mod certificates;
+mod cms_signing;
+mod crypto;
+mod dss;
+mod identity;
 mod model;
 mod pdf;
+mod pfx;
+mod revocation;
+mod timestamp;
+mod validation;
+pub use certificates::*;
+pub use cms_signing::*;
+pub use dss::*;
+pub use identity::*;
 pub use model::*;
 pub use pdf::*;
+pub use revocation::*;
+pub use timestamp::*;
+pub use validation::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -21,6 +34,8 @@ pub enum Error {
     Pdf(#[from] lopdf::Error),
     #[error("Could not write PDF: {0}")]
     Io(#[from] std::io::Error),
+    #[error("Invalid ASN.1 encoding: {0}")]
+    Der(#[from] der::Error),
 }
 pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) fn invalid(message: impl Into<String>) -> Error {

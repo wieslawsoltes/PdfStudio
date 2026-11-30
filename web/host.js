@@ -26,8 +26,70 @@ export async function setupHost(runtime, { appearance } = {}) {
     project = picker('.pdfstudio,application/zip', false),
     comments = picker('.xfdf,application/vnd.adobe.xfdf', false),
     pdfImage = picker('image/*', false),
-    pdfFont = picker('.ttf,.otf,font/ttf,font/otf', false);
-  const dispatch = installCommands(studio, { files, project, comments, pdfImage, pdfFont });
+    pdfFont = picker(
+      '.ttf,.otf,.ttc,.otc,.woff,.woff2,font/ttf,font/otf,font/woff,font/woff2',
+      false,
+    ),
+    attachment = picker('*/*', false),
+    outputProfile = picker('.icc,.icm,application/vnd.iccprofile', false),
+    comparePdf = picker('.pdf,application/pdf', false),
+    certificate = picker('.p12,.pfx,.pem,application/x-pkcs12', false),
+    trustCertificate = picker('.pem,.cer,.crt,.der,application/pkix-cert', true),
+    signingEvidence = picker('.der,.ocsp,.crl,.cer,.crt,.pem', true),
+    xfaDatasets = picker('.xml,.xdp,application/xml,text/xml', false),
+    formData = picker('.fdf,.xfdf,application/vnd.fdf,application/vnd.adobe.xfdf', false);
+  const dispatch = installCommands(studio, {
+    files,
+    project,
+    comments,
+    pdfImage,
+    pdfFont,
+    attachment,
+    outputProfile,
+    comparePdf,
+    certificate,
+    trustCertificate,
+    signingEvidence,
+    xfaDatasets,
+    formData,
+  });
+  for (const [pickerControl, requestKey, method, label] of [
+    [attachment, 'attachmentRequest', 'attachFile', 'Adding attachment…'],
+    [outputProfile, 'outputProfileRequest', 'outputProfile', 'Embedding color profile…'],
+    [comparePdf, 'comparePdfRequest', 'compareFile', 'Comparing documents…'],
+    [xfaDatasets, 'xfaDatasetsRequest', 'importXfa', 'Importing form data…'],
+    [formData, 'formDataRequest', 'importFormData', 'Importing field values…'],
+  ])
+    pickerControl.addEventListener('change', () => {
+      const file = pickerControl.files[0],
+        request = studio[requestKey];
+      pickerControl.value = '';
+      studio[requestKey] = null;
+      if (file && request)
+        void studio.run(label, () => studio.documentTools[method](file, request));
+    });
+  certificate.addEventListener('change', () => {
+    const file = certificate.files[0];
+    certificate.value = '';
+    if (file) {
+      if (file.size > 16 * 1024 * 1024) {
+        studio.error = 'Signing identity files are limited to 16 MB.';
+        studio.publish();
+        return;
+      }
+      studio.documentTools.pendingIdentity = file;
+      studio.publish();
+    }
+  });
+  for (const [input, method, label] of [
+    [trustCertificate, 'importTrust', 'Loading trusted certificates…'],
+    [signingEvidence, 'importEvidence', 'Loading validation evidence…'],
+  ])
+    input.addEventListener('change', () => {
+      const files = [...input.files];
+      input.value = '';
+      if (files.length) void studio.run(label, () => studio.documentTools[method](files));
+    });
   pdfImage.addEventListener('change', () => {
     const file = pdfImage.files[0],
       request = studio.pdfImageRequest;
@@ -244,6 +306,7 @@ export async function setupHost(runtime, { appearance } = {}) {
     studio.storageSaveOperation?.abort();
     studio.storage.cancel();
     void studio.ocrEngine.close();
+    void studio.documentTools.dispose();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {

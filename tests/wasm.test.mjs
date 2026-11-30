@@ -370,10 +370,18 @@ if (wasmBytes) {
     // with the same already-initialized Wasm module. The host message sink is the
     // sole test double; processing and PDF composition stay real.
     const source = (await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8'))
-      .replace("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineJs).href))
+      .replaceAll("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineJs).href))
       .replace(
         "'./lib/pdf-native-assembly.js'",
         JSON.stringify(new URL('../web/lib/pdf-native-assembly.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/certificate-worker.js'",
+        JSON.stringify(new URL('../web/lib/certificate-worker.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/font-worker.js'",
+        JSON.stringify(new URL('../web/lib/font-worker.js', import.meta.url).href),
       );
     const workerPath = join(temporaryWorker, 'worker.mjs');
     await writeFile(workerPath, source);

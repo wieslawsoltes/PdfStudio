@@ -38,6 +38,53 @@ The browser assembly adapter uses PDF-lib for combining original PDFs and images
 
 Tesseract.js supplies OCR in a separate worker. Engine assets are bundled; language data is downloaded on demand. There is no remote OCR or document-processing endpoint.
 
+### Native PDF editing and document tools
+
+`pdf-studio-pdf` edits the original PDF graph. Content occurrences retain resource
+paths, paint-state provenance and fingerprints; nested Form XObjects can be
+detached before a local edit so a shared resource does not change every use.
+Page geometry uses source PDF coordinates with explicit CropBox, Rotate and
+UserUnit mappings. A command batch operates on one candidate graph and font
+registry, validates its result and commits atomically. Source assets remain
+immutable and project history records new revision references.
+
+The same engine owns optional content, tagged structure, form workflows,
+attachments, production metadata, protected output, text stories, source search
+and document comparison. Reports are separate from mutation commands. Form
+calculations use bounded typed expressions with dependency ordering; no document
+JavaScript or FormCalc is evaluated. See [native document tools](document-tools.md)
+for the task map and preservation rules.
+
+`DocumentToolsWorkspace` adapts those capabilities to native task drawers. It
+guards asynchronous results by document, page and source identity, invalidates
+reports when their source changes, and keeps passwords and binary imports outside
+serializable project state. The worker transfers binary outputs as typed arrays.
+Its independent inspection sections keep unsupported content in one subsystem
+from hiding unrelated tools.
+
+`pdf-studio-office` writes editable DOCX, XLSX and PPTX packages from a bounded,
+host-neutral document model. The PDF adapter proposes tables for explicit review,
+binds accepted proposals to content and geometry fingerprints, and reports
+unsupported or clipped source content. It does not infer invisible content into
+the exported document. See [Office export](office-export.md).
+
+### Certificates and electronic signatures
+
+`pdf-studio-signing` implements incremental PDF signatures, CMS construction,
+local identity import, certificate/path validation, timestamp verification and
+revocation evidence processing. The host's transient signing workspace owns key
+handles, trust and evidence selections. Imported private key buffers are cleared
+on release and never become project assets. Certificate decisions expose their
+evidence and validation time; an operating-system trust store is not implied by
+the browser host. See [certificate signing](certificate-signing.md).
+
+`pdf-studio-docusign` provides reusable OAuth, request planning and the pinned
+eSignature operation/schema catalog. The usual recipient-and-envelope workflow
+is supplemented by an opt-in native account/service panel with a concrete,
+account-bound request preview and separate single-use execution. The UI exposes
+metadata and bounded results; authentication remains in the provider client.
+See [DocuSign service tools](docusign-service-tools.md).
+
 ## Review and interchange
 
 Review records retain stable annotation and reply identities, normalized geometry in processed-page space, authors, timestamps, states, locking, and styles. Pure geometry helpers handle multi-stroke paths, markup quads, callouts, moves, resizes, and quarter turns. The native `pdf-studio-document::review` API provides portable records and transactional operations; browser modules implement Canvas previews, native PDF annotation dictionaries/appearance streams, and XFDF interchange.

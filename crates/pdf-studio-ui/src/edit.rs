@@ -362,12 +362,7 @@ fn field_value(field: &Value, draft: &Value) -> Element {
             .into_element();
     }
     if kind == "Tx" && flags & (1 << 13) != 0 {
-        return rsx! {StackPanel{spacing:5.0,
-            {caption("Password field value")}
-            {text_box().name("pdf-fieldValue").automation_properties_name(Some("Password field value".into()))
-                .text(value).password_char('●').min_height(44.0)
-                .on_changed(TextBox::text_property(),|value|option("fieldValue",value.as_deref().unwrap_or_default())).into_element()}
-        }};
+        return caption("This is a password-entry field. Its value is not saved. Use Field properties to clear a stored value or change the password display setting.");
     }
     let mut options = choice_options(field);
     let multi = flags & (1 << 21) != 0;
@@ -484,13 +479,14 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
         .position(|field| *field == name)
         .map_or(-1, |index| index as i32);
     let selected_editor=selected.map(|field| {
-        let editable=enabled&&flag(field,"editable")&&!flag(field,"read_only");
+        let password=field["field_type"].as_str()==Some("Tx")&&field["flags"].as_u64().unwrap_or(0)&(1<<13)!=0;
+        let editable=enabled&&flag(field,"editable")&&!flag(field,"read_only")&&!password;
         let reason=field["unsupported_reason"].as_str().unwrap_or(if flag(field,"read_only"){ "This field is read-only." }else{""});
         rsx! {StackPanel{spacing:10.0,
             {caption(if flag(field,"required"){ "Required field" }else{ "Optional field" })}
             Border{is_visible:!reason.is_empty(),{caption(reason)}}
             Border{is_enabled:editable,{field_value(field,draft)}}
-            {panel_button("pdf-set-field","Apply field value","accept",editable,true,||command("pdf-set-field"))}
+            Border{is_visible:!password,{panel_button("pdf-set-field","Apply field value","accept",editable,true,||command("pdf-set-field"))}}
         }}
     }).unwrap_or(Element::Empty);
     rsx! {StackPanel{spacing:14.0,
@@ -517,10 +513,17 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                 Expander{name:"pdf-create-field-section",header:"Create a form field",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {input(draft,"Unique field name","fieldName")}
-                        {select_field("Field type","pdf-fieldKind",&[("text","Text field"),("multiline","Multiline text"),("checkbox","Checkbox")],draft["fieldKind"].as_str().unwrap_or("text"),|value|option("fieldKind",value))}
-                        Border{is_visible:draft["fieldKind"].as_str()!=Some("checkbox"),
+                        {select_field("Field type","pdf-fieldKind",&[("text","Text field"),("multiline","Multiline text"),("checkbox","Checkbox"),("dropdown","Dropdown"),("listbox","List box"),("multiselect","Multiple choice list"),("radio","Radio button group"),("signature","Signature field")],draft["fieldKind"].as_str().unwrap_or("text"),|value|option("fieldKind",value))}
+                        Border{is_visible:!matches!(draft["fieldKind"].as_str(),Some("checkbox"|"signature")),
                             {field("Initial field value","pdf-new-field-value",string(draft,"fieldValue"),|value|option("fieldValue",value))}
                         }
+                        Border{is_visible:matches!(draft["fieldKind"].as_str(),Some("dropdown"|"listbox"|"multiselect"|"radio")),StackPanel{spacing:6.0,
+                            {multiline(draft,"Choices · one value or value = label per line","fieldOptions")}
+                            {caption("Initial selections use export values. For a multiple choice list, enter one selected value per line.")}
+                            Border{is_visible:draft["fieldKind"].as_str()==Some("radio"),{caption("Radio buttons are stacked down the page with an 8-point gap. The smaller width/height sets their diameter. Add visible option labels with the text tool.")}}
+                        }}
+                        {check_box().name("pdf-fieldRequired").min_height(44.0).is_checked(Some(string(draft,"fieldRequired")=="true"))
+                            .on_changed(ToggleButton::is_checked_property(),|value|option("fieldRequired",if value.unwrap_or(false){"true"}else{"false"})).child(caption("Required field")).into_element()}
                         {position(draft)}
                         {field_grid([input(draft,"Width","fieldWidth"),input(draft,"Height","fieldHeight")],2)}
                         Border{is_visible:selected.is_some(),{caption("Choose a unique name for the new field.")}}
@@ -528,6 +531,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                     }
                 }
                 {caption("Apply field values before selecting another field. Export the PDF to save filled values and interactive fields.")}
+                {crate::document_tools::forms_advanced_panel(state)}
             }
         }
     }}

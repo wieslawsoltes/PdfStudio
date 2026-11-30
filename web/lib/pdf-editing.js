@@ -3,6 +3,7 @@ import { isEdited, clone } from './model.js';
 import { decodeImage, imageDataCanvas, canvasBlob } from './images.js';
 import { PdfObjectWorkspace, OBJECT_DRAFT } from './pdf-objects.js';
 import { fittedImagePlacement } from './pdf-objects-geometry.js';
+import { fieldOptions } from './form-tools.js';
 
 const DEFAULT_DRAFT = Object.freeze({
   ...OBJECT_DRAFT,
@@ -18,6 +19,8 @@ const DEFAULT_DRAFT = Object.freeze({
   fieldKind: 'text',
   fieldWidth: '200',
   fieldHeight: '28',
+  fieldOptions: '',
+  fieldRequired: 'false',
   cropLeft: '0',
   cropBottom: '0',
   cropRight: '0',
@@ -29,6 +32,7 @@ const DEFAULT_DRAFT = Object.freeze({
   selectedImage: '',
   imageWidth: '200',
   imageHeight: '150',
+  fontImportName: '',
 });
 
 function numeric(value, label, min = -100000, max = 100000) {
@@ -40,6 +44,9 @@ function numeric(value, label, min = -100000, max = 100000) {
 function color(value) {
   if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error('Use a six-digit hexadecimal text color.');
   return [1, 3, 5].map((index) => parseInt(value.slice(index, index + 2), 16) / 255);
+}
+function isPasswordField(field) {
+  return field?.field_type === 'Tx' && (field.flags & (1 << 13)) !== 0;
 }
 
 /** Original PDF edits are immutable source revisions in the same project history. */
@@ -55,6 +62,8 @@ export class PdfEditingWorkspace {
     this.registeredFonts = new Map();
     this.draft = { ...DEFAULT_DRAFT };
     this.font = null;
+    this.pendingFont = null;
+    this.fontImportEpoch = 0;
     this.epoch = 0;
     this.documentId = null;
     this.pageId = null;
@@ -85,12 +94,30 @@ export class PdfEditingWorkspace {
       info: loaded ? this.info : null,
       runs: loaded ? this.runs : [],
       images: loaded ? this.images : [],
+      pendingFont: this.fontImportSnapshot(),
       ...this.objectEditing.snapshot(loaded),
-      draft: { ...this.draft },
+      draft: {
+        ...this.draft,
+        ...(isPasswordField(this.info?.fields?.find((field) => field.name === this.draft.fieldName))
+          ? { fieldValue: '' }
+          : {}),
+      },
     };
   }
   option(key, value) {
     if (!(key in DEFAULT_DRAFT)) throw new Error('Unknown PDF editing option.');
+    if (
+      key === 'fieldValue' &&
+      String(value) &&
+      isPasswordField(this.info?.fields?.find((field) => field.name === this.draft.fieldName))
+    ) {
+      this.draft.fieldValue = '';
+      throw new Error(
+        'Password field values are transient and cannot be saved. Use Clear stored values in Field properties.',
+      );
+    }
+    if (key === 'fontImportName' && this.pendingFont?.busy)
+      throw new Error('Wait for the current font import to finish.');
     this.draft[key] = String(value).slice(0, 32000);
     if (key === 'objectNodeSegment' || key === 'objectNodeHandle')
       this.objectEditing.updateNodeDraft();
@@ -143,9 +170,11 @@ export class PdfEditingWorkspace {
       this.info.fields.find((item) => item.editable) ||
       this.info.fields[0];
     this.draft.fieldName = field?.name || '';
-    this.draft.fieldValue = Array.isArray(field?.value.value)
-      ? field.value.value.join('\n')
-      : String(field?.value.value ?? '');
+    this.draft.fieldValue = isPasswordField(field)
+      ? ''
+      : Array.isArray(field?.value.value)
+        ? field.value.value.join('\n')
+        : String(field?.value.value ?? '');
     this.draft.selectedImage =
       this.images.find((item) => item.resource_name === this.draft.selectedImage)?.resource_name ||
       this.images[0]?.resource_name ||
@@ -178,6 +207,11 @@ export class PdfEditingWorkspace {
       studio.page?.pdfSourceId === sourceId &&
       studio.page?.pdfPage === page.pdfPage;
     const supported = new Set([
+      'layers',
+      'accessibility',
+      'production',
+      'apply_text_story',
+      'form_workflow',
       'add_text',
       'add_text_frame',
       'replace_text_run',
@@ -205,6 +239,14 @@ export class PdfEditingWorkspace {
         .filter((command) => ['set_crop_box', 'reset_crop_box'].includes(command.type))
         .map((command) => command.page),
     );
+    for (const command of commands)
+      if (command.type === 'production' && command.command.type === 'set_page_boxes') {
+        const pages = command.command.pages;
+        (pages.length
+          ? pages
+          : before.pages.filter((item) => item.pdfSourceId === sourceId).map((item) => item.pdfPage)
+        ).forEach((index) => geometric.add(index));
+      }
     if (
       before.pages.some(
         (p) => p.pdfSourceId === sourceId && geometric.has(p.pdfPage) && p.annotations.length,
@@ -237,6 +279,7 @@ export class PdfEditingWorkspace {
     });
     if (!unchanged()) throw new Error('The selected document changed while editing. Try again.');
     const contentPages = new Set([
+      ...(image.affectedPages || []),
       ...geometric,
       ...commands
         .filter((command) =>
@@ -251,6 +294,35 @@ export class PdfEditingWorkspace {
         )
         .map((command) => command.page),
     ]);
+    for (const command of commands) {
+      if (command.type === 'layers')
+        before.pages
+          .filter((p) => p.pdfSourceId === sourceId)
+          .forEach((p) => contentPages.add(p.pdfPage));
+      if (command.type === 'form_workflow')
+        before.pages
+          .filter((p) => p.pdfSourceId === sourceId)
+          .forEach((p) => contentPages.add(p.pdfPage));
+      if (command.type === 'production' && command.command.type === 'remove_signatures')
+        before.pages
+          .filter((p) => p.pdfSourceId === sourceId)
+          .forEach((p) => contentPages.add(p.pdfPage));
+      if (command.type === 'apply_text_story')
+        command.story.frames.forEach((frame) => {
+          contentPages.add(frame.page);
+          if (frame.target_page != null) contentPages.add(frame.target_page);
+        });
+      if (command.type === 'production' && command.command.type === 'set_page_boxes')
+        command.command.pages.forEach((index) => contentPages.add(index));
+      if (
+        command.type === 'production' &&
+        command.command.type === 'sanitize' &&
+        command.command.options.comments
+      )
+        before.pages
+          .filter((p) => p.pdfSourceId === sourceId)
+          .forEach((p) => annotationPages.add(p.pdfPage));
+    }
     for (const command of commands.filter((item) => item.type === 'edit_objects')) {
       if (command.edit.type === 'copy_to_page') {
         contentPages.add(command.edit.page);
@@ -258,13 +330,19 @@ export class PdfEditingWorkspace {
       } else contentPages.add(command.page);
     }
     if (image.imageBytes || image.clipboardBytes) contentPages.add(page.pdfPage);
+    if (image.formDataBytes)
+      before.pages
+        .filter((item) => item.pdfSourceId === sourceId)
+        .forEach((item) => contentPages.add(item.pdfPage));
     for (const command of commands.filter((item) => item.type === 'set_field_value')) {
-      const field = result.info.fields.find((item) => item.name === command.name);
-      if (!field?.widgets?.length || field.widgets.some((widget) => widget.page == null))
+      // A value can feed a declarative calculation on another page. Refresh
+      // native widget pages while retaining unrelated scan/OCR page caches.
+      const widgets = result.info.fields.flatMap((item) => item.widgets || []);
+      if (!widgets.length || widgets.some((widget) => widget.page == null))
         before.pages
           .filter((item) => item.pdfSourceId === sourceId)
           .forEach((item) => contentPages.add(item.pdfPage));
-      else field.widgets.forEach((widget) => contentPages.add(widget.page));
+      else widgets.forEach((widget) => contentPages.add(widget.page));
     }
     const revisedSource = await revisePdf(
       new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
@@ -439,9 +517,74 @@ export class PdfEditingWorkspace {
       canvas.width = canvas.height = 1;
     }
   }
+  fontImportCurrent(pending) {
+    const page = this.studio.page;
+    return (
+      !!pending &&
+      this.pendingFont === pending &&
+      pending.token === this.fontImportEpoch &&
+      this.studio.document === pending.document &&
+      page?.id === pending.pageId &&
+      page.pdfSourceId === pending.sourceId &&
+      page.pdfPage === pending.pageIndex
+    );
+  }
+  fontImportSnapshot() {
+    const pending = this.pendingFont;
+    if (!pending) return null;
+    if (!this.fontImportCurrent(pending)) {
+      this.cancelFontImport(false);
+      return null;
+    }
+    return {
+      fileName: pending.fileName,
+      format: pending.info.format,
+      faces: pending.info.faces,
+      faceIndex: pending.faceIndex,
+      busy: pending.busy,
+      error: pending.error || '',
+    };
+  }
+  fontImportName(face, fileName) {
+    const base = String(
+      face?.name || fileName.replace(/\.(ttf|otf|ttc|otc|woff2?)$/i, '') || 'Imported font',
+    )
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim();
+    let name = '';
+    for (const char of base) {
+      if (new TextEncoder().encode(name + char).length > 220) break;
+      name += char;
+    }
+    name ||= 'Imported font';
+    let candidate = name,
+      suffix = 2;
+    while (this.registeredFonts.has(candidate)) candidate = `${name} (${suffix++})`;
+    return candidate;
+  }
+  cancelFontImport(publish = true) {
+    ++this.fontImportEpoch;
+    this.pendingFont = null;
+    this.draft.fontImportName = '';
+    if (publish) this.studio.publish();
+  }
+  selectFontFace(index) {
+    const pending = this.pendingFont;
+    if (!this.fontImportCurrent(pending))
+      throw new Error('Choose the font file again for this PDF.');
+    if (pending.busy) throw new Error('Wait for the current font import to finish.');
+    const face = pending.info.faces.find((face) => face.index === index);
+    if (!face) throw new Error('This font face is unavailable.');
+    pending.faceIndex = face.index;
+    pending.error = '';
+    this.draft.fontImportName = this.fontImportName(face, pending.fileName);
+    this.studio.publish();
+  }
   async setFont(file, request) {
     if (!file || file.size <= 0 || file.size > 32 * 1024 * 1024)
-      throw new Error('Choose a TrueType font smaller than 32 MB.');
+      throw new Error(
+        'Choose a TTF, OpenType, collection, WOFF, or supported WOFF2 file up to 32 MB.',
+      );
     const before = this.studio.document,
       page = this.studio.page;
     if (
@@ -452,44 +595,127 @@ export class PdfEditingWorkspace {
           request.pageId !== page.id))
     )
       throw new Error('The selected PDF changed. Choose the font again.');
-    const name = file.name.replace(/\.(ttf|otf)$/i, '').trim() || 'Selected TrueType font';
-    if (new TextEncoder().encode(name).length > 256 || /[\u0000-\u001f\u007f]/.test(name))
-      throw new Error('Use a font filename of up to 256 bytes without control characters.');
+    this.cancelFontImport(false);
+    const token = this.fontImportEpoch;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024)
+      throw new Error('The font file exceeds the 32 MB container limit.');
+    const info = await this.studio.processor.request('font-container-inspect', { bytes });
+    if (
+      token !== this.fontImportEpoch ||
+      this.studio.document !== before ||
+      this.studio.page?.id !== page.id ||
+      this.studio.page?.pdfSourceId !== page.pdfSourceId
+    )
+      throw new Error('The document changed while inspecting the font. Choose it again.');
+    if (!Array.isArray(info.faces) || !info.faces.length || info.faces.length > 256)
+      throw new Error('The font has no usable face inventory.');
+    const face = info.faces.find((face) => face.embeddable) || info.faces[0];
+    this.pendingFont = {
+      token,
+      document: before,
+      sourceId: page.pdfSourceId,
+      pageId: page.id,
+      pageIndex: page.pdfPage,
+      bytes,
+      fileName: String(file.name || 'Font file').slice(0, 512),
+      info,
+      faceIndex: face.index,
+      busy: false,
+      error: '',
+    };
+    this.draft.fontImportName = this.fontImportName(face, this.pendingFont.fileName);
+    this.studio.status =
+      info.faces.length > 1
+        ? 'Choose a font face, then import it'
+        : 'Review the font, then import it';
+    this.studio.publish();
+    return this.fontImportSnapshot();
+  }
+  async importFont() {
+    const pending = this.pendingFont;
+    if (!this.fontImportCurrent(pending))
+      throw new Error('Choose the font file again for this PDF.');
+    if (pending.busy) throw new Error('This font is already being imported.');
+    const face = pending.info.faces.find((face) => face.index === pending.faceIndex);
+    if (!face?.embeddable)
+      throw new Error(face?.reason || 'This face cannot be embedded for PDF editing.');
+    const name = this.draft.fontImportName.trim();
+    if (!name || new TextEncoder().encode(name).length > 256 || /[\u0000-\u001f\u007f]/.test(name))
+      throw new Error('Enter a font library name of 1–256 bytes without control characters.');
     if (this.registeredFonts.size >= 64 && !this.registeredFonts.has(name))
       throw new Error('The font library supports up to 64 custom fonts.');
-    const retainedBytes = [...this.registeredFonts].reduce(
-      (sum, [key, data]) => sum + (key === name ? 0 : data.byteLength),
-      0,
-    );
-    // Native sessions retain both the chosen default and the named registry.
-    if (retainedBytes + file.size * 2 > 128 * 1024 * 1024)
-      throw new Error('The custom fonts and default font must fit within 128 MB.');
-    const font = new Uint8Array(await file.arrayBuffer());
-    await this.studio.processor.request('pdf-font', {
-      bytes: new Uint8Array(await (await this.studio.assets.get(page.pdfSourceId)).arrayBuffer()),
-      font,
-      fonts: [...this.registeredFonts]
-        .filter(([key]) => key !== name)
-        .map(([name, bytes]) => ({ name, bytes }))
-        .concat({ name, bytes: font }),
-    });
-    if (this.studio.document !== before || this.studio.page?.id !== page.id)
-      throw new Error('The document changed while loading the font. Choose it again.');
-    this.font = font;
-    this.objectEditing.fontName = name;
-    this.registeredFonts.set(name, font);
-    this.fonts = this.fonts.filter(
-      (entry) => entry.key !== `registered:${name}` && entry.key !== 'default',
-    );
-    this.fonts.unshift(
-      { key: 'default', name, reusable: true },
-      { key: `registered:${name}`, name, reusable: true, registered: true },
-    );
-    this.draft.objectRunFont = `registered:${name}`;
-    this.studio.status = 'Font selected for new and replacement PDF text';
+    pending.busy = true;
+    pending.error = '';
     this.studio.publish();
+    try {
+      const extracted = await this.studio.processor.request('font-container-extract', {
+        bytes: pending.bytes,
+        index: pending.faceIndex,
+      });
+      if (!this.fontImportCurrent(pending))
+        throw new Error('The document or font selection changed during import.');
+      const font = new Uint8Array(extracted.bytes);
+      if (!font.byteLength || font.byteLength > 32 * 1024 * 1024)
+        throw new Error('The normalized font exceeds the 32 MB program limit.');
+      const retainedBytes = [...this.registeredFonts].reduce(
+        (sum, [key, data]) => sum + (key === name ? 0 : data.byteLength),
+        0,
+      );
+      // The worker retains the selected default and the named registration.
+      if (retainedBytes + font.byteLength * 2 > 128 * 1024 * 1024)
+        throw new Error('The custom fonts and default font must fit within 128 MB.');
+      const source = new Uint8Array(
+        await (await this.studio.assets.get(pending.sourceId)).arrayBuffer(),
+      );
+      if (!this.fontImportCurrent(pending))
+        throw new Error('The document changed while importing the font.');
+      await this.studio.processor.request('pdf-font', {
+        bytes: source,
+        font,
+        fonts: [...this.registeredFonts]
+          .filter(([key]) => key !== name)
+          .map(([name, bytes]) => ({ name, bytes }))
+          .concat({ name, bytes: font }),
+      });
+      if (!this.fontImportCurrent(pending))
+        throw new Error('The document changed while importing the font.');
+      this.font = font;
+      this.objectEditing.fontName = name;
+      this.registeredFonts.set(name, font);
+      this.fonts = this.fonts.filter(
+        (entry) => entry.key !== `registered:${name}` && entry.key !== 'default',
+      );
+      const metadata = {
+        name,
+        family: face.family,
+        weight: face.weight,
+        italic: face.italic,
+        reusable: true,
+      };
+      this.fonts.unshift(
+        { ...metadata, key: 'default' },
+        { ...metadata, key: `registered:${name}`, registered: true },
+      );
+      this.draft.objectRunFont = `registered:${name}`;
+      if (this.studio.documentTools?.draft)
+        this.studio.documentTools.draft.storyFont = `registered:${name}`;
+      this.cancelFontImport(false);
+      this.studio.status = `Imported ${name} for new and replacement PDF text`;
+      this.studio.publish();
+    } catch (error) {
+      if (this.fontImportCurrent(pending)) {
+        pending.busy = false;
+        pending.error = String(error.message || error);
+        this.studio.publish();
+      }
+      throw error;
+    }
   }
   async action(type, command = {}) {
+    if (type === 'pdf-font-face-select') return this.selectFontFace(command.index);
+    if (type === 'pdf-font-cancel') return this.cancelFontImport();
+    if (type === 'pdf-font-import') return this.importFont();
     if (type === 'pdf-object-properties') return;
     if (type === 'pdf-inspect') return this.refresh();
     if (type === 'pdf-object-mode' && command.value === false)
@@ -549,14 +775,23 @@ export class PdfEditingWorkspace {
         const field = this.info.fields.find((field) => field.name === command.name);
         if (!field) throw new Error('This form field is no longer available.');
         d.fieldName = field.name;
-        d.fieldValue = Array.isArray(field.value.value)
-          ? field.value.value.join('\n')
-          : String(field.value.value ?? '');
+        d.fieldValue = isPasswordField(field)
+          ? ''
+          : Array.isArray(field.value.value)
+            ? field.value.value.join('\n')
+            : String(field.value.value ?? '');
+        this.studio.documentTools?.selectForm(field.name);
         this.studio.publish();
         return;
       }
       case 'pdf-set-field': {
         const field = this.info.fields.find((field) => field.name === d.fieldName);
+        if (isPasswordField(field)) {
+          d.fieldValue = '';
+          throw new Error(
+            'Password field values are transient and cannot be saved. Use Clear stored values in Field properties.',
+          );
+        }
         if (!field?.editable)
           throw new Error(field?.unsupported_reason || 'Select an editable form field.');
         const value =
@@ -575,7 +810,81 @@ export class PdfEditingWorkspace {
         const kind =
           d.fieldKind === 'checkbox'
             ? { kind: 'checkbox', checked: false }
-            : { kind: 'text', value: d.fieldValue, multiline: d.fieldKind === 'multiline' };
+            : ['dropdown', 'listbox', 'multiselect'].includes(d.fieldKind)
+              ? {
+                  kind: 'choice',
+                  options: fieldOptions(d.fieldOptions),
+                  selected: d.fieldValue.split('\n').filter(Boolean),
+                  multi_select: d.fieldKind === 'multiselect',
+                  combo: d.fieldKind === 'dropdown',
+                }
+              : { kind: 'text', value: d.fieldValue, multiline: d.fieldKind === 'multiline' };
+        const rect = [
+          x,
+          y,
+          x + numeric(d.fieldWidth, 'Width', 1, 20000),
+          y + numeric(d.fieldHeight, 'Height', 1, 20000),
+        ];
+        const required =
+          d.fieldRequired === 'true'
+            ? [
+                {
+                  type: 'form_workflow',
+                  command: { type: 'patch_field', name: d.fieldName, patch: { required: true } },
+                },
+              ]
+            : [];
+        if (d.fieldKind === 'signature')
+          return this.apply(
+            [
+              {
+                type: 'form_workflow',
+                command: { type: 'add_signature_field', page, name: d.fieldName, rect },
+              },
+              ...required,
+            ],
+            'Create signature field',
+          );
+        if (d.fieldKind === 'radio') {
+          const options = fieldOptions(d.fieldOptions);
+          if (options.length < 2 || options.length > 256)
+            throw new Error('A radio group needs 2 to 256 choices.');
+          const size = Math.min(
+            numeric(d.fieldWidth, 'Width', 1, 20000),
+            numeric(d.fieldHeight, 'Height', 1, 20000),
+          );
+          const widgets = options.map((option, index) => ({
+            value: option.export,
+            rect: [x, y - index * (size + 8), x + size, y - index * (size + 8) + size],
+          }));
+          const box = this.info?.pages?.[page]?.crop_box;
+          if (
+            box &&
+            widgets.some(
+              ({ rect }) =>
+                rect[0] < box[0] || rect[1] < box[1] || rect[2] > box[2] || rect[3] > box[3],
+            )
+          )
+            throw new Error(
+              'The radio group does not fit on this page. Reduce its diameter or move its starting position.',
+            );
+          return this.apply(
+            [
+              {
+                type: 'form_workflow',
+                command: {
+                  type: 'add_radio_group',
+                  page,
+                  name: d.fieldName,
+                  options: widgets,
+                  selected: d.fieldValue || null,
+                },
+              },
+              ...required,
+            ],
+            'Create radio button group',
+          );
+        }
         return this.apply(
           [
             {
@@ -590,6 +899,7 @@ export class PdfEditingWorkspace {
                   y + numeric(d.fieldHeight, 'Height', 1, 20000),
                 ],
                 kind,
+                required: d.fieldRequired === 'true',
               },
             },
           ],
@@ -645,6 +955,8 @@ export function dispatchPdfEditing(studio, command) {
   if (
     command.type.startsWith('pdf-select-') ||
     [
+      'pdf-font-face-select',
+      'pdf-font-cancel',
       'pdf-object-select',
       'pdf-object-select-all',
       'pdf-object-clear',

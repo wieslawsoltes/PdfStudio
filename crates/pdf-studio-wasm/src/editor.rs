@@ -25,6 +25,166 @@ impl PdfEditorSession {
     pub fn inspect(&self) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.inspect().map_err(js_error)?).map_err(js_error)
     }
+    #[wasm_bindgen(js_name = analyzeOffice)]
+    pub fn analyze_office(&self, options: &str) -> Result<String, JsValue> {
+        crate::conversion::preview(&self.editor, options)
+    }
+    #[wasm_bindgen(js_name = exportOffice)]
+    pub fn export_office(&self, options: &str) -> Result<crate::OfficeExportArtifact, JsValue> {
+        crate::conversion::export_document(&self.editor, options)
+    }
+    #[wasm_bindgen(js_name = documentTools)]
+    pub fn document_tools(&self) -> Result<String, JsValue> {
+        let mut warnings = Vec::new();
+        fn section<T: serde::Serialize>(
+            label: &str,
+            result: pdf_studio_pdf::Result<T>,
+            warnings: &mut Vec<String>,
+        ) -> serde_json::Value {
+            match result {
+                Ok(value) => serde_json::to_value(value).unwrap_or(serde_json::Value::Null),
+                Err(error) => {
+                    warnings.push(format!("{label}: {error}"));
+                    serde_json::Value::Null
+                }
+            }
+        }
+        serde_json::to_string(&serde_json::json!({
+            "document": section("Document",self.editor.inspect(),&mut warnings),
+            "layers": section("Layers",self.editor.layers(),&mut warnings),
+            "accessibility": section("Accessibility",self.editor.accessibility(),&mut warnings),
+            "production": section("Production",self.editor.production(),&mut warnings),
+            "forms": section("Form workflows",self.editor.form_workflows(),&mut warnings),
+            "stories": section("Text stories",self.editor.stories(),&mut warnings),
+            "warnings": warnings,
+        }))
+        .map_err(js_error)
+    }
+    pub fn preflight(&self, profile: &str) -> Result<String, JsValue> {
+        let profile: pdf_studio_pdf::PreflightProfile =
+            parse_json(profile, 1024, "preflight profile")?;
+        serde_json::to_string(&self.editor.preflight(profile).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = findText)]
+    pub fn find_text(&self, query: &str) -> Result<String, JsValue> {
+        let query = parse_json(query, 64 * 1024, "search query")?;
+        serde_json::to_string(&self.editor.search(&query).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = analyzeText)]
+    pub fn analyze_text(&self, page: usize) -> Result<String, JsValue> {
+        serde_json::to_string(&self.editor.analyze_text(page).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = compareWith)]
+    pub fn compare_with(&self, bytes: &[u8], options: &str) -> Result<String, JsValue> {
+        let options = parse_json(options, 8192, "comparison PDF options")?;
+        let other = PdfEditor::open(bytes, options).map_err(js_error)?;
+        serde_json::to_string(&self.editor.compare(&other).map_err(js_error)?).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = layoutTextStory)]
+    pub fn layout_text_story(&self, story: &str) -> Result<String, JsValue> {
+        let story = parse_json(story, 8 * 1024 * 1024, "text story")?;
+        serde_json::to_string(&self.editor.layout_text_story(&story).map_err(js_error)?)
+            .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = saveProtected)]
+    pub fn save_protected(
+        &self,
+        options: &str,
+        user_password: &str,
+        owner_password: &str,
+    ) -> Result<Vec<u8>, JsValue> {
+        let options = parse_json(options, 8192, "protection options")?;
+        self.editor
+            .save_protected(&options, user_password, owner_password)
+            .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = saveDecrypted)]
+    pub fn save_decrypted(&self) -> Result<Vec<u8>, JsValue> {
+        self.editor.save_decrypted().map_err(js_error)
+    }
+    pub fn attachment(&self, id: &str) -> Result<Vec<u8>, JsValue> {
+        self.editor.attachment(id).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = xfaDatasets)]
+    pub fn xfa_datasets(&self) -> Result<Vec<u8>, JsValue> {
+        self.editor
+            .xfa_datasets()
+            .map_err(js_error)?
+            .ok_or_else(|| js_error("This PDF has no XFA datasets packet."))
+    }
+    #[wasm_bindgen(js_name = xfaPacket)]
+    pub fn xfa_packet(&self, index: usize) -> Result<Vec<u8>, JsValue> {
+        self.editor
+            .xfa_packets()
+            .map_err(js_error)?
+            .into_iter()
+            .nth(index)
+            .map(|packet| packet.bytes)
+            .ok_or_else(|| js_error("The XFA packet is no longer available."))
+    }
+    #[wasm_bindgen(js_name = exportFormData)]
+    pub fn export_form_data(&self, format: &str, fields: &str) -> Result<Vec<u8>, JsValue> {
+        let format = parse_json(format, 32, "form data format")?;
+        let fields: Vec<String> = parse_json(fields, 1024 * 1024, "form data field selection")?;
+        self.editor
+            .export_form_data(format, &fields)
+            .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = importFormData)]
+    pub fn import_form_data(
+        &mut self,
+        format: &str,
+        bytes: &[u8],
+        ignore_unknown: bool,
+    ) -> Result<String, JsValue> {
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(js_error("Form data input exceeds 16 MiB."));
+        }
+        let format = parse_json(format, 32, "form data format")?;
+        let result = self
+            .editor
+            .apply(&[Command::FormWorkflow {
+                command: pdf_studio_pdf::FormWorkflowCommand::ImportValues {
+                    format,
+                    data: bytes.to_vec(),
+                    ignore_unknown,
+                },
+            }])
+            .map_err(js_error)?;
+        serde_json::to_string(&result).map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = addAttachment)]
+    pub fn add_attachment(&mut self, options: &str, bytes: &[u8]) -> Result<String, JsValue> {
+        let options = parse_json(options, 64 * 1024, "attachment options")?;
+        serde_json::to_string(
+            &self
+                .editor
+                .add_attachment(&options, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = setOutputIntent)]
+    pub fn set_output_intent(&mut self, identifier: &str, bytes: &[u8]) -> Result<String, JsValue> {
+        serde_json::to_string(
+            &self
+                .editor
+                .set_output_intent(identifier, bytes)
+                .map_err(js_error)?,
+        )
+        .map_err(js_error)
+    }
+    #[wasm_bindgen(js_name = registerFontFace)]
+    pub fn register_font_face(
+        &mut self,
+        name: &str,
+        bytes: &[u8],
+        index: u32,
+    ) -> Result<(), JsValue> {
+        self.editor
+            .register_font_face(name, bytes, index)
+            .map_err(js_error)
+    }
     #[wasm_bindgen(js_name = textRuns)]
     pub fn text_runs(&self, page: usize) -> Result<String, JsValue> {
         serde_json::to_string(&self.editor.text_runs(page).map_err(js_error)?).map_err(js_error)

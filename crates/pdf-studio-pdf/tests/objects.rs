@@ -823,8 +823,7 @@ fn extgstate_font_objects_are_inherited_and_outlined_text_width_is_editable() {
 
 #[test]
 fn an_unsupported_inline_image_prevents_rewriting_unrelated_paints() {
-    let input =
-        fixture("20 20 100 100 re f q BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID ff0000> EI Q").0;
+    let input = fixture("20 20 100 100 re f q BI /W 1 /H 1 /BPC 1 /CS /G /F /CCF ID abc EI Q").0;
     let editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
     let error = editor.objects(0).unwrap_err().to_string();
     assert!(error.contains("inline image"), "{error}");
@@ -1651,6 +1650,8 @@ fn logical_styled_frames_reflow_after_transforms_reopen_and_portable_import() {
         alignment: TextAlignment::Start,
         direction: TextDirection::Auto,
         writing_mode: WritingMode::Horizontal,
+        text_orientation: Default::default(),
+        story_link: None,
         line_spacing: 1.2,
         paragraph_spacing: 0.,
         overflow: TextOverflow::Error,

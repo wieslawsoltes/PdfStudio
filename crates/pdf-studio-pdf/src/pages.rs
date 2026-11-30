@@ -308,6 +308,7 @@ fn merge_inner(
             .chain(chosen.iter().copied())
             .collect();
         catalog::explicit_destinations(&mut source, &kept)?;
+        crate::accessibility::prune(&mut source, &chosen_set)?;
     }
     rebuild(&mut source, &chosen, false)?;
     catalog::set_labels(
@@ -327,7 +328,7 @@ fn merge_inner(
         for key in keys {
             if !matches!(
                 key.as_slice(),
-                b"Type" | b"Pages" | b"AcroForm" | b"PageLabels"
+                b"Type" | b"Pages" | b"AcroForm" | b"PageLabels" | b"StructTreeRoot" | b"MarkInfo"
             ) {
                 source.catalog_mut()?.remove(&key);
             }
@@ -375,10 +376,8 @@ fn merge_inner(
         catalog::merge_outlines(doc, &source)?;
         crate::layers::merge(doc, &source, None)?;
         catalog::preserve_extensions(doc, &source)?;
-        if source.catalog()?.has(b"StructTreeRoot") {
-            outcome.warnings.push("Imported page content is preserved, but its source structure tree is not merged into the destination accessibility reading order.".into());
-        }
     }
+    crate::accessibility::merge(doc, &source)?;
     let labels = if dest_labels.is_some() || source_labels.is_some() {
         let mut labels = dest_labels.unwrap_or_else(|| {
             (0..dest_pages.len() - source_count)
@@ -435,6 +434,7 @@ pub(crate) fn select(doc: &mut Document, indices: &[usize], limit: usize) -> Res
         .collect();
     crate::forms::remove_page_widgets(doc, &removed)?;
     rebuild(doc, &base, false)?;
+    crate::accessibility::prune(doc, &base.iter().copied().collect())?;
     catalog::set_labels(
         doc,
         original_labels.as_ref().map(|labels| {

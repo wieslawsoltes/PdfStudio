@@ -45,6 +45,7 @@ pub struct PreparedPdfSignature {
     contents: Range<usize>,
     byte_range: [usize; 4],
     sha256: [u8; 32],
+    document_timestamp: bool,
     pub field_name: String,
     pub signature_object: ObjectId,
 }
@@ -77,6 +78,58 @@ impl PreparedPdfSignature {
         )
     }
     /// Embed an externally produced DER ContentInfo/SignedData without changing any offset.
+    /// Verify CMS signature integrity against this exact reservation before writing.
+    /// Trust and revocation remain separate from cryptographic completion.
+    pub fn complete_verified(
+        self,
+        cms: &[u8],
+        options: &crate::ValidationOptions,
+    ) -> Result<Vec<u8>> {
+        if self.document_timestamp {
+            return Err(invalid(
+                "Use complete_timestamp for a document timestamp reservation",
+            ));
+        }
+        let (a, b) = self.signed_slices();
+        let report = crate::verify_detached_cms(cms, &[a, b], options)?;
+        if report
+            .signers
+            .iter()
+            .any(|s| s.integrity.status != crate::ValidationState::Valid)
+        {
+            return Err(invalid(
+                "CMS signature does not verify against the prepared PDF",
+            ));
+        }
+        self.complete(cms)
+    }
+    pub fn complete_timestamp(
+        self,
+        request: &crate::TimestampRequest,
+        response: &[u8],
+        options: &crate::ValidationOptions,
+    ) -> Result<Vec<u8>> {
+        if !self.document_timestamp {
+            return Err(invalid("Reservation is not a document timestamp"));
+        }
+        let token = crate::timestamp::response_token(response)?;
+        let (a, b) = self.signed_slices();
+        let report = crate::timestamp::verify_timestamp_token_parts(
+            &token,
+            &[a, b],
+            Some(request),
+            options,
+        )?;
+        if report.status != crate::ValidationState::Valid
+            || !report.trust.is_some_and(|t| t.trusted)
+        {
+            return Err(invalid(
+                "Document timestamp requires a verified token and explicitly trusted TSA path",
+            ));
+        }
+        self.complete(&token)
+    }
+
     /// This validates the container and capacity, not certificates or cryptographic trust.
     pub fn complete(mut self, detached_cms_der: &[u8]) -> Result<Vec<u8>> {
         validate_cms_container(detached_cms_der)?;
@@ -107,15 +160,38 @@ pub fn prepare_pdf_signature(
     input: &[u8],
     options: SignatureOptions,
 ) -> Result<PreparedPdfSignature> {
+    prepare_signature(input, options, false)
+}
+/// Reserve a complete incremental revision for an RFC 3161 document timestamp.
+pub fn prepare_pdf_timestamp(
+    input: &[u8],
+    options: SignatureOptions,
+) -> Result<PreparedPdfSignature> {
+    prepare_signature(input, options, true)
+}
+fn prepare_signature(
+    input: &[u8],
+    options: SignatureOptions,
+    document_timestamp: bool,
+) -> Result<PreparedPdfSignature> {
     if input.is_empty() || input.len() > MAX_PDF_BYTES {
         return Err(invalid("PDF size is outside the supported signing limit"));
     }
     if options.field_name.trim().is_empty()
+        || options.field_name.len() > 256
         || options.field_name.contains('.')
         || options.field_name.chars().any(char::is_control)
     {
         return Err(invalid(
-            "A signature field needs a nonempty partial name without periods or control characters",
+            "A signature field needs a nonempty partial name of at most 256 bytes without periods or control characters",
+        ));
+    }
+    if [&options.signer_name, &options.reason, &options.location]
+        .iter()
+        .any(|value| value.len() > 4096)
+    {
+        return Err(invalid(
+            "Signature name, reason and location must each be at most 4096 bytes",
         ));
     }
     if !(1024..=MAX_CMS_BYTES).contains(&options.cms_capacity) {
@@ -134,7 +210,7 @@ pub fn prepare_pdf_signature(
             return Err(invalid("Invalid PDF signing date"));
         }
     }
-    let previous = Document::load_mem(input)?;
+    let previous = crate::validation::load_pdf(input)?;
     if previous.is_encrypted() {
         return Err(Error::Unsupported(
             "Encrypted PDF signing requires a password-aware signing adapter".into(),
@@ -189,7 +265,7 @@ pub fn prepare_pdf_signature(
     };
     let mut incremental = IncrementalDocument::create_from(input.to_vec(), previous);
     let mut signature = dictionary! {
-        "Type" => "Sig", "Filter" => "Adobe.PPKLite", "SubFilter" => "adbe.pkcs7.detached",
+        "Type" => if document_timestamp { "DocTimeStamp" } else { "Sig" }, "Filter" => "Adobe.PPKLite", "SubFilter" => if document_timestamp { "ETSI.RFC3161" } else { "adbe.pkcs7.detached" },
         "ByteRange" => vec![Object::Integer(0), Object::Integer(i64::MAX), Object::Integer(i64::MAX), Object::Integer(i64::MAX)],
         "Contents" => Object::String(vec![0; options.cms_capacity], StringFormat::Hexadecimal),
     };
@@ -278,6 +354,7 @@ pub fn prepare_pdf_signature(
         contents: contents_start..contents_end,
         byte_range,
         sha256,
+        document_timestamp,
         field_name: options.field_name,
         signature_object: signature_id,
     })

@@ -34,6 +34,7 @@ fn fixture(source: bool) -> Vec<u8> {
             ])],
         );
     }
+    config.set("AS", vec![Object::Dictionary(dictionary! {"Event"=>"View","Category"=>vec![Object::Name(b"View".to_vec())],"OCGs"=>ids.clone()})]);
     let stream = doc.add_object(Stream::new(
         Dictionary::new(),
         b"/OC /Layer BDC 1 0 0 rg 20 30 80 50 re f EMC".to_vec(),
@@ -177,7 +178,7 @@ fn portable_layers_preserve_effective_visibility_membership_and_usage_scopes() {
 }
 
 #[test]
-fn alternative_layer_configurations_fail_before_destination_commit() {
+fn alternative_layer_configurations_preserve_independent_presentations() {
     let source = open(&fixture(true));
     let payload = source.export_objects(0, &targets(&source)).unwrap();
     let mut changed = Document::load_mem(&fixture(false)).unwrap();
@@ -191,22 +192,53 @@ fn alternative_layer_configurations_fail_before_destination_commit() {
     changed.catalog_mut().unwrap().set("OCProperties", props);
     let original = save(&mut changed);
     let mut destination = open(&original);
-    let error = destination
+    destination
         .import_objects(0, &payload, [1., 0., 0., 1., 0., 0.])
-        .unwrap_err();
-    assert!(matches!(error, PdfError::Unsupported(_)));
-    assert!(error.to_string().contains("alternate optional-content"));
-    assert_eq!(destination.save().unwrap(), original);
+        .unwrap();
+    let report = destination.layers().unwrap();
+    let destination_id = &report
+        .layers
+        .iter()
+        .find(|v| v.name == "Destination")
+        .unwrap()
+        .id;
+    let source_id = &report
+        .layers
+        .iter()
+        .find(|v| v.name == "Source on")
+        .unwrap()
+        .id;
+    assert!(report.configurations[0].states[destination_id]);
+    assert!(!report.configurations[1].states[destination_id]);
+    assert!(report.configurations[0].states[source_id]);
+    assert!(report.configurations[1].states[source_id]);
     let source = open(&original);
-    assert!(source
-        .export_objects(0, &targets(&source))
-        .unwrap_err()
-        .to_string()
-        .contains("alternate optional-content"));
+    let payload = source.export_objects(0, &targets(&source)).unwrap();
+    let mut other = open(&fixture(true));
+    other
+        .import_objects(0, &payload, [1., 0., 0., 1., 0., 0.])
+        .unwrap();
+    let report = other.layers().unwrap();
+    let imported = &report
+        .layers
+        .iter()
+        .find(|v| v.name == "Destination")
+        .unwrap()
+        .id;
+    let original = &report
+        .layers
+        .iter()
+        .find(|v| v.name == "Source on")
+        .unwrap()
+        .id;
+    assert!(report.configurations[0].states[imported]);
+    assert!(!report.configurations[1].states[imported]);
+    assert!(report.configurations[1].states[original]);
 }
 
 #[test]
 fn viewer_dependent_layer_state_and_uncatalogued_groups_are_rejected() {
+    let selected = targets(&open(&fixture(true)));
     for mode in ["Unchanged", "Missing"] {
         let mut doc = Document::load_mem(&fixture(true)).unwrap();
         let mut props = properties(&doc).clone();
@@ -221,11 +253,14 @@ fn viewer_dependent_layer_state_and_uncatalogued_groups_are_rejected() {
         }
         doc.catalog_mut().unwrap().set("OCProperties", props);
         let source = open(&save(&mut doc));
-        let error = source.export_objects(0, &targets(&source)).unwrap_err();
+        // Native object inspection now resolves optional-content visibility,
+        // so an invalid visibility graph is detected before clipboard export.
+        assert!(source.objects(0).is_err());
+        let error = source.export_objects(0, &selected).unwrap_err();
         assert!(error.to_string().contains(if mode == "Unchanged" {
-            "prior viewer state"
+            "Unchanged"
         } else {
-            "absent from source catalog"
+            "unlisted"
         }));
     }
 }

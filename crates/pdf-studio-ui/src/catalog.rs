@@ -71,6 +71,15 @@ struct Tool {
 }
 
 const TOOLS: &[Tool] = &[
+    Tool { name:"tool-find", title:"Find & replace", description:"Find text across the PDF and review replacements.", keywords:"search words match whole text replace", icon:"search", category:Category::EditReview, target:Target::Pane(Pane::Find) },
+    Tool { name:"tool-stories", title:"Linked text stories", description:"Flow styled text through frames and across pages.", keywords:"paragraph typography fonts layout reflow columns overflow stories", icon:"text", category:Category::EditReview, target:Target::Pane(Pane::Stories) },
+    Tool { name:"tool-compare-pdf", title:"Compare documents", description:"Align pages and inspect content changes between PDFs.", keywords:"diff revision compare changes versions", icon:"compare", category:Category::EditReview, target:Target::Pane(Pane::Compare) },
+    Tool { name:"tool-layers", title:"Layers", description:"Manage visibility, print states and saved configurations.", keywords:"ocg optional content visibility layers drawing", icon:"layers", category:Category::PreparePages, target:Target::Pane(Pane::Layers) },
+    Tool { name:"tool-accessibility", title:"Accessibility & tags", description:"Review reading order, language and alternative text.", keywords:"accessibility tags reading order structure alt text pdfua autotag", icon:"tag", category:Category::PreparePages, target:Target::Pane(Pane::Accessibility) },
+    Tool { name:"tool-production", title:"Print & document production", description:"Check fonts and color, set boxes, clean and optimize.", keywords:"preflight pdfa pdfx color icc trim bleed page labels numbering xmp metadata optimize sanitize print", icon:"settings", category:Category::PreparePages, target:Target::Pane(Pane::Production) },
+    Tool { name:"tool-protect", title:"Protect & certificates", description:"Open protected PDFs, encrypt output and sign with a certificate.", keywords:"security password encryption aes256 certificate pkcs12 pfx cms signature timestamp trust verify", icon:"shield", category:Category::ShareSign, target:Target::Pane(Pane::Protect) },
+    Tool { name:"tool-attachments", title:"Attachments", description:"Add, rename, extract and remove embedded files.", keywords:"portfolio attachments embedded files associated data", icon:"attach", category:Category::ShareSign, target:Target::Pane(Pane::Attachments) },
+    Tool { name:"tool-convert", title:"Export to Office", description:"Create editable Word, Excel and PowerPoint documents.", keywords:"convert office docx xlsx pptx word excel powerpoint table export", icon:"export", category:Category::ShareSign, target:Target::Pane(Pane::Convert) },
     Tool {
         name: "tool-edit",
         title: "Edit PDF",
@@ -212,6 +221,7 @@ fn card(tool: &'static Tool, state: &UiSnapshot, open: Rc<dyn Fn(Pane)>) -> Elem
     let target = tool.target;
     let enabled = !state.camera_open
         && match target {
+            Target::Pane(Pane::Protect) => !state.busy,
             Target::Pane(_) => !state.pages.is_empty(),
             Target::Command(_) => !state.busy,
         };

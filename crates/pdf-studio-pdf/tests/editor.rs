@@ -893,7 +893,7 @@ fn text_form_appearance_honors_transparency_alignment_color_and_auto_size() {
 }
 
 #[test]
-fn content_edits_reject_unroundtrippable_inline_images_instead_of_erasing_them() {
+fn content_edits_preserve_filtered_inline_images_while_replacing_text() {
     let (input, content, _) = fixture(1);
     let mut doc = Document::load_mem(&input).unwrap();
     let stream = doc
@@ -908,14 +908,34 @@ fn content_edits_reject_unroundtrippable_inline_images_instead_of_erasing_them()
     let input = serialize(&mut doc);
     let mut editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
     let runs = editor.text_runs(0).unwrap();
-    assert!(!runs[0].editable);
-    assert!(editor
+    assert!(runs[0].editable);
+    editor
         .apply(&[Command::ReplaceTextRun {
             page: 0,
             run: 0,
             expected_text: "Original vector text".into(),
-            text: "Changed".into()
+            text: "Changed".into(),
         }])
-        .is_err());
-    assert_eq!(editor.save().unwrap(), input);
+        .unwrap();
+    let saved = editor.save().unwrap();
+    let reopened = PdfEditor::open(&saved, OpenOptions::default()).unwrap();
+    assert_eq!(
+        reopened.text_runs(0).unwrap()[0].text.as_deref(),
+        Some("Changed")
+    );
+    assert_eq!(
+        reopened
+            .objects(0)
+            .unwrap()
+            .iter()
+            .filter(|object| object.kind == "image")
+            .count(),
+        1
+    );
+    let document = Document::load_mem(&saved).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let content = document.get_page_content(page);
+    assert!(content
+        .windows(b"ff0000>".len())
+        .any(|bytes| bytes == b"ff0000>"));
 }

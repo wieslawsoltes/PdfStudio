@@ -235,6 +235,7 @@ pub(super) fn prune(doc: &mut Document, kept: &HashSet<ObjectId>) -> Result<()> 
             expanded_bytes: Cell::new(0),
         },
     )?;
+    crate::accessibility::prune(doc, kept)?;
     Ok(())
 }
 
