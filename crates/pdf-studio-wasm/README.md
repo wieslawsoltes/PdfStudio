@@ -111,6 +111,44 @@ can coexist in one worker. The browser application's current PDF adapter can
 continue using its own exporter; this is a separately reusable public engine
 API, not an implicit change to that adapter's document schema.
 
+## Existing-document checkpoints
+
+`PdfEditorSession` accepts a `Uint8Array` and JSON open options. The binding copies
+the input into one owned Wasm allocation; native parsing retains shared stream
+slices of that allocation. The caller's JavaScript input is not detached by
+construction. Registering fonts alone does not mutate the PDF.
+
+`save()` and `saveCheckpoint()` return complete PDFs. The additive
+`saveCheckpointDelta()` returns a `PdfCheckpointArtifact`:
+
+```js
+const checkpoint = editor.saveCheckpointDelta();
+try {
+  const kind = checkpoint.kind(); // append | replace | unchanged
+  const baseLength = checkpoint.baseLength();
+  const length = checkpoint.length();
+  const bytes = checkpoint.takeBytes(); // Uint8Array, move once
+  // Validate the predecessor before composing an append. For replace, bytes
+  // already contains the complete file; unchanged carries an empty buffer.
+  const source = kind === 'replace'
+    ? new Blob([bytes], {type: 'application/pdf'})
+    : new Blob([previousSource, bytes], {type: 'application/pdf'});
+  if (previousSource.size !== baseLength || source.size !== length)
+    throw new Error('Checkpoint source identity mismatch');
+} finally {
+  checkpoint.free();
+}
+```
+
+`saveCompacted()` returns a complete PDF without changing the editor's working
+checkpoint. Dirty or multi-section sources are rewritten to one reachable
+revision; unchanged single-section sources retain their exact original bytes.
+The app applies it to its own working revisions and uses native inspection to
+preserve signed/encrypted sources, even when portable metadata requests
+compaction. Raw imported incremental sources also retain their original export
+path unless independently edited. See the
+[native contract](../pdf-studio-pdf/README.md) for rewrite policies and limits.
+
 ## Cross-boundary validation
 
 ```sh

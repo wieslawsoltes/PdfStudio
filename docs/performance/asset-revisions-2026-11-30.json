@@ -1,0 +1,112 @@
+{
+  "passed": true,
+  "fixture": "Opaque deterministic binary asset; real browser IndexedDB; one 16 MiB original and eight 4 KiB edits",
+  "timingScope": "AssetStore persistence after checkpoint bytes are available; excludes full-checkpoint construction and independent byte validation",
+  "storageScope": "Actual stored Blob payload sizes and encoded revision metadata; filesystem allocation, browser metadata and compression are not measured",
+  "browser": "HeadlessChrome/156.0.8078.108",
+  "sourceHashes": {
+    "web/lib/storage.js": "36d9095f25879a7612bfe3a4634ff704805fef1446998690f4a0ce229dc3e538",
+    "web/lib/asset-revisions.js": "73ab8c4b490eb0eae9e8a4c0dcd7d06f93b0f3ade02bcd4c633d894381ad5659",
+    "web/lib/project-archive.js": "3b42d55fa0ebc663be5b1ea3b9d9172aa261f62dcbcf7da994d5fb9e535fdaa2",
+    "web/lib/project-database.js": "9b9d2c6699c42948d57884f7e6d298f5d288746f669db513557bb101e5f8b5d7"
+  },
+  "measurement": {
+    "sourceBytes": 16777216,
+    "edits": 8,
+    "tailBytes": 4096,
+    "snapshot": {
+      "mode": "snapshot",
+      "name": "pdf-studio-asset-performance-snapshot",
+      "id": "revision-7",
+      "projectId": "ddcec73c-319d-4920-97c7-48de1f9b8b3d",
+      "size": 16809984,
+      "checksum": "1f30cc151f103a0e8004915086a93ad01cb419774edd7aad44e7c5a27c429dc4",
+      "samplesMs": [
+        145.69999999925494,
+        186.89999999850988,
+        126.90000000223517,
+        148.89999999850988,
+        73.90000000223517,
+        89.10000000149012,
+        123,
+        127.5
+      ],
+      "metrics": {
+        "blobWrites": 9,
+        "revisionWrites": 0,
+        "fragmentWrites": 0,
+        "persistedBlobBytes": 151142400,
+        "persistedMetadataBytes": 0,
+        "logicalBytesWritten": 151142400,
+        "reusedBytes": 0,
+        "volatileWrites": 0,
+        "compactedBytes": 0,
+        "compactions": 0,
+        "maxRevisionParts": 0,
+        "memoryBytes": 0,
+        "memoryAssets": 0,
+        "unsavedAssets": 0
+      },
+      "inventory": {
+        "logicalAssets": 9,
+        "rawOriginals": 9,
+        "fragments": 0,
+        "blobPayloadBytes": 151142400,
+        "revisionMetadataBytes": 0
+      },
+      "rangeBoundaryPreserved": true,
+      "oldSourcePreserved": true
+    },
+    "revision": {
+      "mode": "revision",
+      "name": "pdf-studio-asset-performance-revision",
+      "id": "revision-7",
+      "projectId": "dd61bc4f-c7e4-4024-9f0f-7ceb19e7cfc0",
+      "size": 16809984,
+      "checksum": "1f30cc151f103a0e8004915086a93ad01cb419774edd7aad44e7c5a27c429dc4",
+      "samplesMs": [
+        10.399999998509884,
+        3.7999999970197678,
+        2.5,
+        2.900000002235174,
+        3.099999997764826,
+        6.199999999254942,
+        3.800000000745058,
+        2.600000001490116
+      ],
+      "metrics": {
+        "blobWrites": 1,
+        "revisionWrites": 8,
+        "fragmentWrites": 8,
+        "persistedBlobBytes": 16809984,
+        "persistedMetadataBytes": 4768,
+        "logicalBytesWritten": 151142400,
+        "reusedBytes": 134332416,
+        "volatileWrites": 0,
+        "compactedBytes": 0,
+        "compactions": 0,
+        "maxRevisionParts": 9,
+        "memoryBytes": 0,
+        "memoryAssets": 0,
+        "unsavedAssets": 0
+      },
+      "inventory": {
+        "logicalAssets": 9,
+        "rawOriginals": 1,
+        "fragments": 8,
+        "blobPayloadBytes": 16809984,
+        "revisionMetadataBytes": 4768
+      },
+      "rangeBoundaryPreserved": true,
+      "oldSourcePreserved": true
+    }
+  },
+  "readback": {
+    "coldReopenPreserved": true,
+    "portableArchivePreserved": true,
+    "archiveBytes": 16784746,
+    "sourceBytes": 16809984,
+    "retainedBlobCacheEntries": 0,
+    "passed": true
+  }
+}

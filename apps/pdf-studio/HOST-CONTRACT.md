@@ -258,15 +258,45 @@ Worker requests may carry `sourceKey` and omit `bytes` for a resident immutable 
 policies, including password options, use uncached leases. `pdf-cache-clear` releases
 retained editors, and `pdf-cache-stats` reports counters and retention budgets.
 
-`await pdfStudioHost.pdf.performance()` returns `{render, editor, lastEdit}` diagnostics for the
+An optional immutable `fontConfigurationKey` lets `Processor.requestSource` probe a
+resident source without resending font bytes. `PDF_FONT_CACHE_MISS` requests that
+configuration without rereading the source. Reusing a configuration key with different
+supplied font bytes is rejected. Source and font retries remain one serialized job.
+
+`pdf-edit` callers can opt into `checkpointFormat: 'delta-v1'`. The result then includes
+`checkpoint: {kind, baseLength, length}`. `bytes` contains an append suffix for `append`,
+a complete file for `replace`, or an empty buffer for `unchanged`. Validate the exact
+immutable predecessor size before composing a Blob and persisting fragments. Legacy
+requests continue receiving complete bytes. `pdf-save-compacted` returns a complete
+PDF without changing the retained source. Dirty or multi-section sources are
+rewritten; unchanged single-section sources retain their exact original bytes.
+Native inspection of signed or
+encrypted input instead returns `{unchanged: true}`, with no replacement bytes;
+the caller retains the identical source Blob. Portable revision metadata cannot
+grant permission to rewrite protected originals. Serialization-only requests preserve
+resident fonts and do not fetch optional fonts or CMaps.
+
+The public `pdfStudioHost.pdf.apply(commands, {includeBytes = true} = {})` retains its
+complete `Uint8Array` response by default. Interactive integrations can pass
+`{includeBytes: false}` and consume `result.sourceBlob` and `result.sourceId`, avoiding a
+full-document allocation. A suffix is never exposed as a complete public `bytes` value.
+The native UI uses the Blob-backed revision path.
+
+`await pdfStudioHost.pdf.performance()` returns `{render, editor, transport, storage, ocr, lastEdit}` diagnostics for the
 current host. Render counters include document/worker opens, rasterizations, metadata pages,
-PNG writes, and retained preview bytes; editor counters include parses, cache hits,
-checkpoints, inspection work, and configured limits. `lastEdit` is initially `null`
+range/full source reads, PNG writes, and retained preview bytes; editor counters include parses, cache hits,
+checkpoint payload/document bytes, source materializations, inspection work, and configured limits.
+Transport counters track source/font bytes submitted to the worker. Storage counters track
+persisted Blob payload bytes, descriptor metadata measured as UTF-8 JSON, and fragment
+reuse, rather than filesystem allocation or IndexedDB structured-clone size.
+OCR counters distinguish source loads, recognition calls, worker starts, language changes, and hits.
+`lastEdit` is initially `null`
 and then contains only the last successful native edit's millisecond stage durations;
 it is separate from the outer operation's busy/idle publication and background thumbnail
 completion. Counters describe observed work,
 not a latency guarantee or total browser/Wasm heap usage. They expose no document text
-or source bytes. See [performance](../../docs/pdf-performance.md) for reproducible probes.
+or source bytes. Reading diagnostics does not increment request counters. See
+[performance](../../docs/pdf-performance-incremental.md) for reproducible probes.
 
 ### Viewport and coordinate ownership
 

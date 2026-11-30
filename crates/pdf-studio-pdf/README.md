@@ -2,7 +2,7 @@
 
 A reusable, platform-neutral Rust engine for editing an **existing PDF object graph**. This is separate from `pdf-studio-document`, which composes new scanned/image documents, and from `pdf-studio-signing`, which prepares incremental digital-signature revisions.
 
-The engine uses `lopdf 0.47` without native-thread or clock defaults. Its `wasm_js` feature supports `wasm32-unknown-unknown`. Rust 1.88 or later is required. `ttf-parser` reads TrueType metrics, Rustybuzz shapes OpenType glyphs, and Unicode bidi/line-breaking algorithms lay out explicit rich text frames. The engine has no network or installed-font dependency.
+The engine uses a pinned, MIT-licensed [local `lopdf 0.47` fork](../../vendor/lopdf/PDF-STUDIO-PATCHES.md) with shared stream storage, without native-thread or clock defaults. Its `wasm_js` feature supports `wasm32-unknown-unknown`. Rust 1.88 or later is required. `ttf-parser` reads TrueType metrics, Rustybuzz shapes OpenType glyphs, and Unicode bidi/line-breaking algorithms lay out explicit rich text frames. The engine has no network or installed-font dependency.
 
 ## Contract
 
@@ -38,7 +38,7 @@ std::fs::write("reviewed.pdf", editor.save()?)?;
 
 `apply` commits the complete batch only after every command succeeds. A failed command leaves the document, resource dictionaries, fonts, metadata, and dirty state unchanged. Resource and content mutations use copy-on-write: editing a stream or a resource on one page does not inadvertently change another page sharing that object.
 
-`save` returns **exactly the original bytes** until a mutation commits. An edited save is a full rewrite, preserving reachable unknown dictionaries, original object identities, and unchanged stream contents. Unreachable objects are pruned on the output clone, leaving the live editor and its font cache intact. Edited output declares at least PDF 1.7 for the generated font/transparency/annotation features; a newer source version is retained. It is not a byte-preserving incremental save. Registering a font or inspecting text does not make the document dirty.
+`save` returns **exactly the current source bytes** until a mutation commits. A dirty nonmutating save is a full rewrite, preserving reachable unknown dictionaries, original object identities, and unchanged stream contents. Unreachable objects are pruned on the output clone, leaving the live editor and its font cache intact. Edited output declares at least PDF 1.7 for the generated font/transparency/annotation features; a newer source version is retained. Registering a font or inspecting text does not make the document dirty.
 
 For repeated editing, `save_checkpoint(&mut self)` serializes and rebases the same
 editor on its committed output. Subsequent inspection and commands reuse that parsed
@@ -47,7 +47,33 @@ object identities and reconciles pruned font resources before continuing. `save(
 retains its existing nonmutating contract. Ordinary page-local edits reuse the index;
 structural page commands rebuild it before subsequent commands run. The browser bridge
 exposes this as `PdfEditorSession.saveCheckpoint()`. See the repository's
-[performance guide](../../docs/pdf-performance.md) for measurements and lifetime rules.
+[performance guide](../../docs/pdf-performance-incremental.md) for measurements and lifetime rules.
+
+For an owned input buffer, `open_owned(Vec<u8>, options)` retains validated stream
+ranges of that allocation. Transactional graph clones share immutable image,
+font, attachment, and content bytes; mutable access detaches only the affected
+stream. The logical graph is still cloned for atomicity.
+
+`save_checkpoint_delta(&mut self)` returns `CheckpointDelta { kind, base_length,
+bytes, length, changed_objects }`. `Append` contains only a suffix, `Replace`
+contains a complete PDF, and `Unchanged` contains no bytes. The caller must
+validate `base_length` against its immutable current source before composing
+`prefix + bytes`; `length` is the complete resulting size. This rebases the live
+editor without reparsing. Both `save()` and legacy `save_checkpoint()` continue
+to return complete PDFs.
+
+Append chains are bounded to 64 xref sections and an accumulated append budget
+of `clamp(compact_length / 4, 256 KiB, 16 MiB)`, based on the most recent complete
+checkpoint (the imported size until the first compaction). The configured
+input-byte limit also bounds delta-checkpoint output; legacy complete-save APIs
+retain their prior output behavior.
+Deletion, explicit clearing, sanitization, removed object identities, protected
+or repaired inputs, and other unsupported cases use a clean rewrite. Ordinary
+nonempty replacements may retain prior working bytes until compaction.
+`save_compacted()` returns a complete PDF without changing the working source.
+Dirty or multi-section inputs are rewritten as one reachable revision; an
+unchanged single-section source returns its exact original bytes without
+pruning. Existing signature and modification-permission checks still apply.
 
 All page indices are **zero based**. Rectangle values are `[left, bottom, right, top]` in the page's **unrotated PDF default user space**. `/UserUnit`, `/Rotate`, the media-box origin, and crop-box origin are reported separately. Hosts must invert their renderer's viewport transform when translating a pointer position; viewport pixels are not valid PDF coordinates.
 
@@ -180,7 +206,7 @@ When an edited document reopens, an existing PdfStudio font descriptor is reused
 
 ### Resource limits and failure behavior
 
-`OpenOptions` limits input bytes, object count, page count, command count and decompressed stream bytes. The input-byte limit also caps cumulative accepted original/merge/clipboard PDF bytes per editor; the budget is checked before parsing another source or cloning the transaction, advances only on success, and does not reset on save. The parser bounds eagerly decoded xref/object streams. Content editing applies one cumulative decoded-byte budget across all inspected streams on a page, requires strict content parsing, and refuses to rewrite a scope if an inline image cannot be round-tripped. It does not substitute compressed bytes for failed decompression. Object inspection allows at most 20,000 paints, 24 levels of nested Forms and 1,000 targets per operation. Resource fingerprints memoize shared indirect objects and have a separate bounded work budget. Page/form/outline/reference traversal has cycle/depth guards.
+`OpenOptions` limits input bytes, object count, page count, command count and decompressed stream bytes. The input-byte limit also caps cumulative accepted original/merge/clipboard PDF bytes per editor; the budget is checked before parsing another source or cloning the transaction and advances only on success. Nonmutating `save()` does not reset it; successful `save_checkpoint()` and `save_checkpoint_delta()` rebase it to the committed source length. The parser bounds eagerly decoded xref/object streams. Content editing applies one cumulative decoded-byte budget across all inspected streams on a page, requires strict content parsing, and refuses to rewrite a scope if an inline image cannot be round-tripped. It does not substitute compressed bytes for failed decompression. Object inspection allows at most 20,000 paints, 24 levels of nested Forms and 1,000 targets per operation. Resource fingerprints memoize shared indirect objects and have a separate bounded work budget. Page/form/outline/reference traversal has cycle/depth guards.
 
 These are workload limits, not a process-memory sandbox. Parsing still allocates its object graph before the post-load object-count check, and cloning a document for an atomic edit needs memory proportional to that graph. Hosts should use a worker and may add independent memory/time/process limits for untrusted documents.
 

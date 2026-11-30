@@ -1,0 +1,1191 @@
+{
+  "benchmark": "Actual Tesseract OCR worker reuse, source-result cache, and lossless input experiment",
+  "baselineCommit": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+  "createdAt": "2026-11-30T15:41:42.231Z",
+  "node": "v24.22.3",
+  "tesseract": "7.0.0",
+  "languageModels": {
+    "eng": "45b4cb346724ac1774f1c36f42f182b887bcdb28ebe63e6fff90ac41f3fcff91",
+    "pol": "a20fdec4ff99d8f8e84c708da3e42a4e935c26863055a0ed88aef5c66a59b91b"
+  },
+  "method": "Quality-oriented default best_int English and Polish models loaded from local downloaded gzip files. OEM1 remains unchanged. Deterministic rendered text fixtures use exact canvas pixels. Node worker adapter encodes PNG as the browser adapter does; browser-specific PNG encoding and transfer costs are not included. All cached/reinitialized OCR text, word confidence and normalized boxes are exactly compared with historical engine output. BMP is an experimental alternative only: opaque RGB pixels, same text/confidence/boxes required, and timing includes Node input encoding plus recognition. These observations are not absolute latency promises.",
+  "currentSources": {
+    "web/lib/ocr.js": "f20041d110031e891187ec9510996df711f3b8fe0634a90f5557d65bc441504d",
+    "web/lib/ocr-result-cache.js": "8b2ab2f21f1248b25e3c4c76d644d52f8ef6a9f8c17c5eeca13779b027eeabfb",
+    "web/lib/images.js": "213a39c712b397ebf62a2f948a5b7f55a9352b45eb0e6ceda585d1302fcc803a"
+  },
+  "baseline": {
+    "mode": "baseline",
+    "workerStarts": 3,
+    "languageChanges": 0,
+    "sourceLoads": 4,
+    "results": [
+      {
+        "key": "page-a",
+        "language": "eng",
+        "milliseconds": 576.08,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-a",
+        "language": "eng",
+        "milliseconds": 169.26,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-a",
+        "language": "pol",
+        "milliseconds": 489.91,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 96,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 91,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 95,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-b",
+        "language": "eng",
+        "milliseconds": 534.57,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "cached": {
+    "mode": "cached",
+    "workerStarts": 1,
+    "languageChanges": 2,
+    "sourceLoads": 3,
+    "cache": {
+      "workerStarts": 1,
+      "languageReinitializations": 2,
+      "recognitions": 3,
+      "sourceLoads": 3,
+      "cacheHits": 1,
+      "coalescedRequests": 0,
+      "cachedResults": 3,
+      "cachedResultBytes": 3432,
+      "pendingSources": 0,
+      "workerReady": true
+    },
+    "results": [
+      {
+        "key": "page-a",
+        "language": "eng",
+        "milliseconds": 490.59,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-a",
+        "language": "eng",
+        "milliseconds": 0.02,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-a",
+        "language": "pol",
+        "milliseconds": 257.15,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 96,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 91,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 95,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      },
+      {
+        "key": "page-b",
+        "language": "eng",
+        "milliseconds": 287.11,
+        "result": {
+          "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+          "words": [
+            {
+              "text": "PDF",
+              "confidence": 96,
+              "x": 0.040625,
+              "y": 0.12,
+              "width": 0.058125,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "STUDIO",
+              "confidence": 95,
+              "x": 0.113125,
+              "y": 0.12,
+              "width": 0.12062500000000001,
+              "height": 0.06333333333333332
+            },
+            {
+              "text": "Immutable",
+              "confidence": 96,
+              "x": 0.04,
+              "y": 0.265,
+              "width": 0.13125,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "source",
+              "confidence": 96,
+              "x": 0.181875,
+              "y": 0.28,
+              "width": 0.080625,
+              "height": 0.036666666666666625
+            },
+            {
+              "text": "cache",
+              "confidence": 96,
+              "x": 0.273125,
+              "y": 0.265,
+              "width": 0.07124999999999998,
+              "height": 0.05166666666666664
+            },
+            {
+              "text": "12345",
+              "confidence": 96,
+              "x": 0.35625,
+              "y": 0.26666666666666666,
+              "width": 0.07437499999999997,
+              "height": 0.04999999999999999
+            },
+            {
+              "text": "Quality",
+              "confidence": 94,
+              "x": 0.03875,
+              "y": 0.3983333333333333,
+              "width": 0.08687499999999998,
+              "height": 0.06666666666666671
+            },
+            {
+              "text": "preserved",
+              "confidence": 96,
+              "x": 0.1375,
+              "y": 0.3983333333333333,
+              "width": 0.12062499999999998,
+              "height": 0.06666666666666671
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "encoding": [
+    {
+      "iteration": 1,
+      "format": "png",
+      "bytes": 49046,
+      "encodeMs": 170.74,
+      "totalMs": 850.73,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    },
+    {
+      "iteration": 1,
+      "format": "bmp",
+      "bytes": 14040054,
+      "encodeMs": 61.65,
+      "totalMs": 12621.38,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "format": "bmp",
+      "bytes": 14040054,
+      "encodeMs": 23.22,
+      "totalMs": 10401.56,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    },
+    {
+      "iteration": 2,
+      "format": "png",
+      "bytes": 49046,
+      "encodeMs": 217.25,
+      "totalMs": 608.28,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "format": "png",
+      "bytes": 49046,
+      "encodeMs": 132.29,
+      "totalMs": 427.02,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    },
+    {
+      "iteration": 3,
+      "format": "bmp",
+      "bytes": 14040054,
+      "encodeMs": 19.61,
+      "totalMs": 10668.28,
+      "output": {
+        "text": "PDF STUDIO\nImmutable source cache 12345\nQuality preserved\n",
+        "words": [
+          {
+            "text": "PDF",
+            "confidence": 96,
+            "bbox": {
+              "x0": 65,
+              "y0": 72,
+              "x1": 158,
+              "y1": 110
+            }
+          },
+          {
+            "text": "STUDIO",
+            "confidence": 95,
+            "bbox": {
+              "x0": 181,
+              "y0": 72,
+              "x1": 374,
+              "y1": 110
+            }
+          },
+          {
+            "text": "Immutable",
+            "confidence": 96,
+            "bbox": {
+              "x0": 64,
+              "y0": 159,
+              "x1": 274,
+              "y1": 190
+            }
+          },
+          {
+            "text": "source",
+            "confidence": 96,
+            "bbox": {
+              "x0": 291,
+              "y0": 168,
+              "x1": 420,
+              "y1": 190
+            }
+          },
+          {
+            "text": "cache",
+            "confidence": 96,
+            "bbox": {
+              "x0": 437,
+              "y0": 159,
+              "x1": 551,
+              "y1": 190
+            }
+          },
+          {
+            "text": "12345",
+            "confidence": 96,
+            "bbox": {
+              "x0": 570,
+              "y0": 160,
+              "x1": 689,
+              "y1": 190
+            }
+          },
+          {
+            "text": "Quality",
+            "confidence": 94,
+            "bbox": {
+              "x0": 62,
+              "y0": 239,
+              "x1": 201,
+              "y1": 279
+            }
+          },
+          {
+            "text": "preserved",
+            "confidence": 96,
+            "bbox": {
+              "x0": 220,
+              "y0": 239,
+              "x1": 413,
+              "y1": 279
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

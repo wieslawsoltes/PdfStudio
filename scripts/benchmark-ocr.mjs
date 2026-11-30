@@ -281,7 +281,7 @@ try {
       'Quality-oriented default best_int English and Polish models loaded from local downloaded gzip files. OEM1 remains unchanged. Deterministic rendered text fixtures use exact canvas pixels. Node worker adapter encodes PNG as the browser adapter does; browser-specific PNG encoding and transfer costs are not included. All cached/reinitialized OCR text, word confidence and normalized boxes are exactly compared with historical engine output. BMP is an experimental alternative only: opaque RGB pixels, same text/confidence/boxes required, and timing includes Node input encoding plus recognition. These observations are not absolute latency promises.',
     currentSources: Object.fromEntries(
       await Promise.all(
-        ['ocr.js', 'ocr-result-cache.js'].map(async (name) => [
+        ['ocr.js', 'ocr-result-cache.js', 'images.js'].map(async (name) => [
           `web/lib/${name}`,
           hash(await readFile(join(root, 'web/lib', name))),
         ]),

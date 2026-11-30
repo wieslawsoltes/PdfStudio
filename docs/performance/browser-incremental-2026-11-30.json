@@ -1,0 +1,1428 @@
+{
+  "fixtures": [
+    {
+      "pages": 1,
+      "sourceBytes": 985,
+      "edits": [
+        {
+          "iteration": 1,
+          "elapsedMs": 129.39999999850988,
+          "timings": {
+            "totalMs": 118.20000000298023,
+            "validationMs": 0,
+            "requestMs": 27.300000000745058,
+            "revisionPreparationMs": 0.10000000149011612,
+            "reviseMs": 15.599999997764826,
+            "commitMs": 0.7000000029802322,
+            "previewMs": 71.5,
+            "publishMs": 3
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 985,
+            "length": 1761
+          },
+          "sourceBytes": 1761,
+          "preview": {
+            "cssMaxSide": 679,
+            "dpr": 1,
+            "width": 692,
+            "height": 896,
+            "expected": 896
+          }
+        },
+        {
+          "iteration": 2,
+          "elapsedMs": 132.30000000074506,
+          "timings": {
+            "totalMs": 113.5,
+            "validationMs": 0,
+            "requestMs": 10.400000002235174,
+            "revisionPreparationMs": 0.09999999776482582,
+            "reviseMs": 23.5,
+            "commitMs": 0.4000000022351742,
+            "previewMs": 76.19999999925494,
+            "publishMs": 2.899999998509884
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 1761,
+            "length": 2541
+          },
+          "sourceBytes": 2541,
+          "preview": {
+            "cssMaxSide": 679,
+            "dpr": 1,
+            "width": 692,
+            "height": 896,
+            "expected": 896
+          }
+        },
+        {
+          "iteration": 3,
+          "elapsedMs": 89.30000000074506,
+          "timings": {
+            "totalMs": 80.40000000223517,
+            "validationMs": 0.10000000149011612,
+            "requestMs": 9.800000000745058,
+            "revisionPreparationMs": 0.09999999776482582,
+            "reviseMs": 2.5,
+            "commitMs": 0.10000000149011612,
+            "previewMs": 64.60000000149012,
+            "publishMs": 3.199999999254942
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 2541,
+            "length": 3321
+          },
+          "sourceBytes": 3321,
+          "preview": {
+            "cssMaxSide": 679,
+            "dpr": 1,
+            "width": 692,
+            "height": 896,
+            "expected": 896
+          }
+        }
+      ],
+      "import": {
+        "render": {
+          "documents": 1,
+          "sourceBytes": 985,
+          "opens": 1,
+          "hits": 1,
+          "evictions": 0,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 1,
+          "renderedPixels": 1738500,
+          "previewHits": 0,
+          "metadataPages": 1,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 1,
+          "sourceReadBytes": 985,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 1,
+          "fullSourceReadBytes": 985,
+          "previewPages": 1,
+          "previewBytes": 6954000
+        },
+        "editor": {
+          "opens": 0,
+          "hits": 0,
+          "misses": 0,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 0,
+          "inspections": 0,
+          "inspectionHits": 0,
+          "cmapPasses": 0,
+          "fontRegistrations": 0,
+          "openMs": 0,
+          "inspectionMs": 0,
+          "checkpointMs": 0,
+          "checkpointPayloadBytes": 0,
+          "checkpointDocumentBytes": 0,
+          "incrementalCheckpoints": 0,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 0,
+          "fontPayloadMisses": 0,
+          "entries": 0,
+          "sourceBytes": 0,
+          "sourceSegments": 0,
+          "inspectionBytes": 0,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 0,
+          "sourceReloads": 0,
+          "sourceBytesSent": 0,
+          "fontBytesSent": 0,
+          "fontConfigurationProbes": 0,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 0,
+          "fragmentWrites": 0,
+          "persistedBlobBytes": 985,
+          "persistedMetadataBytes": 0,
+          "logicalBytesWritten": 985,
+          "reusedBytes": 0,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 0,
+          "memoryBytes": 985,
+          "memoryAssets": 1,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": null
+      },
+      "firstPreviewMs": 392.20000000298023,
+      "importAssets": {
+        "count": 1,
+        "bytes": 985,
+        "types": {
+          "application/pdf": 1
+        },
+        "storedBlobBytes": 985,
+        "revisionMetadataBytes": 0,
+        "revisions": 0,
+        "fragments": 0
+      },
+      "afterEdits": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 7623,
+          "opens": 4,
+          "hits": 1,
+          "evictions": 1,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 4,
+          "renderedPixels": 3598596,
+          "previewHits": 7,
+          "metadataPages": 1,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 4,
+          "sourceReadBytes": 8608,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 4,
+          "fullSourceReadBytes": 8608,
+          "previewPages": 4,
+          "previewBytes": 14394384
+        },
+        "editor": {
+          "opens": 1,
+          "hits": 3,
+          "misses": 1,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 3,
+          "inspections": 20,
+          "inspectionHits": 0,
+          "cmapPasses": 1,
+          "fontRegistrations": 1,
+          "openMs": 11.799999997019768,
+          "inspectionMs": 23.800000000745058,
+          "checkpointMs": 1.699999999254942,
+          "checkpointPayloadBytes": 2336,
+          "checkpointDocumentBytes": 7623,
+          "incrementalCheckpoints": 3,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 3,
+          "fontPayloadMisses": 0,
+          "entries": 1,
+          "sourceBytes": 763041,
+          "sourceSegments": 4,
+          "inspectionBytes": 13058,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 5,
+          "sourceReloads": 1,
+          "sourceBytesSent": 985,
+          "fontBytesSent": 759720,
+          "fontConfigurationProbes": 4,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 3,
+          "fragmentWrites": 3,
+          "persistedBlobBytes": 3321,
+          "persistedMetadataBytes": 1122,
+          "logicalBytesWritten": 8608,
+          "reusedBytes": 5287,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 4,
+          "memoryBytes": 8608,
+          "memoryAssets": 4,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 80.40000000223517,
+          "validationMs": 0.10000000149011612,
+          "requestMs": 9.800000000745058,
+          "revisionPreparationMs": 0.09999999776482582,
+          "reviseMs": 2.5,
+          "commitMs": 0.10000000149011612,
+          "previewMs": 64.60000000149012,
+          "publishMs": 3.199999999254942
+        }
+      },
+      "adaptivePreview": {
+        "normal": {
+          "cssMaxSide": 679,
+          "dpr": 1,
+          "width": 692,
+          "height": 896,
+          "expected": 896
+        },
+        "zoomed": {
+          "cssMaxSide": 747,
+          "dpr": 1,
+          "width": 791,
+          "height": 1024,
+          "expected": 1024
+        },
+        "enlarged": {
+          "cssMaxSide": 923,
+          "dpr": 1,
+          "width": 989,
+          "height": 1280,
+          "expected": 1280
+        },
+        "retina": {
+          "cssMaxSide": 923,
+          "dpr": 2,
+          "width": 1159,
+          "height": 1500,
+          "expected": 1500
+        },
+        "panBefore": {
+          "x": 200.64066666666668,
+          "y": 519.5
+        },
+        "panAfter": {
+          "x": 200.64066666666668,
+          "y": 519.5
+        }
+      },
+      "afterMetadata": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 9963,
+          "opens": 5,
+          "hits": 4,
+          "evictions": 2,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 8,
+          "renderedPixels": 9151500,
+          "previewHits": 11,
+          "metadataPages": 1,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 5,
+          "sourceReadBytes": 12709,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 5,
+          "fullSourceReadBytes": 12709,
+          "previewPages": 5,
+          "previewBytes": 25822256
+        },
+        "editor": {
+          "opens": 2,
+          "hits": 5,
+          "misses": 2,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 5,
+          "inspections": 35,
+          "inspectionHits": 0,
+          "cmapPasses": 2,
+          "fontRegistrations": 2,
+          "openMs": 12.899999998509884,
+          "inspectionMs": 25.400000002235174,
+          "checkpointMs": 1.9999999962747097,
+          "checkpointPayloadBytes": 3733,
+          "checkpointDocumentBytes": 15662,
+          "incrementalCheckpoints": 5,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 5,
+          "fontPayloadMisses": 0,
+          "entries": 2,
+          "sourceBytes": 1527479,
+          "sourceSegments": 7,
+          "inspectionBytes": 26182,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 9,
+          "sourceReloads": 2,
+          "sourceBytesSent": 4306,
+          "fontBytesSent": 1519440,
+          "fontConfigurationProbes": 7,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 5,
+          "fragmentWrites": 5,
+          "persistedBlobBytes": 4718,
+          "persistedMetadataBytes": 2234,
+          "logicalBytesWritten": 16647,
+          "reusedBytes": 11929,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 5,
+          "memoryBytes": 16647,
+          "memoryAssets": 6,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 13.599999997764826,
+          "validationMs": 0,
+          "requestMs": 11.099999997764826,
+          "revisionPreparationMs": 0,
+          "reviseMs": 2.199999999254942,
+          "commitMs": 0.30000000074505806,
+          "previewMs": 0,
+          "publishMs": 0
+        }
+      },
+      "readback": {
+        "bytes": 1534,
+        "pages": 1,
+        "firstPageText": "Performance page 1 revision 3",
+        "lastPagePreserved": true
+      },
+      "final": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 11360,
+          "opens": 6,
+          "hits": 5,
+          "evictions": 3,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 10,
+          "renderedPixels": 9840832,
+          "previewHits": 17,
+          "metadataPages": 1,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 6,
+          "sourceReadBytes": 16647,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 6,
+          "fullSourceReadBytes": 16647,
+          "previewPages": 6,
+          "previewBytes": 28302384
+        },
+        "editor": {
+          "opens": 5,
+          "hits": 7,
+          "misses": 5,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 3,
+          "bypasses": 0,
+          "checkpoints": 5,
+          "inspections": 50,
+          "inspectionHits": 6,
+          "cmapPasses": 5,
+          "fontRegistrations": 5,
+          "openMs": 14.900000002235174,
+          "inspectionMs": 27.200000002980232,
+          "checkpointMs": 1.9999999962747097,
+          "checkpointPayloadBytes": 3733,
+          "checkpointDocumentBytes": 15662,
+          "incrementalCheckpoints": 5,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 6,
+          "fontPayloadMisses": 0,
+          "entries": 2,
+          "sourceBytes": 1526699,
+          "sourceSegments": 2,
+          "inspectionBytes": 26182,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 17,
+          "sourceReloads": 5,
+          "sourceBytesSent": 14106,
+          "fontBytesSent": 3798600,
+          "fontConfigurationProbes": 11,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 5,
+          "fragmentWrites": 5,
+          "persistedBlobBytes": 4718,
+          "persistedMetadataBytes": 2234,
+          "logicalBytesWritten": 16647,
+          "reusedBytes": 11929,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 5,
+          "memoryBytes": 16647,
+          "memoryAssets": 6,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 13.599999997764826,
+          "validationMs": 0,
+          "requestMs": 11.099999997764826,
+          "revisionPreparationMs": 0,
+          "reviseMs": 2.199999999254942,
+          "commitMs": 0.30000000074505806,
+          "previewMs": 0,
+          "publishMs": 0
+        }
+      },
+      "nativeView": {
+        "activeImageHeight": 896,
+        "activeImageWidth": 692,
+        "activePreviewCssMaxSide": 679,
+        "backend": "ferroui-logical-scroll",
+        "cacheByteLimit": 67108864,
+        "cacheLimit": 12,
+        "cachedBytes": 0,
+        "cachedPages": 0,
+        "extentHeight": 727,
+        "extentWidth": 696,
+        "firstVisibleIndex": 0,
+        "gestureActive": false,
+        "gesturesEnded": 0,
+        "inertiaActive": false,
+        "lastVisibleIndex": 0,
+        "layoutBuilds": 0,
+        "mode": "single",
+        "previewDeliveries": 0,
+        "previewRequests": 17,
+        "renderedPages": 1,
+        "revision": 12,
+        "scrollUpdates": 1,
+        "scrollX": 0,
+        "scrollY": 0,
+        "selectedIndex": 0,
+        "thumbnailInvalidations": 0,
+        "totalPages": 1,
+        "viewportHeight": 727,
+        "viewportWidth": 696,
+        "visible": []
+      },
+      "nativePages": {
+        "cacheLength": 0.5,
+        "cachedThumbnails": 1,
+        "chaining": false,
+        "count": 1,
+        "extent": {
+          "height": 681,
+          "width": 326
+        },
+        "firstRealizedIndex": 0,
+        "inertia": true,
+        "lastRealizedIndex": 0,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "realizedCount": 1,
+        "realizedIndices": [
+          0
+        ],
+        "rowRenders": 83,
+        "selectedIndex": 0,
+        "selectionReveals": 1,
+        "sourceRevision": 1,
+        "viewport": {
+          "height": 681,
+          "width": 326
+        },
+        "virtualizing": true,
+        "visible": true
+      },
+      "assets": {
+        "count": 6,
+        "bytes": 16647,
+        "types": {
+          "application/pdf": 6
+        },
+        "storedBlobBytes": 4718,
+        "revisionMetadataBytes": 2234,
+        "revisions": 5,
+        "fragments": 5
+      },
+      "rendererWorkerStarts": 1,
+      "thumbnailPixels": {
+        "framesChecked": 1,
+        "pages": [
+          {
+            "page": 1,
+            "bluePixels": 96
+          }
+        ]
+      },
+      "passed": true
+    },
+    {
+      "pages": 2000,
+      "sourceBytes": 661047,
+      "edits": [
+        {
+          "iteration": 1,
+          "elapsedMs": 307.29999999701977,
+          "timings": {
+            "totalMs": 255.5,
+            "validationMs": 0.5999999977648258,
+            "requestMs": 92.10000000149012,
+            "revisionPreparationMs": 0.19999999925494194,
+            "reviseMs": 11.199999999254942,
+            "commitMs": 5.400000002235174,
+            "previewMs": 144.69999999925494,
+            "publishMs": 1.300000000745058
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 661047,
+            "length": 661839
+          },
+          "sourceBytes": 661839,
+          "preview": {
+            "cssMaxSide": 404,
+            "dpr": 1,
+            "width": 395,
+            "height": 512,
+            "expected": 512
+          }
+        },
+        {
+          "iteration": 2,
+          "elapsedMs": 391.3999999985099,
+          "timings": {
+            "totalMs": 345.5,
+            "validationMs": 0.30000000074505806,
+            "requestMs": 77.5,
+            "revisionPreparationMs": 0,
+            "reviseMs": 86.09999999776483,
+            "commitMs": 1.6000000014901161,
+            "previewMs": 178.09999999776483,
+            "publishMs": 1.9000000022351742
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 661839,
+            "length": 662631
+          },
+          "sourceBytes": 662631,
+          "preview": {
+            "cssMaxSide": 404,
+            "dpr": 1,
+            "width": 395,
+            "height": 512,
+            "expected": 512
+          }
+        },
+        {
+          "iteration": 3,
+          "elapsedMs": 344.5,
+          "timings": {
+            "totalMs": 301.69999999925494,
+            "validationMs": 0.19999999925494194,
+            "requestMs": 117.39999999850988,
+            "revisionPreparationMs": 0.10000000149011612,
+            "reviseMs": 31,
+            "commitMs": 1.5999999977648258,
+            "previewMs": 149.30000000074506,
+            "publishMs": 2.100000001490116
+          },
+          "checkpoint": {
+            "kind": "append",
+            "baseLength": 662631,
+            "length": 663423
+          },
+          "sourceBytes": 663423,
+          "preview": {
+            "cssMaxSide": 404,
+            "dpr": 1,
+            "width": 395,
+            "height": 512,
+            "expected": 512
+          }
+        }
+      ],
+      "import": {
+        "render": {
+          "documents": 1,
+          "sourceBytes": 661047,
+          "opens": 1,
+          "hits": 1,
+          "evictions": 0,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 1,
+          "renderedPixels": 1738500,
+          "previewHits": 0,
+          "metadataPages": 2000,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 1,
+          "sourceReadBytes": 661047,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 1,
+          "fullSourceReadBytes": 661047,
+          "previewPages": 1,
+          "previewBytes": 6954000
+        },
+        "editor": {
+          "opens": 0,
+          "hits": 0,
+          "misses": 0,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 0,
+          "inspections": 0,
+          "inspectionHits": 0,
+          "cmapPasses": 0,
+          "fontRegistrations": 0,
+          "openMs": 0,
+          "inspectionMs": 0,
+          "checkpointMs": 0,
+          "checkpointPayloadBytes": 0,
+          "checkpointDocumentBytes": 0,
+          "incrementalCheckpoints": 0,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 0,
+          "fontPayloadMisses": 0,
+          "entries": 0,
+          "sourceBytes": 0,
+          "sourceSegments": 0,
+          "inspectionBytes": 0,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 0,
+          "sourceReloads": 0,
+          "sourceBytesSent": 0,
+          "fontBytesSent": 0,
+          "fontConfigurationProbes": 0,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 0,
+          "fragmentWrites": 0,
+          "persistedBlobBytes": 661047,
+          "persistedMetadataBytes": 0,
+          "logicalBytesWritten": 661047,
+          "reusedBytes": 0,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 0,
+          "memoryBytes": 661047,
+          "memoryAssets": 1,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": null
+      },
+      "firstPreviewMs": 796.8000000007451,
+      "importAssets": {
+        "count": 1,
+        "bytes": 661047,
+        "types": {
+          "application/pdf": 1
+        },
+        "storedBlobBytes": 661047,
+        "revisionMetadataBytes": 0,
+        "revisions": 0,
+        "fragments": 0
+      },
+      "afterEdits": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 1987893,
+          "opens": 4,
+          "hits": 14,
+          "evictions": 1,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 17,
+          "renderedPixels": 5164196,
+          "previewHits": 12,
+          "metadataPages": 2000,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 4,
+          "sourceReadBytes": 2648940,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 4,
+          "fullSourceReadBytes": 2648940,
+          "previewPages": 8,
+          "previewBytes": 3812880
+        },
+        "editor": {
+          "opens": 1,
+          "hits": 3,
+          "misses": 1,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 3,
+          "inspections": 20,
+          "inspectionHits": 0,
+          "cmapPasses": 1,
+          "fontRegistrations": 1,
+          "openMs": 93.40000000223517,
+          "inspectionMs": 92.5,
+          "checkpointMs": 23.699999999254942,
+          "checkpointPayloadBytes": 2376,
+          "checkpointDocumentBytes": 1987893,
+          "incrementalCheckpoints": 3,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 3,
+          "fontPayloadMisses": 0,
+          "entries": 1,
+          "sourceBytes": 1423143,
+          "sourceSegments": 4,
+          "inspectionBytes": 693414,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 5,
+          "sourceReloads": 1,
+          "sourceBytesSent": 661047,
+          "fontBytesSent": 759720,
+          "fontConfigurationProbes": 4,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 3,
+          "fragmentWrites": 3,
+          "persistedBlobBytes": 663423,
+          "persistedMetadataBytes": 1137,
+          "logicalBytesWritten": 2648940,
+          "reusedBytes": 1985517,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 4,
+          "memoryBytes": 2648940,
+          "memoryAssets": 4,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 301.69999999925494,
+          "validationMs": 0.19999999925494194,
+          "requestMs": 117.39999999850988,
+          "revisionPreparationMs": 0.10000000149011612,
+          "reviseMs": 31,
+          "commitMs": 1.5999999977648258,
+          "previewMs": 149.30000000074506,
+          "publishMs": 2.100000001490116
+        }
+      },
+      "adaptivePreview": {
+        "normal": {
+          "cssMaxSide": 679,
+          "dpr": 1,
+          "width": 692,
+          "height": 896,
+          "expected": 896
+        },
+        "zoomed": {
+          "cssMaxSide": 747,
+          "dpr": 1,
+          "width": 791,
+          "height": 1024,
+          "expected": 1024
+        },
+        "enlarged": {
+          "cssMaxSide": 923,
+          "dpr": 1,
+          "width": 989,
+          "height": 1280,
+          "expected": 1280
+        },
+        "retina": {
+          "cssMaxSide": 923,
+          "dpr": 2,
+          "width": 1159,
+          "height": 1500,
+          "expected": 1500
+        },
+        "panBefore": {
+          "x": 200.64066666666668,
+          "y": 519.5
+        },
+        "panAfter": {
+          "x": 200.64066666666668,
+          "y": 519.5
+        }
+      },
+      "afterMetadata": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 1990269,
+          "opens": 5,
+          "hits": 36,
+          "evictions": 2,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 40,
+          "renderedPixels": 13249232,
+          "previewHits": 16,
+          "metadataPages": 2000,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 5,
+          "sourceReadBytes": 3313155,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 5,
+          "fullSourceReadBytes": 3313155,
+          "previewPages": 8,
+          "previewBytes": 4876400
+        },
+        "editor": {
+          "opens": 2,
+          "hits": 5,
+          "misses": 2,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 0,
+          "bypasses": 0,
+          "checkpoints": 5,
+          "inspections": 35,
+          "inspectionHits": 0,
+          "cmapPasses": 2,
+          "fontRegistrations": 2,
+          "openMs": 127,
+          "inspectionMs": 122.80000000447035,
+          "checkpointMs": 43.099999997764826,
+          "checkpointPayloadBytes": 3791,
+          "checkpointDocumentBytes": 3316154,
+          "incrementalCheckpoints": 5,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 5,
+          "fontPayloadMisses": 0,
+          "entries": 2,
+          "sourceBytes": 2847701,
+          "sourceSegments": 7,
+          "inspectionBytes": 1386894,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 9,
+          "sourceReloads": 2,
+          "sourceBytesSent": 1324470,
+          "fontBytesSent": 1519440,
+          "fontConfigurationProbes": 7,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 5,
+          "fragmentWrites": 5,
+          "persistedBlobBytes": 664838,
+          "persistedMetadataBytes": 2259,
+          "logicalBytesWritten": 3977201,
+          "reusedBytes": 3312363,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 5,
+          "memoryBytes": 3977201,
+          "memoryAssets": 6,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 105.59999999776483,
+          "validationMs": 0.19999999925494194,
+          "requestMs": 90,
+          "revisionPreparationMs": 0,
+          "reviseMs": 13.5,
+          "commitMs": 1.8999999985098839,
+          "previewMs": 0,
+          "publishMs": 0
+        }
+      },
+      "readback": {
+        "bytes": 1073513,
+        "pages": 2000,
+        "firstPageText": "Performance page 1 revision 3",
+        "lastPagePreserved": true
+      },
+      "final": {
+        "render": {
+          "documents": 3,
+          "sourceBytes": 1990100,
+          "opens": 6,
+          "hits": 95,
+          "evictions": 3,
+          "workerStarts": 1,
+          "workerFailures": 0,
+          "workerReady": true,
+          "renders": 100,
+          "renderedPixels": 19933092,
+          "previewHits": 36,
+          "metadataPages": 2000,
+          "pngAssets": 0,
+          "reviewParses": 0,
+          "strippedSources": 0,
+          "annotationMasks": 0,
+          "sourceReads": 6,
+          "sourceReadBytes": 3977201,
+          "rangeReads": 0,
+          "rangeReadBytes": 0,
+          "fullSourceReads": 6,
+          "fullSourceReadBytes": 3977201,
+          "previewPages": 8,
+          "previewBytes": 2217600
+        },
+        "editor": {
+          "opens": 5,
+          "hits": 7,
+          "misses": 5,
+          "keyMismatches": 0,
+          "configurationChanges": 0,
+          "evictions": 3,
+          "bypasses": 0,
+          "checkpoints": 5,
+          "inspections": 50,
+          "inspectionHits": 6,
+          "cmapPasses": 5,
+          "fontRegistrations": 5,
+          "openMs": 188.4999999962747,
+          "inspectionMs": 149.5000000037253,
+          "checkpointMs": 43.099999997764826,
+          "checkpointPayloadBytes": 3791,
+          "checkpointDocumentBytes": 3316154,
+          "incrementalCheckpoints": 5,
+          "replacementCheckpoints": 0,
+          "unchangedCheckpoints": 0,
+          "sourceMaterializations": 0,
+          "sourceMaterializedBytes": 0,
+          "fontPayloadHits": 6,
+          "fontPayloadMisses": 0,
+          "entries": 2,
+          "sourceBytes": 2846909,
+          "sourceSegments": 2,
+          "inspectionBytes": 1386894,
+          "limits": {
+            "entries": 2,
+            "sourceBytes": 134217728,
+            "maxEntryBytes": 268435456,
+            "inspectionBytes": 8388608,
+            "inspectionEntries": 32
+          }
+        },
+        "transport": {
+          "requests": 17,
+          "sourceReloads": 5,
+          "sourceBytesSent": 3314570,
+          "fontBytesSent": 3798600,
+          "fontConfigurationProbes": 11,
+          "fontConfigurationReloads": 0,
+          "pending": 0
+        },
+        "storage": {
+          "blobWrites": 1,
+          "revisionWrites": 5,
+          "fragmentWrites": 5,
+          "persistedBlobBytes": 664838,
+          "persistedMetadataBytes": 2259,
+          "logicalBytesWritten": 3977201,
+          "reusedBytes": 3312363,
+          "volatileWrites": 0,
+          "compactedBytes": 0,
+          "compactions": 0,
+          "maxRevisionParts": 5,
+          "memoryBytes": 3977201,
+          "memoryAssets": 6,
+          "unsavedAssets": 0
+        },
+        "ocr": {
+          "workerStarts": 0,
+          "languageReinitializations": 0,
+          "recognitions": 0,
+          "sourceLoads": 0,
+          "cacheHits": 0,
+          "coalescedRequests": 0,
+          "cachedResults": 0,
+          "cachedResultBytes": 0,
+          "pendingSources": 0,
+          "workerReady": false
+        },
+        "lastEdit": {
+          "totalMs": 105.59999999776483,
+          "validationMs": 0.19999999925494194,
+          "requestMs": 90,
+          "revisionPreparationMs": 0,
+          "reviseMs": 13.5,
+          "commitMs": 1.8999999985098839,
+          "previewMs": 0,
+          "publishMs": 0
+        }
+      },
+      "nativeView": {
+        "activeImageHeight": 512,
+        "activeImageWidth": 395,
+        "activePreviewCssMaxSide": 404,
+        "backend": "ferroui-logical-scroll",
+        "cacheByteLimit": 67108864,
+        "cacheLimit": 12,
+        "cachedBytes": 4044800,
+        "cachedPages": 5,
+        "extentHeight": 451788.7058823498,
+        "extentWidth": 696,
+        "firstVisibleIndex": 0,
+        "gestureActive": false,
+        "gesturesEnded": 0,
+        "inertiaActive": false,
+        "lastVisibleIndex": 3,
+        "layoutBuilds": 4,
+        "mode": "facing",
+        "previewDeliveries": 30,
+        "previewRequests": 19,
+        "renderedPages": 4,
+        "revision": 12,
+        "scrollUpdates": 1,
+        "scrollX": 0,
+        "scrollY": 0,
+        "selectedIndex": 0,
+        "thumbnailInvalidations": 4,
+        "totalPages": 2000,
+        "viewportHeight": 727,
+        "viewportWidth": 696,
+        "visible": [
+          {
+            "height": 403.7647058823529,
+            "id": "874af005-16a6-46c9-902d-70645527638b",
+            "index": 0,
+            "width": 312,
+            "x": 24,
+            "y": 24
+          },
+          {
+            "height": 403.7647058823529,
+            "id": "2d1e7379-b64f-4aba-8ba7-bb0edf8f244e",
+            "index": 1,
+            "width": 312,
+            "x": 360,
+            "y": 24
+          },
+          {
+            "height": 403.7647058823529,
+            "id": "27a6d33d-48b3-40e2-a313-43c2a0d3275c",
+            "index": 2,
+            "width": 312,
+            "x": 24,
+            "y": 475.7647058823529
+          },
+          {
+            "height": 403.7647058823529,
+            "id": "9951041d-b294-4263-88c6-3fc59f7d9bba",
+            "index": 3,
+            "width": 312,
+            "x": 360,
+            "y": 475.7647058823529
+          }
+        ]
+      },
+      "nativePages": {
+        "cacheLength": 0.5,
+        "cachedThumbnails": 14,
+        "chaining": false,
+        "count": 2000,
+        "extent": {
+          "height": 200000,
+          "width": 326
+        },
+        "firstRealizedIndex": 0,
+        "inertia": true,
+        "lastRealizedIndex": 13,
+        "offset": {
+          "x": 0,
+          "y": 0
+        },
+        "realizedCount": 14,
+        "realizedIndices": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "rowRenders": 935,
+        "selectedIndex": 0,
+        "selectionReveals": 1,
+        "sourceRevision": 1,
+        "viewport": {
+          "height": 681,
+          "width": 326
+        },
+        "virtualizing": true,
+        "visible": true
+      },
+      "assets": {
+        "count": 6,
+        "bytes": 3977201,
+        "types": {
+          "application/pdf": 6
+        },
+        "storedBlobBytes": 664838,
+        "revisionMetadataBytes": 2259,
+        "revisions": 5,
+        "fragments": 5
+      },
+      "rendererWorkerStarts": 1,
+      "thumbnailPixels": {
+        "framesChecked": 1,
+        "pages": [
+          {
+            "page": 1,
+            "bluePixels": 96
+          },
+          {
+            "page": 2,
+            "bluePixels": 96
+          },
+          {
+            "page": 3,
+            "bluePixels": 96
+          },
+          {
+            "page": 4,
+            "bluePixels": 96
+          },
+          {
+            "page": 5,
+            "bluePixels": 96
+          },
+          {
+            "page": 6,
+            "bluePixels": 96
+          }
+        ]
+      },
+      "passed": true
+    }
+  ],
+  "timingScope": "File selection to native preview delivery; edit call includes render/storage/worker",
+  "passed": true,
+  "browser": "HeadlessChrome/156.0.8078.108",
+  "provenance": {
+    "measuredLocalCommit": "7d9e9e562ee06a7f5fb7c425cca13b0fced37809",
+    "publishedEquivalentCommit": "4d38243e43b6764df44e0006f9cd87b8d6b5784e",
+    "tree": "ae8abc72530f0e61a41628125b71725315d71d4a",
+    "buildInfo": {
+      "application": "Pdf Studio",
+      "version": "0.1.0",
+      "source": "https://github.com/wieslawsoltes/PdfStudio",
+      "commit": "7d9e9e562ee06a7f5fb7c425cca13b0fced37809",
+      "ferroUI": "af5c50180f3faf36da92274501b02ceba2550183",
+      "builtAt": "2026-11-30T15:41:57.984Z"
+    },
+    "fixtureComparison": "Same authored content and dimensions as the frozen baseline; separately generated PDF metadata timestamps need not be byte-identical. Three successive edits per size, first edit included.",
+    "comparisonBaseline": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+    "sha256": {
+      "dist/host.js": "1a82d484881ec7e7db1524b5f71a493f8a9129b5e7f4016ebabab68f74c49eed",
+      "web/lib/pdf.js": "1b21f51e7beacc0b72d6ffbcb7a1f735e1448755cc8bb11c9c8ef3b9393e94bb",
+      "web/lib/images.js": "213a39c712b397ebf62a2f948a5b7f55a9352b45eb0e6ceda585d1302fcc803a",
+      "web/lib/pdf-editing.js": "025236e72a67e026296640259656eb2eb6305295537707e80dd09dcfb6814c06"
+    }
+  }
+}

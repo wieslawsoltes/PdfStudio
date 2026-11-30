@@ -1,0 +1,6196 @@
+{
+  "schemaVersion": 1,
+  "recordedDate": "2026-11-30",
+  "purpose": "Resolve remaining common single-page public edit latency after native checkpoint, storage and loading optimizations.",
+  "sources": {
+    "baselineCommit": "25279439ebf05e4949c67a8e3227ca2c7a62ec4a",
+    "baselineTree": "2bcf7260d3f892ba644bb2c5f671836885fbfab2",
+    "files": {
+      "web/host.js": "483322305831ec7aca58597a7e454ad6d2aaf26be86fb66b1d00a3b7cee9e319",
+      "web/lib/pdf.js": "d8a4f1ede9d27e772169633d9876b534f8bd31e6bcfac65db8af833db871f6c8",
+      "web/lib/images.js": "df8f53eb5b33229c83f2e7a684e85dc9ac15c7c0e4f861ce30b0907eb888cccf",
+      "web/lib/controller.js": "81a992e4ec029bb941c12b06f14edb7552ad55220e4c479aeee533ac82a5beb9",
+      "web/lib/pdf-editing.js": "71aa0ebfbe2d11fc49a06d6cb519f00e3203f6c248864e318659ae30b503d55c"
+    },
+    "publishedEquivalentCommit": "16ffe8e5bae2da7af4d052b4d6efe73fe6be5c0d",
+    "baselineDescription": "The pre-preview source tree; equivalent local commit 25279439ebf05e4949c67a8e3227ca2c7a62ec4a. Every variant uses the same compiled native UI and editing worker artifacts.",
+    "reusableHarness": "scripts/benchmark-pdf-preview.mjs",
+    "command": "CHROME=/path/to/chromium-headless-shell node scripts/benchmark-pdf-preview.mjs --site dist --output tmp/performance/pdf-preview-readback.json",
+    "reverseCommand": "CHROME=/path/to/chromium-headless-shell node scripts/benchmark-pdf-preview.mjs --site dist --variants all-readback-guarded,all-readback,baseline --output tmp/performance/pdf-preview-reverse.json",
+    "localBaselineOverride": "--baseline 25279439ebf05e4949c67a8e3227ca2c7a62ec4a",
+    "harnessVerification": "The original isolated instrumented harness completed the measurements below. The reusable packaged harness passed syntax checking and extracted the fixed baseline into temporary storage and built all four default variants successfully. Its independent readback additionally uses the public save API.",
+    "nativeUiWasmSha256": "394034dc8a6f9e16c4e8d0afeb65b3e2044eacf67b5eb2860dff4b51f2d2098a",
+    "editingWasmSha256": "a45a9b9d66f2bab48071120712f38da517fae0418b624e764de1ea9fda066f9a"
+  },
+  "method": {
+    "fixture": "One 612x792-point page; Helvetica; two text lines and an opaque blue rectangle. Five sequential replacements of the first line. The second line and rectangle remain unchanged.",
+    "pageCount": 1,
+    "editsPerVariant": 5,
+    "viewport": {
+      "width": 1280,
+      "height": 900,
+      "deviceScaleFactor": 1
+    },
+    "pagesDrawer": "Open throughout the timed edits; actual native thumbnail demand remains active.",
+    "raster": {
+      "width": 692,
+      "height": 896,
+      "cssMaxSide": 679
+    },
+    "timingScope": "performance.now around awaited pdfStudioHost.pdf.apply(...,{includeBytes:false}); includes committed immutable revision, persistence, active preview render and actual synchronous native preview delivery, plus final native state publication. No preview wait was removed.",
+    "browser": "HeadlessChrome/156.0.8078.108",
+    "graphicsBackend": "ANGLE SwiftShader software rasterizer; contexts are browser Canvas2D.",
+    "isolation": "Each variant is a fresh browser profile. Bundled host instrumentation is isolated in a temporary static site with read-only symlinks to the same native artifacts. Variants run sequentially with idle demand drained between edits.",
+    "instrumentation": "PDF source setup, document open, getPage, render promise, full raster readback, cleanup, preview copies, downsample draw/readback, RGBA putImageData, thumbnail construction, snapshot/JSON serialization, and native state/preview/thumbnail bridges.",
+    "timingCaveats": [
+      "Durations include browser scheduling where the original operation is asynchronous. Stage medians and nested measurements must not be summed.",
+      "These are observations from this software graphics environment, not universal hardware-GPU latency guarantees. willReadFrequently is a browser hint.",
+      "First-edit samples are included. Forward and reversed run order help reveal warmup/order effects. No iteration was discarded.",
+      "Diagnostic pixel hashing, PDF readback and screenshot capture occur outside edit timing."
+    ]
+  },
+  "variantDefinitions": {
+    "baseline": {},
+    "render-copy-readback": {
+      "renderReadback": true,
+      "copyReadback": true
+    },
+    "guarded-publication": {
+      "guardPublication": true
+    },
+    "render-copy-guarded": {
+      "renderReadback": true,
+      "copyReadback": true,
+      "guardPublication": true
+    },
+    "all-readback-guarded": {
+      "renderReadback": true,
+      "copyReadback": true,
+      "thumbnailReadback": true,
+      "sourceReadback": true,
+      "guardPublication": true
+    },
+    "all-readback": {
+      "renderReadback": true,
+      "copyReadback": true,
+      "thumbnailReadback": true,
+      "sourceReadback": true
+    }
+  },
+  "runs": [
+    {
+      "name": "forward-components",
+      "order": [
+        "baseline",
+        "render-copy-readback",
+        "guarded-publication",
+        "render-copy-guarded",
+        "all-readback-guarded"
+      ],
+      "variants": [
+        {
+          "name": "baseline",
+          "medianElapsedMs": 186,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 4,
+              "ms": 1.2
+            },
+            "state.encode": {
+              "count": 4,
+              "ms": 1.1
+            },
+            "native.state": {
+              "count": 4,
+              "ms": 29.7
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 17
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 2.4
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.5
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 13.1
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 28.9
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 6.4
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 1.7
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.1
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 28.4
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 29.5
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 12.6
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.8
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.7
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4881
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 221.2,
+              "timings": {
+                "totalMs": 206.9,
+                "validationMs": 0.1,
+                "requestMs": 27.6,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 19.2,
+                "commitMs": 0.5,
+                "previewMs": 149.2,
+                "publishMs": 10.2
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 29.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 18.9
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 8.5
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 52.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 6.4
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 27.9
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 29.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 12.6
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 9.3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.4
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1761,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "976fc3bd64691f2571c16c6b03ea22d199225e97ad43c0bc502c22f331fe2e62",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 178.1,
+              "timings": {
+                "totalMs": 163.2,
+                "validationMs": 0.1,
+                "requestMs": 23.9,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 13.8,
+                "commitMs": 0.3,
+                "previewMs": 114.9,
+                "publishMs": 10.1
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 29.1
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 17
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 29.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 8.7
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2.7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 18.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 21.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 15.3
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.8
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2541,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "787265a84d7af4e24b00d1e4c24ac3fadca48f321ec8727a3684cb839b9c978a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 205.8,
+              "timings": {
+                "totalMs": 186.9,
+                "validationMs": 0.1,
+                "requestMs": 26.2,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 10.9,
+                "commitMs": 0.4,
+                "previewMs": 134.2,
+                "publishMs": 14.9
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 2.8
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 33.8
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 16.1
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 12.5
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 27.1
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 7.5
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 52
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 54.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.8
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.5
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3321,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "50212815f18423a1502ccc915ba7fe8ae48de851fe31b1e6e548efc43294c8be",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 165.7,
+              "timings": {
+                "totalMs": 151.8,
+                "validationMs": 0,
+                "requestMs": 21.4,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 16,
+                "commitMs": 0.4,
+                "previewMs": 105.4,
+                "publishMs": 8.5
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 29.0
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 18.4
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.3
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 13.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 18.7
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 2.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 28.4
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 29.5
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 12.6
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.9
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.8
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4101,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "59b93eba8e52938d81b62ffea0d97464f8a68b9f5b0239f46240883c3f236c9a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 186,
+              "timings": {
+                "totalMs": 173.5,
+                "validationMs": 0.1,
+                "requestMs": 35.6,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 13.4,
+                "commitMs": 0.4,
+                "previewMs": 115.4,
+                "publishMs": 8.5
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 36.6
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 12
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 9.6
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 28.9
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 32.6
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 33.7
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 24.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.7
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4881,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "9d0cae1802152c0b2ed37e972cf055044e064e193b52dfb314337d4d70ed4d68",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "render-copy-readback",
+          "medianElapsedMs": 178.7,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 4,
+              "ms": 1.4
+            },
+            "state.encode": {
+              "count": 4,
+              "ms": 1.2
+            },
+            "native.state": {
+              "count": 4,
+              "ms": 34.5
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 12.3
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 3.5
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.5
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 17.8
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 8.1
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 1.1
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 1.6
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 1.1
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 36.2
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 38.5
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 12.5
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.6
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.8
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4881
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 186.1,
+              "timings": {
+                "totalMs": 167.2,
+                "validationMs": 0.2,
+                "requestMs": 25.8,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 13.3,
+                "commitMs": 0.6,
+                "previewMs": 114.8,
+                "publishMs": 12.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 33.6
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 12.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 7.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 17.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 2.4
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.6
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 60.7
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 63.2
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.4
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1761,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "87ff25c399f1831156cf5f30cc57ed66d803cc0dd4b6e9d2a1073214fb6e76c0",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 178.7,
+              "timings": {
+                "totalMs": 158.9,
+                "validationMs": 0,
+                "requestMs": 12.4,
+                "revisionPreparationMs": 0,
+                "reviseMs": 44.1,
+                "commitMs": 0.3,
+                "previewMs": 92.5,
+                "publishMs": 9.6
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.5
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 35.0
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 11.6
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.5
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 6.1
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 17.8
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 9
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.5
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 26.7
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 29.6
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 12.5
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 1.3
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 4.3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2541,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "f98ff0770dbd0c77ccaf4c46eb903caf624d198e5ba2de94f975aaa8d29925a2",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 175.3,
+              "timings": {
+                "totalMs": 161.5,
+                "validationMs": 0,
+                "requestMs": 25.9,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 9.5,
+                "commitMs": 0.3,
+                "previewMs": 113.1,
+                "publishMs": 12.6
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 28.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 12.3
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 8.5
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 9.2
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 38.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 41.1
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 10.7
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.4
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3321,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "3debbbe66abcecfbe5df0181d3ec8c057cf241b023f6a3197bf31d88cdc4b9e1",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 182.7,
+              "timings": {
+                "totalMs": 161.3,
+                "validationMs": 0.1,
+                "requestMs": 21.7,
+                "revisionPreparationMs": 0,
+                "reviseMs": 7.4,
+                "commitMs": 0.2,
+                "previewMs": 122.5,
+                "publishMs": 9.4
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 35.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 11.2
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 5.4
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 8.1
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 36.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 38.5
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 31.2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.8
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4101,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "32259a8b93d00ca839365f9f5deb3df1decba279ef471d6635cbf2e846835a37",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 165.3,
+              "timings": {
+                "totalMs": 147.5,
+                "validationMs": 0.4,
+                "requestMs": 24.7,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 14.6,
+                "commitMs": 0.3,
+                "previewMs": 95.6,
+                "publishMs": 11.8
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.3
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 34.5
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 15.5
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 14.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.2
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 35
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 36.2
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 20.2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.2
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4881,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "guarded-publication",
+          "medianElapsedMs": 174.7,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 3,
+              "ms": 1
+            },
+            "state.encode": {
+              "count": 3,
+              "ms": 0.7
+            },
+            "native.state": {
+              "count": 3,
+              "ms": 23.8
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 14
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 3.2
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 17.5
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 21.5
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 1.2
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 1.4
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.1
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 32.8
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 34.2
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 11.1
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.7
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.6
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4881
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 174.7,
+              "timings": {
+                "totalMs": 163.7,
+                "validationMs": 0.1,
+                "requestMs": 20.4,
+                "revisionPreparationMs": 0.3,
+                "reviseMs": 11.7,
+                "commitMs": 3,
+                "previewMs": 119.8,
+                "publishMs": 8.4
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 2.1
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.7
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 26.1
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 18.5
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 25.8
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 30.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.5
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 21.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 22.7
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 12
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.5
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.4
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1761,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "976fc3bd64691f2571c16c6b03ea22d199225e97ad43c0bc502c22f331fe2e62",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 173.1,
+              "timings": {
+                "totalMs": 164.2,
+                "validationMs": 0.2,
+                "requestMs": 21.3,
+                "revisionPreparationMs": 0,
+                "reviseMs": 11,
+                "commitMs": 0.3,
+                "previewMs": 100.7,
+                "publishMs": 30.7
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 1.2
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 22.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 10.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.2
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 14.2
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 20.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 7
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.6
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 50.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 54.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2541,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "787265a84d7af4e24b00d1e4c24ac3fadca48f321ec8727a3684cb839b9c978a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 184.2,
+              "timings": {
+                "totalMs": 174.1,
+                "validationMs": 0.1,
+                "requestMs": 23.6,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 10.7,
+                "commitMs": 0.2,
+                "previewMs": 129.7,
+                "publishMs": 9.7
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.7
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 22.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 10
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 12.1
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 16.9
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 15.9
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 2.6
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.3
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 32.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 34.2
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 34.4
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.7
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3321,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "50212815f18423a1502ccc915ba7fe8ae48de851fe31b1e6e548efc43294c8be",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 204.7,
+              "timings": {
+                "totalMs": 196,
+                "validationMs": 0,
+                "requestMs": 20.2,
+                "revisionPreparationMs": 0,
+                "reviseMs": 10.6,
+                "commitMs": 0.3,
+                "previewMs": 135.1,
+                "publishMs": 29.8
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.8
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 14.4
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.5
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 23.5
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 21.5
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 74.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 75.5
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 10.4
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 2.6
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 4.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4101,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "59b93eba8e52938d81b62ffea0d97464f8a68b9f5b0239f46240883c3f236c9a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 174.2,
+              "timings": {
+                "totalMs": 166.2,
+                "validationMs": 0.1,
+                "requestMs": 27.4,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 20.2,
+                "commitMs": 0.5,
+                "previewMs": 110,
+                "publishMs": 7.9
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.5
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 25.1
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 14
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 7.6
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 17.5
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 26.1
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 25.3
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 26.6
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 10.5
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.5
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4881,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "9d0cae1802152c0b2ed37e972cf055044e064e193b52dfb314337d4d70ed4d68",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "render-copy-guarded",
+          "medianElapsedMs": 164.8,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 3,
+              "ms": 1
+            },
+            "state.encode": {
+              "count": 3,
+              "ms": 0.9
+            },
+            "native.state": {
+              "count": 3,
+              "ms": 23.4
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 16.8
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 3.9
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.5
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 9.4
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 1.6
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 0.8
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 1.4
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.6
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 41.4
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 43.4
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 11.7
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.6
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.7
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4881
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 197.9,
+              "timings": {
+                "totalMs": 186.2,
+                "validationMs": 0.1,
+                "requestMs": 34.4,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 29,
+                "commitMs": 1.9,
+                "previewMs": 103.8,
+                "publishMs": 16.8
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1.1
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 1.1
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 38.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 22.4
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 6.3
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 7.8
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.2
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 52.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 54.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.7
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.7
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1761,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "87ff25c399f1831156cf5f30cc57ed66d803cc0dd4b6e9d2a1073214fb6e76c0",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 170.8,
+              "timings": {
+                "totalMs": 161.3,
+                "validationMs": 0,
+                "requestMs": 20.1,
+                "revisionPreparationMs": 0,
+                "reviseMs": 11.4,
+                "commitMs": 0.6,
+                "previewMs": 116.9,
+                "publishMs": 12.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 2.4
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 2.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.4
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 24
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 12
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 22.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.9
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.6
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 41.4
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 43.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.6
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2541,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "f98ff0770dbd0c77ccaf4c46eb903caf624d198e5ba2de94f975aaa8d29925a2",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 139.6,
+              "timings": {
+                "totalMs": 131.2,
+                "validationMs": 0,
+                "requestMs": 19,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 5,
+                "commitMs": 0.1,
+                "previewMs": 98.1,
+                "publishMs": 8.9
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 20.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 14.5
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.9
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 5.3
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 9.4
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.5
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 37.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 39.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 21.7
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3321,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "3debbbe66abcecfbe5df0181d3ec8c057cf241b023f6a3197bf31d88cdc4b9e1",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 164.8,
+              "timings": {
+                "totalMs": 156.7,
+                "validationMs": 0,
+                "requestMs": 19,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 3.2,
+                "commitMs": 0.4,
+                "previewMs": 109.1,
+                "publishMs": 24.9
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 22.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 16.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.9
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 3.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 9.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 66.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 68.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 10.8
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4101,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "32259a8b93d00ca839365f9f5deb3df1decba279ef471d6635cbf2e846835a37",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 159.4,
+              "timings": {
+                "totalMs": 150.4,
+                "validationMs": 0,
+                "requestMs": 24,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 10.5,
+                "commitMs": 0.4,
+                "previewMs": 106,
+                "publishMs": 9.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.5
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 25.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 13.3
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 4.7
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.8
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.7
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 39.4
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 40.8
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 20.6
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.4
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4881,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "all-readback-guarded",
+          "medianElapsedMs": 101.8,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 3,
+              "ms": 0.9
+            },
+            "state.encode": {
+              "count": 3,
+              "ms": 0.6
+            },
+            "native.state": {
+              "count": 3,
+              "ms": 21.4
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 10.3
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 4.2
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.8
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 16.7
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 1.6
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 0.9
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 3.1
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.1
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 2.7
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 5.6
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 2.8
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.6
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.6
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4881
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 134.6,
+              "timings": {
+                "totalMs": 122.7,
+                "validationMs": 0.2,
+                "requestMs": 27.5,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 21.8,
+                "commitMs": 0.6,
+                "previewMs": 69.7,
+                "publishMs": 2.7
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 32.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 21.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 5.6
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 3.7
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 12.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 2.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 3.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 5.9
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.8
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1761,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "87ff25c399f1831156cf5f30cc57ed66d803cc0dd4b6e9d2a1073214fb6e76c0",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 106.2,
+              "timings": {
+                "totalMs": 98.2,
+                "validationMs": 0,
+                "requestMs": 24.6,
+                "revisionPreparationMs": 0,
+                "reviseMs": 16.3,
+                "commitMs": 0.2,
+                "previewMs": 54.9,
+                "publishMs": 2.2
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 21.2
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 2.6
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.5
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 32.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2.9
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 2.7
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 5.6
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2541,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "f98ff0770dbd0c77ccaf4c46eb903caf624d198e5ba2de94f975aaa8d29925a2",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 90.4,
+              "timings": {
+                "totalMs": 82.6,
+                "validationMs": 0.1,
+                "requestMs": 22.2,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 10.2,
+                "commitMs": 0.2,
+                "previewMs": 47.8,
+                "publishMs": 2
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 21.4
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 10.3
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.9
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 12.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 3.3
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 5.7
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.9
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3321,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "3debbbe66abcecfbe5df0181d3ec8c057cf241b023f6a3197bf31d88cdc4b9e1",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 101.8,
+              "timings": {
+                "totalMs": 93.4,
+                "validationMs": 0.1,
+                "requestMs": 19.6,
+                "revisionPreparationMs": 0,
+                "reviseMs": 12.6,
+                "commitMs": 0.2,
+                "previewMs": 58.8,
+                "publishMs": 2.1
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.5
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.6
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 11.9
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 6
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.2
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 2.9
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 2.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 4.7
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.9
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.8
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4101,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "32259a8b93d00ca839365f9f5deb3df1decba279ef471d6635cbf2e846835a37",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 87.4,
+              "timings": {
+                "totalMs": 79.3,
+                "validationMs": 0,
+                "requestMs": 20.3,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 2.9,
+                "commitMs": 0.2,
+                "previewMs": 53.5,
+                "publishMs": 2.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.7
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 21.3
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 9.3
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 4.2
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.9
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 16.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 3.2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 2.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 4.8
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 2
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4881,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "reverse-confirmation",
+      "order": ["all-readback-guarded", "all-readback", "baseline"],
+      "variants": [
+        {
+          "name": "all-readback-guarded",
+          "medianElapsedMs": 112.4,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 3,
+              "ms": 0.9
+            },
+            "state.encode": {
+              "count": 3,
+              "ms": 0.6
+            },
+            "native.state": {
+              "count": 3,
+              "ms": 23.2
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 14.7
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 2.8
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 21.3
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 7.4
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 1.2
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 10.1
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.9
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 3.7
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 13.9
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 3.1
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.7
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.5
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4882
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 164,
+              "timings": {
+                "totalMs": 154.8,
+                "validationMs": 0.1,
+                "requestMs": 31,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 23.8,
+                "commitMs": 0.5,
+                "previewMs": 96.3,
+                "publishMs": 3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 30.4
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 23.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 9.2
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 21.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 9.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 11.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.8
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 4.0
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 15.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 3.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1762,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "87ff25c399f1831156cf5f30cc57ed66d803cc0dd4b6e9d2a1073214fb6e76c0",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 132.2,
+              "timings": {
+                "totalMs": 121,
+                "validationMs": 0.1,
+                "requestMs": 19.1,
+                "revisionPreparationMs": 0,
+                "reviseMs": 13,
+                "commitMs": 0.2,
+                "previewMs": 85.1,
+                "publishMs": 3.5
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.9
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 27
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 23.3
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.8
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 13.8
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 7.4
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 13.7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 4.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 18
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 9.9
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2542,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "f98ff0770dbd0c77ccaf4c46eb903caf624d198e5ba2de94f975aaa8d29925a2",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 110.3,
+              "timings": {
+                "totalMs": 102.4,
+                "validationMs": 0.1,
+                "requestMs": 22.4,
+                "revisionPreparationMs": 0,
+                "reviseMs": 11.7,
+                "commitMs": 0.3,
+                "previewMs": 65.4,
+                "publishMs": 2.5
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.6
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.2
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 12
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 21.6
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 2.9
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 7.6
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.9
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.3
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 11.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.1
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3322,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "3debbbe66abcecfbe5df0181d3ec8c057cf241b023f6a3197bf31d88cdc4b9e1",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 111.9,
+              "timings": {
+                "totalMs": 101.5,
+                "validationMs": 0,
+                "requestMs": 23.4,
+                "revisionPreparationMs": 0,
+                "reviseMs": 7.2,
+                "commitMs": 0.2,
+                "previewMs": 67.4,
+                "publishMs": 3.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 1.1
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.2
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 14.7
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.9
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 11.2
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 2.1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 7
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.2
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.7
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 10.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 6.6
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4102,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "32259a8b93d00ca839365f9f5deb3df1decba279ef471d6635cbf2e846835a37",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 112.4,
+              "timings": {
+                "totalMs": 103.6,
+                "validationMs": 0.1,
+                "requestMs": 18.9,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 8.7,
+                "commitMs": 0.2,
+                "previewMs": 73,
+                "publishMs": 2.6
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 3,
+                  "ms": 0.8
+                },
+                "state.encode": {
+                  "count": 3,
+                  "ms": 0.5
+                },
+                "native.state": {
+                  "count": 3,
+                  "ms": 23.0
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 12.9
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 22.6
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 7.5
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.4
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 10.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.3
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 13.9
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.6
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4882,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "all-readback",
+          "medianElapsedMs": 132,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 4,
+              "ms": 1.5
+            },
+            "state.encode": {
+              "count": 4,
+              "ms": 1
+            },
+            "native.state": {
+              "count": 4,
+              "ms": 30.4
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 16.8
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 3.8
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 0.7
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 16
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 7
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.3
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 1
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 9
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 1.2
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 3.7
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 13.4
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 2.7
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.7
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.5
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4882
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 147.9,
+              "timings": {
+                "totalMs": 128.5,
+                "validationMs": 0.1,
+                "requestMs": 29.8,
+                "revisionPreparationMs": 3.2,
+                "reviseMs": 21.5,
+                "commitMs": 0.6,
+                "previewMs": 69.8,
+                "publishMs": 3.5
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.0
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 38.5
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 17.4
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.1
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.1
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 23.4
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 2.4
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 4.0
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.6
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 6.9
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.7
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.9
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1762,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "87ff25c399f1831156cf5f30cc57ed66d803cc0dd4b6e9d2a1073214fb6e76c0",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 162.9,
+              "timings": {
+                "totalMs": 145.3,
+                "validationMs": 0,
+                "requestMs": 26,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 21.9,
+                "commitMs": 0.4,
+                "previewMs": 91.3,
+                "publishMs": 5.6
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.5
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 33.2
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 21.6
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 6.1
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 4.9
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 18.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 7
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 1.1
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 12.5
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.5
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 6.3
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 19.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 3.9
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2542,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "f98ff0770dbd0c77ccaf4c46eb903caf624d198e5ba2de94f975aaa8d29925a2",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 132,
+              "timings": {
+                "totalMs": 119,
+                "validationMs": 0.1,
+                "requestMs": 25.6,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 13.9,
+                "commitMs": 0.3,
+                "previewMs": 76.3,
+                "publishMs": 2.7
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.3
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 27.6
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 16.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 2.3
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 14.5
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 7.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.9
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 9.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 3.6
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.7
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 16.1
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.2
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3322,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "3debbbe66abcecfbe5df0181d3ec8c057cf241b023f6a3197bf31d88cdc4b9e1",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 127.4,
+              "timings": {
+                "totalMs": 113.1,
+                "validationMs": 0.1,
+                "requestMs": 22.6,
+                "revisionPreparationMs": 0,
+                "reviseMs": 12.7,
+                "commitMs": 6.1,
+                "previewMs": 68.6,
+                "publishMs": 3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.0
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.0
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 30.1
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 14.1
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.8
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.4
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 11.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 7.4
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.6
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 9
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 1.2
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 13.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 2.3
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.5
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1.5
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4102,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "32259a8b93d00ca839365f9f5deb3df1decba279ef471d6635cbf2e846835a37",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 117.2,
+              "timings": {
+                "totalMs": 100.9,
+                "validationMs": 0.1,
+                "requestMs": 26,
+                "revisionPreparationMs": 0,
+                "reviseMs": 11.7,
+                "commitMs": 0.2,
+                "previewMs": 60,
+                "publishMs": 2.9
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.6
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.8
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 30.4
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 12.1
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 4.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 16
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 3.8
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.2
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 3.4
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 6.5
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 3.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.5
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 1
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4882,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        },
+        {
+          "name": "baseline",
+          "medianElapsedMs": 190.2,
+          "medianStages": {
+            "state.snapshot": {
+              "count": 4,
+              "ms": 1.3
+            },
+            "state.encode": {
+              "count": 4,
+              "ms": 0.9
+            },
+            "native.state": {
+              "count": 4,
+              "ms": 30.9
+            },
+            "pdf.source": {
+              "count": 1,
+              "ms": 16.8
+            },
+            "pdf.open": {
+              "count": 1,
+              "ms": 3.4
+            },
+            "pdf.getPage": {
+              "count": 1,
+              "ms": 1.5
+            },
+            "pdf.context": {
+              "count": 1,
+              "ms": 0.1
+            },
+            "pdf.renderSubmit": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.render": {
+              "count": 1,
+              "ms": 19.3
+            },
+            "pdf.readback": {
+              "count": 1,
+              "ms": 26.3
+            },
+            "pdf.cleanup": {
+              "count": 1,
+              "ms": 0.2
+            },
+            "pdf.previewCopy": {
+              "count": 1,
+              "ms": 1.2
+            },
+            "image.putPixels": {
+              "count": 4,
+              "ms": 1.4
+            },
+            "pdf.downsampleDraw": {
+              "count": 2,
+              "ms": 0.1
+            },
+            "pdf.downsampleRead": {
+              "count": 2,
+              "ms": 29.1
+            },
+            "pdf.downsample": {
+              "count": 2,
+              "ms": 30.4
+            },
+            "thumbnail.build": {
+              "count": 2,
+              "ms": 13.9
+            },
+            "native.preview": {
+              "count": 1,
+              "ms": 0.7
+            },
+            "native.thumbnail": {
+              "count": 2,
+              "ms": 0.7
+            }
+          },
+          "readback": {
+            "pages": 1,
+            "text": "Performance page 1 revision 5  Untouched document content 1",
+            "bytes": 4882
+          },
+          "browserErrors": [],
+          "edits": [
+            {
+              "iteration": 1,
+              "elapsedMs": 226.6,
+              "timings": {
+                "totalMs": 207.8,
+                "validationMs": 0,
+                "requestMs": 32,
+                "revisionPreparationMs": 0.2,
+                "reviseMs": 11.3,
+                "commitMs": 0.5,
+                "previewMs": 154.5,
+                "publishMs": 9.3
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.3
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.9
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 37.4
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 19.1
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 3.4
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 6.7
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 19.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 37.1
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 28.2
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 29.3
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 37.1
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.6
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 7.2
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.4
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 1762,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "976fc3bd64691f2571c16c6b03ea22d199225e97ad43c0bc502c22f331fe2e62",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 2,
+              "elapsedMs": 164,
+              "timings": {
+                "totalMs": 148.6,
+                "validationMs": 0,
+                "requestMs": 24.9,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 11.9,
+                "commitMs": 0.3,
+                "previewMs": 102.3,
+                "publishMs": 9.1
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 30.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 16.7
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.8
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 1.5
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 17.3
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 28.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 17.4
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 18.6
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 13.9
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 20.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 2542,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "787265a84d7af4e24b00d1e4c24ac3fadca48f321ec8727a3684cb839b9c978a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 3,
+              "elapsedMs": 190.2,
+              "timings": {
+                "totalMs": 176.4,
+                "validationMs": 0,
+                "requestMs": 26.1,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 12.1,
+                "commitMs": 0.3,
+                "previewMs": 124.7,
+                "publishMs": 13.1
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.9
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 31.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 20.6
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 1.7
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.8
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 25.2
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 16.2
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.2
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 3.0
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.3
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 38.8
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 41.9
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 12
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.7
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.1
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 3322,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "50212815f18423a1502ccc915ba7fe8ae48de851fe31b1e6e548efc43294c8be",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 4,
+              "elapsedMs": 188.7,
+              "timings": {
+                "totalMs": 176.1,
+                "validationMs": 0.2,
+                "requestMs": 18.5,
+                "revisionPreparationMs": 0,
+                "reviseMs": 3.4,
+                "commitMs": 0.2,
+                "previewMs": 143,
+                "publishMs": 10.8
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 0.7
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 26.7
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 16.8
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 6.1
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 2.6
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 28.7
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 26.3
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.5
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 29.1
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 30.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 24.3
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 0.6
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 2.9
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.2
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4102,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "59b93eba8e52938d81b62ffea0d97464f8a68b9f5b0239f46240883c3f236c9a",
+                "blue": [51, 102, 178, 255]
+              }
+            },
+            {
+              "iteration": 5,
+              "elapsedMs": 192.1,
+              "timings": {
+                "totalMs": 175.9,
+                "validationMs": 0,
+                "requestMs": 23.6,
+                "revisionPreparationMs": 0.1,
+                "reviseMs": 10.8,
+                "commitMs": 0.2,
+                "previewMs": 109.2,
+                "publishMs": 32
+              },
+              "totals": {
+                "state.snapshot": {
+                  "count": 4,
+                  "ms": 1.2
+                },
+                "state.encode": {
+                  "count": 4,
+                  "ms": 1.1
+                },
+                "native.state": {
+                  "count": 4,
+                  "ms": 29.9
+                },
+                "pdf.source": {
+                  "count": 1,
+                  "ms": 13.4
+                },
+                "pdf.open": {
+                  "count": 1,
+                  "ms": 7.7
+                },
+                "pdf.getPage": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.context": {
+                  "count": 1,
+                  "ms": 0.1
+                },
+                "pdf.renderSubmit": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "pdf.render": {
+                  "count": 1,
+                  "ms": 17.1
+                },
+                "pdf.readback": {
+                  "count": 1,
+                  "ms": 23
+                },
+                "pdf.cleanup": {
+                  "count": 1,
+                  "ms": 0.3
+                },
+                "pdf.previewCopy": {
+                  "count": 1,
+                  "ms": 1.1
+                },
+                "image.putPixels": {
+                  "count": 4,
+                  "ms": 1.4
+                },
+                "pdf.downsampleDraw": {
+                  "count": 2,
+                  "ms": 0.1
+                },
+                "pdf.downsampleRead": {
+                  "count": 2,
+                  "ms": 51.9
+                },
+                "pdf.downsample": {
+                  "count": 2,
+                  "ms": 53.4
+                },
+                "thumbnail.build": {
+                  "count": 2,
+                  "ms": 11.0
+                },
+                "native.preview": {
+                  "count": 1,
+                  "ms": 0.7
+                },
+                "native.thumbnail": {
+                  "count": 2,
+                  "ms": 1
+                }
+              },
+              "afterTotals": {
+                "image.putPixels": {
+                  "count": 1,
+                  "ms": 0.2
+                },
+                "thumbnail.build": {
+                  "count": 1,
+                  "ms": 3.3
+                },
+                "native.thumbnail": {
+                  "count": 1,
+                  "ms": 0.3
+                }
+              },
+              "active": {
+                "width": 692,
+                "height": 896,
+                "cssMaxSide": 679,
+                "dpr": 1
+              },
+              "sourceBytes": 4882,
+              "preview": {
+                "width": 692,
+                "height": 896,
+                "sha256": "9d0cae1802152c0b2ed37e972cf055044e064e193b52dfb314337d4d70ed4d68",
+                "blue": [51, 102, 178, 255]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "baseline": {
+      "samples": 10,
+      "medianElapsedMs": 189.45,
+      "minimumElapsedMs": 164,
+      "maximumElapsedMs": 226.6,
+      "medianApplyStagesMs": {
+        "totalMs": 176.0,
+        "validationMs": 0.05,
+        "requestMs": 25.5,
+        "revisionPreparationMs": 0.1,
+        "reviseMs": 12.0,
+        "commitMs": 0.35,
+        "previewMs": 120.05,
+        "publishMs": 10.15
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 4.0,
+          "ms": 1.25
+        },
+        "state.encode": {
+          "count": 4.0,
+          "ms": 0.95
+        },
+        "native.state": {
+          "count": 4.0,
+          "ms": 30.4
+        },
+        "pdf.source": {
+          "count": 1.0,
+          "ms": 16.9
+        },
+        "pdf.open": {
+          "count": 1.0,
+          "ms": 2.9
+        },
+        "pdf.getPage": {
+          "count": 1.0,
+          "ms": 0.9
+        },
+        "pdf.context": {
+          "count": 1.0,
+          "ms": 0.1
+        },
+        "pdf.renderSubmit": {
+          "count": 1.0,
+          "ms": 0.2
+        },
+        "pdf.render": {
+          "count": 1.0,
+          "ms": 17.7
+        },
+        "pdf.readback": {
+          "count": 1.0,
+          "ms": 27.7
+        },
+        "pdf.cleanup": {
+          "count": 1.0,
+          "ms": 0.2
+        },
+        "pdf.previewCopy": {
+          "count": 1.0,
+          "ms": 1.35
+        },
+        "image.putPixels": {
+          "count": 4.0,
+          "ms": 1.4
+        },
+        "pdf.downsampleDraw": {
+          "count": 2.0,
+          "ms": 0.1
+        },
+        "pdf.downsampleRead": {
+          "count": 2.0,
+          "ms": 28.75
+        },
+        "pdf.downsample": {
+          "count": 2.0,
+          "ms": 29.95
+        },
+        "thumbnail.build": {
+          "count": 2.0,
+          "ms": 13.25
+        },
+        "native.preview": {
+          "count": 1.0,
+          "ms": 0.7
+        },
+        "native.thumbnail": {
+          "count": 2.0,
+          "ms": 0.7
+        }
+      }
+    },
+    "render-copy-readback": {
+      "samples": 5,
+      "medianElapsedMs": 178.7,
+      "minimumElapsedMs": 165.3,
+      "maximumElapsedMs": 186.1,
+      "medianApplyStagesMs": {
+        "totalMs": 161.3,
+        "validationMs": 0.1,
+        "requestMs": 24.7,
+        "revisionPreparationMs": 0.1,
+        "reviseMs": 13.3,
+        "commitMs": 0.3,
+        "previewMs": 113.1,
+        "publishMs": 11.8
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 4,
+          "ms": 1.4
+        },
+        "state.encode": {
+          "count": 4,
+          "ms": 1.2
+        },
+        "native.state": {
+          "count": 4,
+          "ms": 34.5
+        },
+        "pdf.source": {
+          "count": 1,
+          "ms": 12.3
+        },
+        "pdf.open": {
+          "count": 1,
+          "ms": 3.5
+        },
+        "pdf.getPage": {
+          "count": 1,
+          "ms": 0.5
+        },
+        "pdf.context": {
+          "count": 1,
+          "ms": 0.1
+        },
+        "pdf.renderSubmit": {
+          "count": 1,
+          "ms": 0.2
+        },
+        "pdf.render": {
+          "count": 1,
+          "ms": 17.8
+        },
+        "pdf.readback": {
+          "count": 1,
+          "ms": 8.1
+        },
+        "pdf.cleanup": {
+          "count": 1,
+          "ms": 0.3
+        },
+        "pdf.previewCopy": {
+          "count": 1,
+          "ms": 1.1
+        },
+        "image.putPixels": {
+          "count": 4,
+          "ms": 1.6
+        },
+        "pdf.downsampleDraw": {
+          "count": 2,
+          "ms": 1.1
+        },
+        "pdf.downsampleRead": {
+          "count": 2,
+          "ms": 36.2
+        },
+        "pdf.downsample": {
+          "count": 2,
+          "ms": 38.5
+        },
+        "thumbnail.build": {
+          "count": 2,
+          "ms": 12.5
+        },
+        "native.preview": {
+          "count": 1,
+          "ms": 0.6
+        },
+        "native.thumbnail": {
+          "count": 2,
+          "ms": 0.8
+        }
+      }
+    },
+    "guarded-publication": {
+      "samples": 5,
+      "medianElapsedMs": 174.7,
+      "minimumElapsedMs": 173.1,
+      "maximumElapsedMs": 204.7,
+      "medianApplyStagesMs": {
+        "totalMs": 166.2,
+        "validationMs": 0.1,
+        "requestMs": 21.3,
+        "revisionPreparationMs": 0.1,
+        "reviseMs": 11,
+        "commitMs": 0.3,
+        "previewMs": 119.8,
+        "publishMs": 9.7
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 3,
+          "ms": 1
+        },
+        "state.encode": {
+          "count": 3,
+          "ms": 0.7
+        },
+        "native.state": {
+          "count": 3,
+          "ms": 23.8
+        },
+        "pdf.source": {
+          "count": 1,
+          "ms": 14
+        },
+        "pdf.open": {
+          "count": 1,
+          "ms": 3.2
+        },
+        "pdf.getPage": {
+          "count": 1,
+          "ms": 0.3
+        },
+        "pdf.context": {
+          "count": 1,
+          "ms": 0.1
+        },
+        "pdf.renderSubmit": {
+          "count": 1,
+          "ms": 0.2
+        },
+        "pdf.render": {
+          "count": 1,
+          "ms": 17.5
+        },
+        "pdf.readback": {
+          "count": 1,
+          "ms": 21.5
+        },
+        "pdf.cleanup": {
+          "count": 1,
+          "ms": 0.2
+        },
+        "pdf.previewCopy": {
+          "count": 1,
+          "ms": 1.2
+        },
+        "image.putPixels": {
+          "count": 4,
+          "ms": 1.4
+        },
+        "pdf.downsampleDraw": {
+          "count": 2,
+          "ms": 0.1
+        },
+        "pdf.downsampleRead": {
+          "count": 2,
+          "ms": 32.8
+        },
+        "pdf.downsample": {
+          "count": 2,
+          "ms": 34.2
+        },
+        "thumbnail.build": {
+          "count": 2,
+          "ms": 11.1
+        },
+        "native.preview": {
+          "count": 1,
+          "ms": 0.7
+        },
+        "native.thumbnail": {
+          "count": 2,
+          "ms": 0.6
+        }
+      }
+    },
+    "render-copy-guarded": {
+      "samples": 5,
+      "medianElapsedMs": 164.8,
+      "minimumElapsedMs": 139.6,
+      "maximumElapsedMs": 197.9,
+      "medianApplyStagesMs": {
+        "totalMs": 156.7,
+        "validationMs": 0,
+        "requestMs": 20.1,
+        "revisionPreparationMs": 0.1,
+        "reviseMs": 10.5,
+        "commitMs": 0.4,
+        "previewMs": 106,
+        "publishMs": 12.3
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 3,
+          "ms": 1
+        },
+        "state.encode": {
+          "count": 3,
+          "ms": 0.9
+        },
+        "native.state": {
+          "count": 3,
+          "ms": 23.4
+        },
+        "pdf.source": {
+          "count": 1,
+          "ms": 16.8
+        },
+        "pdf.open": {
+          "count": 1,
+          "ms": 3.9
+        },
+        "pdf.getPage": {
+          "count": 1,
+          "ms": 0.5
+        },
+        "pdf.context": {
+          "count": 1,
+          "ms": 0.3
+        },
+        "pdf.renderSubmit": {
+          "count": 1,
+          "ms": 0.3
+        },
+        "pdf.render": {
+          "count": 1,
+          "ms": 9.4
+        },
+        "pdf.readback": {
+          "count": 1,
+          "ms": 1.6
+        },
+        "pdf.cleanup": {
+          "count": 1,
+          "ms": 0.2
+        },
+        "pdf.previewCopy": {
+          "count": 1,
+          "ms": 0.8
+        },
+        "image.putPixels": {
+          "count": 4,
+          "ms": 1.4
+        },
+        "pdf.downsampleDraw": {
+          "count": 2,
+          "ms": 0.6
+        },
+        "pdf.downsampleRead": {
+          "count": 2,
+          "ms": 41.4
+        },
+        "pdf.downsample": {
+          "count": 2,
+          "ms": 43.4
+        },
+        "thumbnail.build": {
+          "count": 2,
+          "ms": 11.7
+        },
+        "native.preview": {
+          "count": 1,
+          "ms": 0.6
+        },
+        "native.thumbnail": {
+          "count": 2,
+          "ms": 0.7
+        }
+      }
+    },
+    "all-readback-guarded": {
+      "samples": 10,
+      "medianElapsedMs": 111.1,
+      "minimumElapsedMs": 87.4,
+      "maximumElapsedMs": 164,
+      "medianApplyStagesMs": {
+        "totalMs": 101.95,
+        "validationMs": 0.1,
+        "requestMs": 22.3,
+        "revisionPreparationMs": 0.05,
+        "reviseMs": 12.15,
+        "commitMs": 0.2,
+        "previewMs": 66.4,
+        "publishMs": 2.55
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 3.0,
+          "ms": 0.9
+        },
+        "state.encode": {
+          "count": 3.0,
+          "ms": 0.6
+        },
+        "native.state": {
+          "count": 3.0,
+          "ms": 23.2
+        },
+        "pdf.source": {
+          "count": 1.0,
+          "ms": 12.45
+        },
+        "pdf.open": {
+          "count": 1.0,
+          "ms": 2.85
+        },
+        "pdf.getPage": {
+          "count": 1.0,
+          "ms": 0.45
+        },
+        "pdf.context": {
+          "count": 1.0,
+          "ms": 0.1
+        },
+        "pdf.renderSubmit": {
+          "count": 1.0,
+          "ms": 0.2
+        },
+        "pdf.render": {
+          "count": 1.0,
+          "ms": 17.45
+        },
+        "pdf.readback": {
+          "count": 1.0,
+          "ms": 1.95
+        },
+        "pdf.cleanup": {
+          "count": 1.0,
+          "ms": 0.3
+        },
+        "pdf.previewCopy": {
+          "count": 1.0,
+          "ms": 1.0
+        },
+        "image.putPixels": {
+          "count": 4.0,
+          "ms": 5.15
+        },
+        "pdf.downsampleDraw": {
+          "count": 2.0,
+          "ms": 0.3
+        },
+        "pdf.downsampleRead": {
+          "count": 2.0,
+          "ms": 3.25
+        },
+        "pdf.downsample": {
+          "count": 2.0,
+          "ms": 8.15
+        },
+        "thumbnail.build": {
+          "count": 2.0,
+          "ms": 2.85
+        },
+        "native.preview": {
+          "count": 1.0,
+          "ms": 0.65
+        },
+        "native.thumbnail": {
+          "count": 2.0,
+          "ms": 0.55
+        }
+      }
+    },
+    "all-readback": {
+      "samples": 5,
+      "medianElapsedMs": 132,
+      "minimumElapsedMs": 117.2,
+      "maximumElapsedMs": 162.9,
+      "medianApplyStagesMs": {
+        "totalMs": 119,
+        "validationMs": 0.1,
+        "requestMs": 26,
+        "revisionPreparationMs": 0.1,
+        "reviseMs": 13.9,
+        "commitMs": 0.4,
+        "previewMs": 69.8,
+        "publishMs": 3
+      },
+      "medianMeasuredStages": {
+        "state.snapshot": {
+          "count": 4,
+          "ms": 1.5
+        },
+        "state.encode": {
+          "count": 4,
+          "ms": 1
+        },
+        "native.state": {
+          "count": 4,
+          "ms": 30.4
+        },
+        "pdf.source": {
+          "count": 1,
+          "ms": 16.8
+        },
+        "pdf.open": {
+          "count": 1,
+          "ms": 3.8
+        },
+        "pdf.getPage": {
+          "count": 1,
+          "ms": 0.7
+        },
+        "pdf.context": {
+          "count": 1,
+          "ms": 0.1
+        },
+        "pdf.renderSubmit": {
+          "count": 1,
+          "ms": 0.2
+        },
+        "pdf.render": {
+          "count": 1,
+          "ms": 16
+        },
+        "pdf.readback": {
+          "count": 1,
+          "ms": 7
+        },
+        "pdf.cleanup": {
+          "count": 1,
+          "ms": 0.3
+        },
+        "pdf.previewCopy": {
+          "count": 1,
+          "ms": 1
+        },
+        "image.putPixels": {
+          "count": 4,
+          "ms": 9
+        },
+        "pdf.downsampleDraw": {
+          "count": 2,
+          "ms": 1.2
+        },
+        "pdf.downsampleRead": {
+          "count": 2,
+          "ms": 3.7
+        },
+        "pdf.downsample": {
+          "count": 2,
+          "ms": 13.4
+        },
+        "thumbnail.build": {
+          "count": 2,
+          "ms": 2.7
+        },
+        "native.preview": {
+          "count": 1,
+          "ms": 0.7
+        },
+        "native.thumbnail": {
+          "count": 2,
+          "ms": 0.5
+        }
+      }
+    }
+  },
+  "conclusion": {
+    "recommendedChanges": [
+      "Use willReadFrequently:true on the first renderSourcePage Canvas2D context acquisition and reuse that context for rendering/readback.",
+      "Keep imageDataCanvas CPU-friendly on its first context acquisition; the source image participates in immediate readback paths.",
+      "Use willReadFrequently:true on copiedPreview downsample and thumbnail target contexts.",
+      "Skip only the terminal PdfEditingWorkspace.apply publication when studio.busy is true, relying on run.finally publication; direct non-busy callers continue to publish."
+    ],
+    "medianPublicLatencyMs": {
+      "baseline": 189.45,
+      "candidate": 111.1,
+      "saved": 78.35,
+      "percentReduction": 41.356558,
+      "speedup": 1.705221
+    },
+    "causalEvidence": "Destination-only context hints leave the CPU-to-GPU-to-CPU source round trip. Making source and destination contexts suitable for immediate CPU readback removes the dominant bitmap overhead. The publication guard removes one complete native state update (four to three per edit).",
+    "preservedSemantics": [
+      "Default PDF.js display intent and annotation mode.",
+      "Requested raster dimensions and completed-preview API timing.",
+      "Original editable text, untouched text, geometry and solid blue fill.",
+      "Public PDF readback through independent PDF.js and PDF-lib readers."
+    ],
+    "remainingCosts": "PDF.js display scheduling, source reopening for a new immutable PDF revision, persistence, three required native state updates, and thumbnail work still have measurable costs. No native pixel-upload refactor is indicated: the active native preview bridge is approximately 0.6\u20130.8 ms in these measurements."
+  },
+  "visualValidation": {
+    "dimensions": {
+      "width": 692,
+      "height": 896
+    },
+    "baselineSha256": "9d0cae1802152c0b2ed37e972cf055044e064e193b52dfb314337d4d70ed4d68",
+    "candidateSha256": "a8c9c664d793647026ef90495b9e3afa91e03c61e9f18746470e421fa1c15559",
+    "changedBytes": 1304,
+    "totalBytes": 2480128,
+    "changedPixels": 453,
+    "totalPixels": 620032,
+    "maxChannelDelta": 27,
+    "meanAbsoluteChannelDelta": 0.004095,
+    "scope": {
+      "textEdges": {
+        "changedPixels": 1,
+        "maxChannelDelta": 1
+      },
+      "rectangleEdges": {
+        "changedPixels": 452,
+        "maxChannelDelta": 27
+      }
+    },
+    "interpretation": "The CPU-friendly Canvas2D backend is not bit-identical to the default backend. Differences are 452 antialiased rectangle-boundary pixels and one text-edge pixel differing by 1. Solid fills and geometry are unchanged. The maximum channel difference of 27 occurs at the rectangle boundary, not glyphs.",
+    "checks": "Each timed edit verified the delivered 692x896 active raster, expected blue fill RGBA, and revised editable text. Each variant independently reparsed the final checkpoint PDF with PDF-lib and PDF.js and verified both text lines and page count. Actual native application screenshots were captured outside timing."
+  },
+  "passed": true
+}

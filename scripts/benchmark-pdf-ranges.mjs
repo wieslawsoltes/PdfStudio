@@ -20,6 +20,7 @@ const options = Object.fromEntries(
 const prefix = 'PDF_RANGE_RESULT=';
 const sourceFiles = [
   'pdf.js',
+  'images.js',
   'pdf-range-source.js',
   'pdf-annotation-render.js',
   'pdf-annotations.js',

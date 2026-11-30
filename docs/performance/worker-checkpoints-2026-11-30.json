@@ -1,0 +1,1822 @@
+{
+  "generatedAt": "2026-11-30T15:11:04.583Z",
+  "node": "v24.22.3",
+  "baselineRef": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+  "configuration": {
+    "baselineCached": true,
+    "incremental": true
+  },
+  "fontSha256": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e",
+  "artifacts": {
+    "baseline": {
+      "engineDirectory": "/workspace/scratch/94cf7a800de1/pdf-remaining-costs-baseline/dist/engine",
+      "sourceTree": {
+        "commit": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+        "webTree": "ca0b601e236700b6adf6bad4a337914c77c1b1cd"
+      },
+      "wasmSha256": "2e5088541de9aff5c792c900dc94c4de10d29acdb1cbad7ab93c50a9dda9bc55",
+      "workerSourceSha256": "bddd81999344c74c3ad897027b1bce94a4e441d648c206e81fc4d7344ff173a1",
+      "sessionCacheSha256": "b2f389268747442e601c836c69c37a13f3e996aa87644cdd811e0067650788d7",
+      "byteSnapshotSha256": null,
+      "buildInfo": {
+        "application": "Pdf Studio",
+        "version": "0.1.0",
+        "source": "https://github.com/wieslawsoltes/PdfStudio",
+        "commit": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+        "ferroUI": "af5c50180f3faf36da92274501b02ceba2550183",
+        "builtAt": "2026-11-30T12:19:38.049Z"
+      }
+    },
+    "cached": {
+      "engineDirectory": "/workspace/scratch/53b930d0e274/PdfStudio/dist/engine",
+      "sourceTree": {
+        "workingDirectory": "/workspace/scratch/53b930d0e274/PdfStudio/web"
+      },
+      "wasmSha256": "a45a9b9d66f2bab48071120712f38da517fae0418b624e764de1ea9fda066f9a",
+      "workerSourceSha256": "99a17578de0c69b4f93a7712a90109146884efcd101c94fa45f6166d7a276017",
+      "sessionCacheSha256": "af886421795688d5f2358065102f3c316988930572862a133181241c5cdba101",
+      "byteSnapshotSha256": "1c25fd61d46d08f63827f0386d2450da8b744cb1e01becd5ca71091b6081290f",
+      "buildInfo": {
+        "application": "Pdf Studio",
+        "version": "0.1.0",
+        "source": "https://github.com/wieslawsoltes/PdfStudio",
+        "commit": "25279439ebf05e4949c67a8e3227ca2c7a62ec4a",
+        "ferroUI": "af5c50180f3faf36da92274501b02ceba2550183",
+        "builtAt": "2026-11-30T15:11:03.877Z"
+      }
+    }
+  },
+  "scope": "Actual Wasm + worker native text editing and inspection. Excludes browser rasterization, UI rendering, source loading, incoming browser IPC and IndexedDB persistence. Delta reconstruction and independent PDF.js readback occur outside edit timings.",
+  "requestPayloadSemantics": "Byte counts describe PDF/font payloads submitted to each worker operation, not measured browser IPC traffic. Third-party packages are shared by the harness; all baseline relative web modules come from the exact baseline Git tree.",
+  "fixture": "612x792 PDF pages: shared Helvetica resource, 17 text runs and one vector rectangle per page. Edit middle page; all modes receive identical bytes.",
+  "results": [
+    {
+      "mode": "baseline",
+      "sessionMode": "cached",
+      "checkpointFormat": "full",
+      "fontConfigurationReuse": false,
+      "pages": 1,
+      "editedPage": 0,
+      "inputBytes": 1361,
+      "outputBytes": 4977,
+      "iterations": 7,
+      "initialMs": 32.634369000000106,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 9.884006,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 5.123383999999987,
+          "requiredCMaps": 0.5194570000001022,
+          "inspect": 2.016666999999984,
+          "fonts": 0.9763799999999492,
+          "textRuns": 3.7511709999999994,
+          "images": 0.22893199999998615,
+          "objects": 7.84722899999997
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0.1009719999999561,
+          "inspect": 0.3136970000001611,
+          "fonts": 0.33596300000010615,
+          "textRuns": 3.6425890000001573,
+          "images": 0.07912899999996625,
+          "objects": 5.896421000000146,
+          "apply": 8.252534999999625,
+          "saveCheckpoint": 1.764030000000048
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 15.238916999999901,
+        "inspectionMs": 25.399471000000176,
+        "checkpointMs": 1.820784999999887,
+        "entries": 1,
+        "sourceBytes": 764697,
+        "inspectionBytes": 50484,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 1361,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 5318040
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 759720
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 34836,
+        "documentBytes": 34836,
+        "kinds": {
+          "append": 0,
+          "replace": 7,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "replace",
+            "baseLength": 1361,
+            "payloadBytes": 4974,
+            "documentBytes": 4974
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4974,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4977,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4977,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4977,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4977,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          },
+          {
+            "kind": "replace",
+            "baseLength": 4977,
+            "payloadBytes": 4977,
+            "documentBytes": 4977
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.1200410000001284,
+      "edit": {
+        "samplesMs": [
+          9.949032999999986,
+          4.568685000000073,
+          3.877469999999903,
+          3.4891489999999976,
+          4.131601000000046,
+          2.9952210000001287,
+          2.8854260000000522
+        ],
+        "firstMs": 9.949032999999986,
+        "medianMs": 3.877469999999903,
+        "p95Ms": 9.949032999999986,
+        "steadyMedianMs": 3.6833094999999503
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0006809999999859428,
+          0.0007610000000113359,
+          0.0006809999999859428,
+          0.0007310000000870787,
+          0.0005499999999756255,
+          0.0004099999998743442,
+          0.0006909999999606953
+        ],
+        "firstMs": 0.0006809999999859428,
+        "medianMs": 0.0006809999999859428,
+        "p95Ms": 0.0007610000000113359,
+        "steadyMedianMs": 0.0006859999999733191
+      },
+      "total": {
+        "samplesMs": [
+          9.949713999999972,
+          4.5694460000000845,
+          3.878150999999889,
+          3.4898800000000847,
+          4.132151000000022,
+          2.995631000000003,
+          2.886117000000013
+        ],
+        "firstMs": 9.949713999999972,
+        "medianMs": 3.878150999999889,
+        "p95Ms": 9.949713999999972,
+        "steadyMedianMs": 3.684015499999987
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 190.41546299999982
+    },
+    {
+      "mode": "cached",
+      "sessionMode": "cached",
+      "checkpointFormat": "delta-v1",
+      "fontConfigurationReuse": true,
+      "pages": 1,
+      "editedPage": 0,
+      "inputBytes": 1361,
+      "outputBytes": 31369,
+      "iterations": 7,
+      "initialMs": 33.618201,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 7.315312999999833,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 8.474767999999813,
+          "requiredCMaps": 0.5479900000000271,
+          "inspect": 2.986758000000009,
+          "fonts": 1.170170999999982,
+          "textRuns": 3.8639600000001337,
+          "images": 0.34268299999985175,
+          "objects": 6.704078999999865
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpointDelta": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 0.3809499999995296,
+          "fonts": 0.46125899999992725,
+          "textRuns": 3.997969000000012,
+          "images": 0.07711600000016006,
+          "objects": 6.919590999999855,
+          "apply": 7.354971999999634,
+          "saveCheckpointDelta": 1.4613260000000992
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 1,
+        "fontRegistrations": 1,
+        "openMs": 15.965103,
+        "inspectionMs": 27.322012000000313,
+        "checkpointMs": 2.2119080000004487,
+        "checkpointPayloadBytes": 30008,
+        "checkpointDocumentBytes": 129539,
+        "incrementalCheckpoints": 7,
+        "replacementCheckpoints": 0,
+        "unchangedCheckpoints": 0,
+        "sourceMaterializations": 0,
+        "sourceMaterializedBytes": 0,
+        "fontPayloadHits": 7,
+        "fontPayloadMisses": 0,
+        "entries": 1,
+        "sourceBytes": 791089,
+        "sourceSegments": 8,
+        "inspectionBytes": 50486,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 1361,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 30008,
+        "documentBytes": 129539,
+        "kinds": {
+          "append": 7,
+          "replace": 0,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "append",
+            "baseLength": 1361,
+            "payloadBytes": 4283,
+            "documentBytes": 5644
+          },
+          {
+            "kind": "append",
+            "baseLength": 5644,
+            "payloadBytes": 4286,
+            "documentBytes": 9930
+          },
+          {
+            "kind": "append",
+            "baseLength": 9930,
+            "payloadBytes": 4287,
+            "documentBytes": 14217
+          },
+          {
+            "kind": "append",
+            "baseLength": 14217,
+            "payloadBytes": 4288,
+            "documentBytes": 18505
+          },
+          {
+            "kind": "append",
+            "baseLength": 18505,
+            "payloadBytes": 4288,
+            "documentBytes": 22793
+          },
+          {
+            "kind": "append",
+            "baseLength": 22793,
+            "payloadBytes": 4288,
+            "documentBytes": 27081
+          },
+          {
+            "kind": "append",
+            "baseLength": 27081,
+            "payloadBytes": 4288,
+            "documentBytes": 31369
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.10587899999995898,
+      "edit": {
+        "samplesMs": [
+          8.059305999999879,
+          3.2792360000000826,
+          2.955881999999974,
+          3.6835009999999784,
+          2.7835439999998925,
+          2.6513660000000527,
+          2.5381569999999556
+        ],
+        "firstMs": 8.059305999999879,
+        "medianMs": 2.955881999999974,
+        "p95Ms": 8.059305999999879,
+        "steadyMedianMs": 2.8697129999999333
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0009720000000470463,
+          0.0007109999999102001,
+          0.0008609999999862339,
+          0.0007410000000618311,
+          0.0006109999999353022,
+          0.0007120000000213622,
+          0.0005510000000867876
+        ],
+        "firstMs": 0.0009720000000470463,
+        "medianMs": 0.0007120000000213622,
+        "p95Ms": 0.0009720000000470463,
+        "steadyMedianMs": 0.0007114999999657812
+      },
+      "total": {
+        "samplesMs": [
+          8.060277999999926,
+          3.279946999999993,
+          2.9567429999999604,
+          3.68424200000004,
+          2.784154999999828,
+          2.652078000000074,
+          2.5387080000000424
+        ],
+        "firstMs": 8.060277999999926,
+        "medianMs": 2.9567429999999604,
+        "p95Ms": 8.060277999999926,
+        "steadyMedianMs": 2.870448999999894
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 167.88601600000015
+    },
+    {
+      "mode": "baseline",
+      "sessionMode": "cached",
+      "checkpointFormat": "full",
+      "fontConfigurationReuse": false,
+      "pages": 100,
+      "editedPage": 50,
+      "inputBytes": 69367,
+      "outputBytes": 120105,
+      "iterations": 7,
+      "initialMs": 29.121243999999933,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 10.498654999999872,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 2.1403419999999187,
+          "requiredCMaps": 0.5688609999999699,
+          "inspect": 2.514361000000008,
+          "fonts": 0.95374599999991,
+          "textRuns": 3.31517000000008,
+          "images": 0.2045660000001135,
+          "objects": 6.795867000000044
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0.8965399999990495,
+          "inspect": 4.0929739999996855,
+          "fonts": 0.45705499999917265,
+          "textRuns": 3.3313229999996565,
+          "images": 0.09952999999973144,
+          "objects": 6.262457999999924,
+          "apply": 11.50097100000039,
+          "saveCheckpoint": 12.04656999999952
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 12.85268700000006,
+        "inspectionMs": 28.32353399999988,
+        "checkpointMs": 12.10954599999991,
+        "entries": 1,
+        "sourceBytes": 879825,
+        "inspectionBytes": 83644,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 69367,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 5318040
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 759720
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 840735,
+        "documentBytes": 840735,
+        "kinds": {
+          "append": 0,
+          "replace": 7,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "replace",
+            "baseLength": 69367,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          },
+          {
+            "kind": "replace",
+            "baseLength": 120105,
+            "payloadBytes": 120105,
+            "documentBytes": 120105
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.16260299999999006,
+      "edit": {
+        "samplesMs": [
+          13.80110599999989,
+          9.225756000000274,
+          6.0818279999998595,
+          6.822315999999773,
+          7.557145999999648,
+          9.643235999999888,
+          5.713447000000087
+        ],
+        "firstMs": 13.80110599999989,
+        "medianMs": 7.557145999999648,
+        "p95Ms": 13.80110599999989,
+        "steadyMedianMs": 7.1897309999997105
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0005009999999856518,
+          0.0011819999999715947,
+          0.0004610000000866421,
+          0.0008720000000721484,
+          0.0008810000003904861,
+          0.0004109999999855063,
+          0.000841000000036729
+        ],
+        "firstMs": 0.0005009999999856518,
+        "medianMs": 0.000841000000036729,
+        "p95Ms": 0.0011819999999715947,
+        "steadyMedianMs": 0.0008565000000544387
+      },
+      "total": {
+        "samplesMs": [
+          13.801606999999876,
+          9.226938000000246,
+          6.082288999999946,
+          6.8231879999998455,
+          7.558027000000038,
+          9.643646999999874,
+          5.714288000000124
+        ],
+        "firstMs": 13.801606999999876,
+        "medianMs": 7.558027000000038,
+        "p95Ms": 13.801606999999876,
+        "steadyMedianMs": 7.190607499999942
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 254.16003200000023
+    },
+    {
+      "mode": "cached",
+      "sessionMode": "cached",
+      "checkpointFormat": "delta-v1",
+      "fontConfigurationReuse": true,
+      "pages": 100,
+      "editedPage": 50,
+      "inputBytes": 69367,
+      "outputBytes": 99467,
+      "iterations": 7,
+      "initialMs": 26.26464100000021,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 9.961713000000145,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 1.9286149999998088,
+          "requiredCMaps": 0.6109839999999167,
+          "inspect": 2.3130099999998492,
+          "fonts": 0.8728860000001077,
+          "textRuns": 2.8424520000003213,
+          "images": 0.2571649999999863,
+          "objects": 5.339426999999887
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpointDelta": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 7.408513000000767,
+          "fonts": 0.6157910000006268,
+          "textRuns": 4.313272000000325,
+          "images": 0.07899899999983973,
+          "objects": 6.8063719999995556,
+          "apply": 10.397644000000128,
+          "saveCheckpointDelta": 5.501138999999512
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 1,
+        "fontRegistrations": 1,
+        "openMs": 12.033772000000226,
+        "inspectionMs": 31.165856999999505,
+        "checkpointMs": 6.542789000000084,
+        "checkpointPayloadBytes": 30100,
+        "checkpointDocumentBytes": 605969,
+        "incrementalCheckpoints": 7,
+        "replacementCheckpoints": 0,
+        "unchangedCheckpoints": 0,
+        "sourceMaterializations": 0,
+        "sourceMaterializedBytes": 0,
+        "fontPayloadHits": 7,
+        "fontPayloadMisses": 0,
+        "entries": 1,
+        "sourceBytes": 859187,
+        "sourceSegments": 8,
+        "inspectionBytes": 83642,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 69367,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 30100,
+        "documentBytes": 605969,
+        "kinds": {
+          "append": 7,
+          "replace": 0,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "append",
+            "baseLength": 69367,
+            "payloadBytes": 4300,
+            "documentBytes": 73667
+          },
+          {
+            "kind": "append",
+            "baseLength": 73667,
+            "payloadBytes": 4300,
+            "documentBytes": 77967
+          },
+          {
+            "kind": "append",
+            "baseLength": 77967,
+            "payloadBytes": 4300,
+            "documentBytes": 82267
+          },
+          {
+            "kind": "append",
+            "baseLength": 82267,
+            "payloadBytes": 4300,
+            "documentBytes": 86567
+          },
+          {
+            "kind": "append",
+            "baseLength": 86567,
+            "payloadBytes": 4300,
+            "documentBytes": 90867
+          },
+          {
+            "kind": "append",
+            "baseLength": 90867,
+            "payloadBytes": 4300,
+            "documentBytes": 95167
+          },
+          {
+            "kind": "append",
+            "baseLength": 95167,
+            "payloadBytes": 4300,
+            "documentBytes": 99467
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.21502200000031735,
+      "edit": {
+        "samplesMs": [
+          9.673501000000215,
+          8.020548999999846,
+          8.036702999999761,
+          4.176457999999911,
+          4.189207000000351,
+          4.157909999999902,
+          4.2304989999997815
+        ],
+        "firstMs": 9.673501000000215,
+        "medianMs": 4.2304989999997815,
+        "p95Ms": 9.673501000000215,
+        "steadyMedianMs": 4.2098530000000665
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0004600000002028537,
+          0.0009110000000873697,
+          0.0005909999999857973,
+          0.0006210000001374283,
+          0.000630999999884807,
+          0.0007820000000720029,
+          0.00048000000015235855
+        ],
+        "firstMs": 0.0004600000002028537,
+        "medianMs": 0.0006210000001374283,
+        "p95Ms": 0.0009110000000873697,
+        "steadyMedianMs": 0.0006260000000111177
+      },
+      "total": {
+        "samplesMs": [
+          9.673961000000418,
+          8.021459999999934,
+          8.037293999999747,
+          4.177079000000049,
+          4.189838000000236,
+          4.158691999999974,
+          4.230978999999934
+        ],
+        "firstMs": 9.673961000000418,
+        "medianMs": 4.230978999999934,
+        "p95Ms": 9.673961000000418,
+        "steadyMedianMs": 4.210408500000085
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 234.7343880000003
+    },
+    {
+      "mode": "baseline",
+      "sessionMode": "cached",
+      "checkpointFormat": "full",
+      "fontConfigurationReuse": false,
+      "pages": 500,
+      "editedPage": 250,
+      "inputBytes": 344294,
+      "outputBytes": 586622,
+      "iterations": 7,
+      "initialMs": 67.23031899999978,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 34.65008499999976,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 8.099669999999605,
+          "requiredCMaps": 2.048217999999906,
+          "inspect": 6.0103110000000015,
+          "fonts": 1.3650849999999082,
+          "textRuns": 4.227241000000049,
+          "images": 0.2691829999998845,
+          "objects": 6.5522829999999885
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 3.570557000001827,
+          "inspect": 13.180671000000075,
+          "fonts": 0.8976960000013605,
+          "textRuns": 3.288583000000017,
+          "images": 0.07689599999912389,
+          "objects": 6.144822999998723,
+          "apply": 30.813504999999168,
+          "saveCheckpoint": 50.77442300000075
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 42.979549000000134,
+        "inspectionMs": 42.34004400000049,
+        "checkpointMs": 51.040120000000115,
+        "entries": 1,
+        "sourceBytes": 1346342,
+        "inspectionBytes": 218858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 344294,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 5318040
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 759720
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 4106354,
+        "documentBytes": 4106354,
+        "kinds": {
+          "append": 0,
+          "replace": 7,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "replace",
+            "baseLength": 344294,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          },
+          {
+            "kind": "replace",
+            "baseLength": 586622,
+            "payloadBytes": 586622,
+            "documentBytes": 586622
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.34226300000091214,
+      "edit": {
+        "samplesMs": [
+          38.1078379999999,
+          18.71185400000013,
+          17.4594790000001,
+          15.398211000000629,
+          14.73696099999961,
+          13.248521999999866,
+          14.56304100000034
+        ],
+        "firstMs": 38.1078379999999,
+        "medianMs": 15.398211000000629,
+        "p95Ms": 38.1078379999999,
+        "steadyMedianMs": 15.06758600000012
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0007310000000870787,
+          0.0013019999996686238,
+          0.0008909999996831175,
+          0.0008319999997183913,
+          0.0005209999999351567,
+          0.00048100000003614696,
+          0.0012010000000373111
+        ],
+        "firstMs": 0.0007310000000870787,
+        "medianMs": 0.0008319999997183913,
+        "p95Ms": 0.0013019999996686238,
+        "steadyMedianMs": 0.0008614999997007544
+      },
+      "total": {
+        "samplesMs": [
+          38.10856899999999,
+          18.7131559999998,
+          17.460369999999784,
+          15.399043000000347,
+          14.737481999999545,
+          13.249002999999902,
+          14.564242000000377
+        ],
+        "firstMs": 38.10856899999999,
+        "medianMs": 15.399043000000347,
+        "p95Ms": 38.10856899999999,
+        "steadyMedianMs": 15.068262499999946
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 473.71020200000066
+    },
+    {
+      "mode": "cached",
+      "sessionMode": "cached",
+      "checkpointFormat": "delta-v1",
+      "fontConfigurationReuse": true,
+      "pages": 500,
+      "editedPage": 250,
+      "inputBytes": 344294,
+      "outputBytes": 374478,
+      "iterations": 7,
+      "initialMs": 66.63497699999971,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 30.435803000000305,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 7.816946999999345,
+          "requiredCMaps": 2.4065190000001166,
+          "inspect": 10.014634000000115,
+          "fonts": 1.2690810000003694,
+          "textRuns": 3.9195199999994657,
+          "images": 0.25471100000049773,
+          "objects": 7.160312999999405
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpointDelta": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 30.208388000000923,
+          "fonts": 1.1742379999996047,
+          "textRuns": 3.7731999999996333,
+          "images": 0.13766499999928783,
+          "objects": 6.016492000000653,
+          "apply": 20.939660000000003,
+          "saveCheckpointDelta": 17.510427000001073
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 1,
+        "fontRegistrations": 1,
+        "openMs": 38.47850800000015,
+        "inspectionMs": 64.30904799999644,
+        "checkpointMs": 18.545626000000084,
+        "checkpointPayloadBytes": 30184,
+        "checkpointDocumentBytes": 2530794,
+        "incrementalCheckpoints": 7,
+        "replacementCheckpoints": 0,
+        "unchangedCheckpoints": 0,
+        "sourceMaterializations": 0,
+        "sourceMaterializedBytes": 0,
+        "fontPayloadHits": 7,
+        "fontPayloadMisses": 0,
+        "entries": 1,
+        "sourceBytes": 1134198,
+        "sourceSegments": 8,
+        "inspectionBytes": 218858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 344294,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 30184,
+        "documentBytes": 2530794,
+        "kinds": {
+          "append": 7,
+          "replace": 0,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "append",
+            "baseLength": 344294,
+            "payloadBytes": 4312,
+            "documentBytes": 348606
+          },
+          {
+            "kind": "append",
+            "baseLength": 348606,
+            "payloadBytes": 4312,
+            "documentBytes": 352918
+          },
+          {
+            "kind": "append",
+            "baseLength": 352918,
+            "payloadBytes": 4312,
+            "documentBytes": 357230
+          },
+          {
+            "kind": "append",
+            "baseLength": 357230,
+            "payloadBytes": 4312,
+            "documentBytes": 361542
+          },
+          {
+            "kind": "append",
+            "baseLength": 361542,
+            "payloadBytes": 4312,
+            "documentBytes": 365854
+          },
+          {
+            "kind": "append",
+            "baseLength": 365854,
+            "payloadBytes": 4312,
+            "documentBytes": 370166
+          },
+          {
+            "kind": "append",
+            "baseLength": 370166,
+            "payloadBytes": 4312,
+            "documentBytes": 374478
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.3579669999980979,
+      "edit": {
+        "samplesMs": [
+          22.483062999999675,
+          42.591457000000446,
+          12.716064000000188,
+          12.94878300000073,
+          10.419345000000249,
+          7.524167999999918,
+          8.468402999999853
+        ],
+        "firstMs": 22.483062999999675,
+        "medianMs": 12.716064000000188,
+        "p95Ms": 42.591457000000446,
+        "steadyMedianMs": 11.567704500000218
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0009509999999863794,
+          0.0007719999994151294,
+          0.0011819999999715947,
+          0.0008309999993798556,
+          0.0005909999999857973,
+          0.0005909999999857973,
+          0.0007909999994808459
+        ],
+        "firstMs": 0.0009509999999863794,
+        "medianMs": 0.0007909999994808459,
+        "p95Ms": 0.0011819999999715947,
+        "steadyMedianMs": 0.0007814999994479876
+      },
+      "total": {
+        "samplesMs": [
+          22.48401399999966,
+          42.59222899999986,
+          12.71724600000016,
+          12.94961400000011,
+          10.419936000000234,
+          7.524758999999904,
+          8.469193999999334
+        ],
+        "firstMs": 22.48401399999966,
+        "medianMs": 12.71724600000016,
+        "p95Ms": 42.59222899999986,
+        "steadyMedianMs": 11.568591000000197
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 404.4328970000006
+    },
+    {
+      "mode": "baseline",
+      "sessionMode": "cached",
+      "checkpointFormat": "full",
+      "fontConfigurationReuse": false,
+      "pages": 3000,
+      "editedPage": 1500,
+      "inputBytes": 2068697,
+      "outputBytes": 3514512,
+      "iterations": 7,
+      "initialMs": 154.28716800000075,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 105.23348299999998,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 3.2794870000006995,
+          "requiredCMaps": 6.071444999999585,
+          "inspect": 18.34469700000045,
+          "fonts": 1.5240499999999884,
+          "textRuns": 3.123984000000746,
+          "images": 0.23705399999926158,
+          "objects": 5.969451000000845
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 7,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpoint": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 27.081849999998667,
+          "inspect": 78.65272100000038,
+          "fonts": 4.192794000002323,
+          "textRuns": 3.4293420000039987,
+          "images": 0.08939299999838113,
+          "objects": 6.175670000000537,
+          "apply": 136.78151499999876,
+          "saveCheckpoint": 275.3223230000003
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 8,
+        "fontRegistrations": 1,
+        "openMs": 108.7306550000003,
+        "inspectionMs": 122.22726899999998,
+        "checkpointMs": 275.4962119999982,
+        "entries": 1,
+        "sourceBytes": 4274232,
+        "inspectionBytes": 1072858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 2068697,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 5318040
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 759720
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 24601584,
+        "documentBytes": 24601584,
+        "kinds": {
+          "append": 0,
+          "replace": 7,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "replace",
+            "baseLength": 2068697,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          },
+          {
+            "kind": "replace",
+            "baseLength": 3514512,
+            "payloadBytes": 3514512,
+            "documentBytes": 3514512
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 0.28558699999757664,
+      "edit": {
+        "samplesMs": [
+          147.95830899999964,
+          94.04447199999959,
+          87.44334499999968,
+          94.3398840000009,
+          84.34491800000069,
+          87.22502800000075,
+          71.68437500000073
+        ],
+        "firstMs": 147.95830899999964,
+        "medianMs": 87.44334499999968,
+        "p95Ms": 147.95830899999964,
+        "steadyMedianMs": 87.33418650000021
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.02778200000011566,
+          0.0012320000005274778,
+          0.0010710000005929032,
+          0.0009509999999863794,
+          0.0010320000001229346,
+          0.0010619999993650708,
+          0.0009520000003249152
+        ],
+        "firstMs": 0.02778200000011566,
+        "medianMs": 0.0010619999993650708,
+        "p95Ms": 0.02778200000011566,
+        "steadyMedianMs": 0.0010469999997440027
+      },
+      "total": {
+        "samplesMs": [
+          147.98609099999976,
+          94.04570400000011,
+          87.44441600000027,
+          94.34083500000088,
+          84.34595000000081,
+          87.22609000000011,
+          71.68532700000105
+        ],
+        "firstMs": 147.98609099999976,
+        "medianMs": 87.44441600000027,
+        "p95Ms": 147.98609099999976,
+        "steadyMedianMs": 87.3352530000002
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 1207.8223099999977
+    },
+    {
+      "mode": "cached",
+      "sessionMode": "cached",
+      "checkpointFormat": "delta-v1",
+      "fontConfigurationReuse": true,
+      "pages": 3000,
+      "editedPage": 1500,
+      "inputBytes": 2068697,
+      "outputBytes": 2098867,
+      "iterations": 7,
+      "initialMs": 171.86864400000013,
+      "initialWork": {
+        "opens": 1,
+        "openMs": 117.13181500000064,
+        "calls": {
+          "setFont": 1,
+          "requiredCMaps": 1,
+          "inspect": 1,
+          "fonts": 1,
+          "textRuns": 1,
+          "images": 1,
+          "objects": 1
+        },
+        "methodMs": {
+          "setFont": 6.383571999998821,
+          "requiredCMaps": 5.49895800000013,
+          "inspect": 17.867283999999927,
+          "fonts": 1.5711710000014136,
+          "textRuns": 3.4844629999988683,
+          "images": 0.3413909999999305,
+          "objects": 6.34766800000034
+        }
+      },
+      "editWork": {
+        "opens": 0,
+        "openMs": 0,
+        "calls": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 7,
+          "fonts": 7,
+          "textRuns": 7,
+          "images": 7,
+          "objects": 7,
+          "apply": 7,
+          "saveCheckpointDelta": 7
+        },
+        "methodMs": {
+          "setFont": 0,
+          "requiredCMaps": 0,
+          "inspect": 72.71352200000001,
+          "fonts": 2.8596599999982573,
+          "textRuns": 3.0205599999990227,
+          "images": 0.07031599999936589,
+          "objects": 5.421084999999948,
+          "apply": 91.49263900000187,
+          "saveCheckpointDelta": 95.72370599999886
+        }
+      },
+      "cacheStats": {
+        "opens": 1,
+        "hits": 7,
+        "misses": 0,
+        "keyMismatches": 0,
+        "configurationChanges": 0,
+        "evictions": 0,
+        "bypasses": 0,
+        "checkpoints": 7,
+        "inspections": 40,
+        "inspectionHits": 0,
+        "cmapPasses": 1,
+        "fontRegistrations": 1,
+        "openMs": 123.77590699999928,
+        "inspectionMs": 114.13670799999454,
+        "checkpointMs": 96.96011399999952,
+        "checkpointPayloadBytes": 30170,
+        "checkpointDocumentBytes": 14601559,
+        "incrementalCheckpoints": 7,
+        "replacementCheckpoints": 0,
+        "unchangedCheckpoints": 0,
+        "sourceMaterializations": 0,
+        "sourceMaterializedBytes": 0,
+        "fontPayloadHits": 7,
+        "fontPayloadMisses": 0,
+        "entries": 1,
+        "sourceBytes": 2858587,
+        "sourceSegments": 8,
+        "inspectionBytes": 1072858,
+        "limits": {
+          "entries": 2,
+          "sourceBytes": 134217728,
+          "maxEntryBytes": 268435456,
+          "inspectionBytes": 8388608,
+          "inspectionEntries": 32
+        }
+      },
+      "requestPayloads": {
+        "initial": {
+          "requests": 1,
+          "sourceBytes": 2068697,
+          "fontBytes": 759720
+        },
+        "edit": {
+          "requests": 7,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "redundantRefresh": {
+          "requests": 0,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "verification": {
+          "requests": 1,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        },
+        "control": {
+          "requests": 3,
+          "sourceBytes": 0,
+          "fontBytes": 0
+        }
+      },
+      "checkpoints": {
+        "payloadBytes": 30170,
+        "documentBytes": 14601559,
+        "kinds": {
+          "append": 7,
+          "replace": 0,
+          "unchanged": 0
+        },
+        "revisions": [
+          {
+            "kind": "append",
+            "baseLength": 2068697,
+            "payloadBytes": 4310,
+            "documentBytes": 2073007
+          },
+          {
+            "kind": "append",
+            "baseLength": 2073007,
+            "payloadBytes": 4310,
+            "documentBytes": 2077317
+          },
+          {
+            "kind": "append",
+            "baseLength": 2077317,
+            "payloadBytes": 4310,
+            "documentBytes": 2081627
+          },
+          {
+            "kind": "append",
+            "baseLength": 2081627,
+            "payloadBytes": 4310,
+            "documentBytes": 2085937
+          },
+          {
+            "kind": "append",
+            "baseLength": 2085937,
+            "payloadBytes": 4310,
+            "documentBytes": 2090247
+          },
+          {
+            "kind": "append",
+            "baseLength": 2090247,
+            "payloadBytes": 4310,
+            "documentBytes": 2094557
+          },
+          {
+            "kind": "append",
+            "baseLength": 2094557,
+            "payloadBytes": 4310,
+            "documentBytes": 2098867
+          }
+        ]
+      },
+      "checkpointReconstructionMs": 9.491048999998384,
+      "edit": {
+        "samplesMs": [
+          98.54583199999979,
+          38.21114299999863,
+          38.671550999999454,
+          39.602044000001115,
+          37.685708999999406,
+          39.09319499999947,
+          41.253977000000305
+        ],
+        "firstMs": 98.54583199999979,
+        "medianMs": 39.09319499999947,
+        "p95Ms": 98.54583199999979,
+        "steadyMedianMs": 38.88237299999946
+      },
+      "redundantRefresh": {
+        "samplesMs": [
+          0.0010110000002896413,
+          0.001041000001350767,
+          0.0010820000006788177,
+          0.001180999999633059,
+          0.0010920000004261965,
+          0.0010310000016033882,
+          0.0021830000005138572
+        ],
+        "firstMs": 0.0010110000002896413,
+        "medianMs": 0.0010820000006788177,
+        "p95Ms": 0.0021830000005138572,
+        "steadyMedianMs": 0.0010870000005525071
+      },
+      "total": {
+        "samplesMs": [
+          98.54684300000008,
+          38.21218399999998,
+          38.67263300000013,
+          39.60322500000075,
+          37.68680099999983,
+          39.09422600000107,
+          41.25616000000082
+        ],
+        "firstMs": 98.54684300000008,
+        "medianMs": 39.09422600000107,
+        "p95Ms": 98.54684300000008,
+        "steadyMedianMs": 38.8834295000006
+      },
+      "independentReadback": true,
+      "independentReadbacks": 7,
+      "independentReadbackMs": 884.803068999996
+    }
+  ]
+}

@@ -1,5 +1,11 @@
 # PDF loading and editing performance
 
+This report records the first optimization pass, deployed at `56cad0a`. The
+[follow-up performance report](pdf-performance-incremental.md) describes the
+subsequent range loading, shared native stream storage, incremental checkpoints,
+fragment persistence, compact export, and OCR reuse. Historical measurements
+below remain unchanged so their baselines and scope remain explicit.
+
 ## What changed
 
 PDF opening now stores one immutable PDF asset and its page metadata. It renders
@@ -308,18 +314,21 @@ outer public operation's busy/idle publication and background thumbnail completi
 are outside that inner `apply` timing; the browser suite also measures the complete
 public call separately.
 
-## Remaining costs
+## Costs identified for the follow-up pass
 
-The source is still read and parsed in full on a cold open. There is no HTTP
+At the end of this first pass, the source was still read and parsed in full on a cold open. There was no HTTP
 range-backed file reader or disk-backed object graph. Geometry/annotation
 enumeration and some document-level inspection remain proportional to document
 size. Scanned page decoding and complex page painting still depend on that
 page's content.
 
-Each committed native edit still produces a complete serialized PDF and stores
+Each committed native edit still produced a complete serialized PDF and stored
 a new immutable asset. Transactional graph cloning, serialization, persistence,
 and source-history storage therefore remain significant for large binary-heavy
 files. This change does not implement general incremental PDF object updates,
 unbounded streaming exports, or change signature/redaction rules. Those require
 separate format- and history-preservation work rather than relaxing the existing
-correctness boundaries.
+correctness boundaries. These costs are addressed by the
+[follow-up implementation](pdf-performance-incremental.md); that report also
+distinguishes bounded retained work from costs inherent to the requested page
+content and final output.

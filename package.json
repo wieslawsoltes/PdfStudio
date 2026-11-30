@@ -15,6 +15,7 @@
     "benchmark:pdf:loading": "node scripts/benchmark-pdf-loading.mjs",
     "benchmark:pdf:edits": "node scripts/benchmark-pdf-edits.mjs",
     "benchmark:pdf:ranges": "node scripts/benchmark-pdf-ranges.mjs",
+    "benchmark:pdf:preview": "node scripts/benchmark-pdf-preview.mjs",
     "benchmark:ocr": "node scripts/benchmark-ocr.mjs",
     "build": "node scripts/build-host.mjs",
     "format": "prettier --write web tests scripts apps/pdf-studio/wwwroot package.json .github/workflows/pages.yml",
