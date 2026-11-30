@@ -1,4 +1,5 @@
 import { databaseTransaction, indexPage, requestValue } from './browser-database.js';
+import { ASSET_FRAGMENT_STORE, validateStoredAssets } from './asset-revisions.js';
 
 const CATALOG = 'projectMetadata';
 const projectKey = (id) => `project:${id}`;
@@ -71,6 +72,9 @@ function metadataFor(document, previous, time = now()) {
 export function upgradeProjectLibrary(database, transaction, validate) {
   if (!database.objectStoreNames.contains('assets')) database.createObjectStore('assets');
   if (!database.objectStoreNames.contains('documents')) database.createObjectStore('documents');
+  if (!database.objectStoreNames.contains(ASSET_FRAGMENT_STORE))
+    database.createObjectStore(ASSET_FRAGMENT_STORE);
+  if (database.objectStoreNames.contains(CATALOG)) return;
   const catalog = database.createObjectStore(CATALOG, { keyPath: 'id' });
   for (const name of ['recent', 'title', 'favorite', 'trash'])
     catalog.createIndex(name, `_${name}`);
@@ -129,12 +133,16 @@ export class ProjectDatabase {
     return metadata;
   }
   async validateOriginals(transaction, document) {
-    const assets = transaction.objectStore('assets');
-    for (const id of this.assetIds(document))
-      if ((await requestValue(assets.getKey(id))) === undefined)
+    try {
+      await validateStoredAssets(transaction, this.assetIds(document));
+    } catch (error) {
+      if (/missing|truncated/.test(error.message))
         throw new Error(
-          'A recovered project is missing an original image. Open a saved project file.',
+          'A recovered project is missing an original image or revision piece. Open a saved project file.',
+          { cause: error },
         );
+      throw error;
+    }
     return document;
   }
   save(document) {
@@ -202,34 +210,44 @@ export class ProjectDatabase {
     });
   }
   restoreCurrent() {
-    return this.transaction(['documents', CATALOG, 'assets'], 'readonly', async (transaction) => {
-      const documents = transaction.objectStore('documents'),
-        current = await requestValue(documents.get('current'));
-      if (!current) return null;
-      if (!current.projectId) return this.validateOriginals(transaction, this.validate(current));
-      const metadata = await requestValue(transaction.objectStore(CATALOG).get(current.projectId));
-      if (!metadata || metadata.trashedAt) return null;
-      const snapshot = await requestValue(documents.get(projectKey(current.projectId)));
-      if (!snapshot)
-        throw new Error('The saved project snapshot is missing. Open a saved project file.');
-      const document = await this.validateOriginals(transaction, this.validate(snapshot));
-      this.rememberRevision(transaction, metadata);
-      return document;
-    });
+    return this.transaction(
+      ['documents', CATALOG, 'assets', ASSET_FRAGMENT_STORE],
+      'readonly',
+      async (transaction) => {
+        const documents = transaction.objectStore('documents'),
+          current = await requestValue(documents.get('current'));
+        if (!current) return null;
+        if (!current.projectId) return this.validateOriginals(transaction, this.validate(current));
+        const metadata = await requestValue(
+          transaction.objectStore(CATALOG).get(current.projectId),
+        );
+        if (!metadata || metadata.trashedAt) return null;
+        const snapshot = await requestValue(documents.get(projectKey(current.projectId)));
+        if (!snapshot)
+          throw new Error('The saved project snapshot is missing. Open a saved project file.');
+        const document = await this.validateOriginals(transaction, this.validate(snapshot));
+        this.rememberRevision(transaction, metadata);
+        return document;
+      },
+    );
   }
   open(id) {
-    return this.transaction(['documents', CATALOG, 'assets'], 'readwrite', async (transaction) => {
-      const metadata = await this.metadata(transaction, id),
-        documents = transaction.objectStore('documents');
-      const snapshot = await requestValue(documents.get(projectKey(id)));
-      if (!snapshot)
-        throw new Error('The saved project snapshot is missing. Open a saved project file.');
-      const document = await this.validateOriginals(transaction, this.validate(snapshot));
-      transaction.objectStore(CATALOG).put(indexedMetadata({ ...metadata, openedAt: now() }));
-      documents.put({ projectId: id }, 'current');
-      this.rememberRevision(transaction, metadata);
-      return document;
-    });
+    return this.transaction(
+      ['documents', CATALOG, 'assets', ASSET_FRAGMENT_STORE],
+      'readwrite',
+      async (transaction) => {
+        const metadata = await this.metadata(transaction, id),
+          documents = transaction.objectStore('documents');
+        const snapshot = await requestValue(documents.get(projectKey(id)));
+        if (!snapshot)
+          throw new Error('The saved project snapshot is missing. Open a saved project file.');
+        const document = await this.validateOriginals(transaction, this.validate(snapshot));
+        transaction.objectStore(CATALOG).put(indexedMetadata({ ...metadata, openedAt: now() }));
+        documents.put({ projectId: id }, 'current');
+        this.rememberRevision(transaction, metadata);
+        return document;
+      },
+    );
   }
   rename(id, title) {
     title = validTitle(title);
@@ -247,24 +265,28 @@ export class ProjectDatabase {
   }
   duplicate(id, title) {
     if (title !== undefined) title = validTitle(title);
-    return this.transaction(['documents', CATALOG, 'assets'], 'readwrite', async (transaction) => {
-      await this.metadata(transaction, id);
-      const documents = transaction.objectStore('documents'),
-        snapshot = await requestValue(documents.get(projectKey(id)));
-      if (!snapshot) throw new Error('The saved project snapshot is missing.');
-      const document = this.validate({
-        ...snapshot,
-        id: crypto.randomUUID(),
-        title: title || `${snapshot.title.slice(0, 245)} copy`,
-        modified: Date.now(),
-      });
-      await this.validateOriginals(transaction, document);
-      documents.put(document, projectKey(document.id));
-      const metadata = metadataFor(document);
-      transaction.objectStore(CATALOG).put(metadata);
-      this.rememberRevision(transaction, metadata);
-      return document;
-    });
+    return this.transaction(
+      ['documents', CATALOG, 'assets', ASSET_FRAGMENT_STORE],
+      'readwrite',
+      async (transaction) => {
+        await this.metadata(transaction, id);
+        const documents = transaction.objectStore('documents'),
+          snapshot = await requestValue(documents.get(projectKey(id)));
+        if (!snapshot) throw new Error('The saved project snapshot is missing.');
+        const document = this.validate({
+          ...snapshot,
+          id: crypto.randomUUID(),
+          title: title || `${snapshot.title.slice(0, 245)} copy`,
+          modified: Date.now(),
+        });
+        await this.validateOriginals(transaction, document);
+        documents.put(document, projectKey(document.id));
+        const metadata = metadataFor(document);
+        transaction.objectStore(CATALOG).put(metadata);
+        this.rememberRevision(transaction, metadata);
+        return document;
+      },
+    );
   }
   favorite(id, favorite) {
     if (typeof favorite !== 'boolean') throw new Error('Favorite state must be true or false.');
@@ -308,7 +330,8 @@ export class ProjectDatabase {
       documents.delete(projectKey(id));
       const legacy = await requestValue(documents.get('legacy-current-v1'));
       if (legacy?.id === id) documents.delete('legacy-current-v1');
-      // Originals may be shared by another project's history; deletion never guesses ownership.
+      // Originals and revision fragments may be shared by another project's
+      // history or another tab. Deletion never guesses their ownership.
     });
   }
   summary() {

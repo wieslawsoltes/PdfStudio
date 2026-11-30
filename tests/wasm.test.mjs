@@ -386,6 +386,10 @@ if (wasmBytes) {
       .replace(
         "'./lib/pdf-session-cache.js'",
         JSON.stringify(new URL('../web/lib/pdf-session-cache.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/pdf-cmap-checkpoint.js'",
+        JSON.stringify(new URL('../web/lib/pdf-cmap-checkpoint.js', import.meta.url).href),
       );
     const workerPath = join(temporaryWorker, 'worker.mjs');
     await writeFile(workerPath, source);

@@ -53,6 +53,7 @@ if (binary)
         'certificate-worker',
         'font-worker',
         'pdf-session-cache',
+        'pdf-cmap-checkpoint',
       ])
         workerSource = workerSource.replace(
           `'./lib/${name}.js'`,

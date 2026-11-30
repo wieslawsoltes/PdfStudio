@@ -96,7 +96,7 @@ test('source identity checks compare immutable copies and reject supplied mismat
   );
   const read = cache.acquire({ sourceKey: 'same-key', bytes: new Uint8Array([3, 4, 5]) });
   assert.equal(read.entry.editor, original);
-  assert.equal(read.entry.bytes[0], 3);
+  assert.equal(read.entry.snapshot.materialize()[0], 3);
   cache.release(read, true);
   assert.equal(cache.stats().opens, 1);
   cache.clear();
@@ -115,7 +115,7 @@ test('editing moves a session to a distinct checkpoint, preserving host buffers 
   assert.throws(() => cache.acquire({ sourceKey: 'before' }), { code: 'PDF_SOURCE_CACHE_MISS' });
   const current = cache.acquire({ sourceKey: 'after', bytes: received });
   assert.equal(current.entry.editor, created[0]);
-  assert.deepEqual(current.entry.bytes, new Uint8Array([2, 2]));
+  assert.deepEqual(current.entry.snapshot.materialize(), new Uint8Array([2, 2]));
   cache.release(current, true);
   const undo = cache.acquire({ sourceKey: 'before', bytes: original });
   assert.equal(undo.entry.editor.value, 1);

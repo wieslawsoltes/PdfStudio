@@ -10,7 +10,7 @@ mod signing;
 
 pub use composer::PdfComposer;
 pub use conversion::OfficeExportArtifact;
-pub use editor::PdfEditorSession;
+pub use editor::{PdfCheckpointArtifact, PdfEditorSession};
 pub use font_tools::*;
 pub use imaging::{analyze, detect, process_image, skew, ProcessedImage};
 pub use signing::*;

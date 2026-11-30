@@ -70,7 +70,7 @@ function requestedMetadata(document) {
   return metadata;
 }
 
-function metadataChanges(pdf, document) {
+function metadataChanges(pdf, requested) {
   const getters = {
     title: () => pdf.getTitle(),
     author: () => pdf.getAuthor(),
@@ -79,9 +79,7 @@ function metadataChanges(pdf, document) {
     creator: () => pdf.getCreator(),
     producer: () => pdf.getProducer(),
   };
-  return Object.entries(requestedMetadata(document)).filter(
-    ([key, value]) => value !== (getters[key]() || ''),
-  );
+  return Object.entries(requested).filter(([key, value]) => value !== (getters[key]() || ''));
 }
 
 /**
@@ -93,17 +91,58 @@ function metadataChanges(pdf, document) {
 export async function saveOriginalPdf(
   document,
   assets,
-  { loadFont, allowSignatureInvalidation = false, assembleNative, onWarnings = () => {} } = {},
+  {
+    loadFont,
+    allowSignatureInvalidation = false,
+    assembleNative,
+    onWarnings = () => {},
+    sourcePageCount,
+    compactSource,
+  } = {},
 ) {
   if (!originalSaveCandidate(document)) return null;
-  const original = await assets.get(document.pages[0].pdfSourceId);
+  const metadataRequest = requestedMetadata(document),
+    sourceId = document.pages[0].pdfSourceId,
+    original = await assets.get(sourceId);
   if (
     !Number.isSafeInteger(original.size) ||
     original.size < 1 ||
     original.size > MAX_NATIVE_ASSEMBLY_BYTES
   )
     throw new Error('Native PDF saving supports up to 256 MB of source files per export.');
-  let bytes = new Uint8Array(await original.arrayBuffer());
+  let exportSource;
+  const sourceForExport = () =>
+    (exportSource ||= (async () => {
+      // Only the app can prove that a source is its own append-only working
+      // revision. Imported PDFs, including already-incremental signed files,
+      // must keep their exact original bytes unless an edit was requested.
+      const result = compactSource ? await compactSource(sourceId, original) : original;
+      if (!(result instanceof Blob) || !result.size || result.size > MAX_NATIVE_ASSEMBLY_BYTES)
+        throw new Error('Native PDF export returned an invalid source file.');
+      return result;
+    })());
+  if (
+    sourcePageCount &&
+    !Object.keys(metadataRequest).length &&
+    document.pages.every(
+      (page, index) =>
+        page.pdfSourceId === sourceId &&
+        page.pdfPage === index &&
+        page.rotation === 0 &&
+        JSON.stringify(page.annotations) === page.pdfAnnotationBaseline,
+    )
+  ) {
+    // Page counts in project metadata are not evidence: a selected prefix of a
+    // larger source also has consecutive indices. Ask the trusted source
+    // reader, which can reuse the original PDF.js lease or read bounded ranges.
+    const count = await sourcePageCount(sourceId);
+    if (!Number.isSafeInteger(count) || count < 1)
+      throw new Error('The original PDF has an invalid page count.');
+    if (count === document.pages.length) return sourceForExport();
+  }
+  // App-produced checkpoint history is compacted before the mutation parser
+  // sees it. Compaction retains current object identities for review readback.
+  let bytes = new Uint8Array(await (await sourceForExport()).arrayBuffer());
   const first = await PDFDocument.load(bytes, { updateMetadata: false });
   let pdf = first,
     pages = pdf.getPages();
@@ -184,7 +223,7 @@ export async function saveOriginalPdf(
     ];
     if (warnings.length) onWarnings(warnings);
   }
-  const metadata = metadataChanges(pdf, document);
+  const metadata = metadataChanges(pdf, metadataRequest);
   const changed =
     metadata.length > 0 ||
     document.pages.some(
@@ -193,7 +232,8 @@ export async function saveOriginalPdf(
         page.pdfPage !== index ||
         JSON.stringify(page.annotations) !== page.pdfAnnotationBaseline,
     );
-  if (!changed) return new Blob([bytes], { type: 'application/pdf' });
+  if (!changed)
+    return needsAssembly ? new Blob([bytes], { type: 'application/pdf' }) : sourceForExport();
   if (hasDigitalSignatures(pdf) && !allowSignatureInvalidation)
     throw new Error(
       'This PDF contains a digital signature. Editing its signed contents would invalidate that signature; open an unsigned original to make content changes.',

@@ -330,14 +330,29 @@ export async function setupHost(runtime, { appearance } = {}) {
     pdf: {
       inspect: () =>
         studio.run('Inspecting PDF…', () => studio.pdfEditing.refresh(), { rethrow: true }),
-      apply: (commands) =>
-        studio.run('Editing PDF…', () => studio.pdfEditing.apply(commands), { rethrow: true }),
+      apply: (commands, { includeBytes = true } = {}) =>
+        studio.run(
+          'Editing PDF…',
+          async () => {
+            const result = await studio.pdfEditing.apply(commands);
+            // Preserve the existing complete-byte API. Native UI commands use
+            // the Blob-backed internal result; integrations can opt into that
+            // same allocation-free result with includeBytes:false.
+            if (includeBytes && !(result.bytes instanceof Uint8Array))
+              result.bytes = new Uint8Array(await result.sourceBlob.arrayBuffer());
+            return result;
+          },
+          { rethrow: true },
+        ),
       save: () => studio.run('Saving PDF…', () => studio.createPdf(), { rethrow: true }),
       // Read-only counters for integrations and reproducible performance checks.
       // They contain no PDF text, annotation contents, credentials, or source bytes.
       performance: async () => ({
         render: pdfRenderStatistics(studio.assets),
         editor: await studio.processor.request('pdf-cache-stats'),
+        transport: studio.processor.stats?.() || null,
+        storage: studio.assets.performance?.() || null,
+        ocr: studio.ocrEngine?.snapshot?.() || null,
         lastEdit: studio.pdfEditing.lastEditTimings,
       }),
     },

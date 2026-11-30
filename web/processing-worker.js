@@ -2,6 +2,7 @@ import { MAX_NATIVE_ASSEMBLY_BYTES } from './lib/pdf-native-assembly.js';
 import { createCertificateDispatcher } from './lib/certificate-worker.js';
 import { createFontDispatcher } from './lib/font-worker.js';
 import { PdfSessionCache } from './lib/pdf-session-cache.js';
+import { preservesPreparedCMaps } from './lib/pdf-cmap-checkpoint.js';
 import * as certificateEngine from './engine/pdf_studio_wasm.js';
 import init, {
   analyze,
@@ -235,6 +236,7 @@ async function handleMessage({ data }) {
       [
         'pdf-inspect',
         'pdf-edit',
+        'pdf-save-compacted',
         'pdf-font',
         'pdf-export-objects',
         'pdf-layout-text',
@@ -254,14 +256,28 @@ async function handleMessage({ data }) {
         'pdf-form-data',
       ].includes(operation)
     ) {
-      const lease = pdfSessions.acquire(data, { mutable: operation === 'pdf-edit' });
+      const lease = pdfSessions.acquire(data, {
+        mutable: operation === 'pdf-edit',
+        ownedInput: true,
+        preserveFonts: operation === 'pdf-save-compacted',
+      });
       const entry = lease.entry,
         editor = entry.editor;
       let succeeded = false;
       try {
-        await prepareSessionCMaps(entry);
+        // Compaction writes the current graph; it does not decode text or need
+        // character maps. Keep export independent of optional resource fetches.
+        if (operation !== 'pdf-save-compacted') await prepareSessionCMaps(entry);
         let toolResult;
-        if (operation === 'pdf-tools')
+        if (operation === 'pdf-save-compacted') {
+          // Portable project metadata can request compaction but cannot grant
+          // permission to invalidate signatures or emit decrypted content.
+          const info = pdfSessions.json(entry, 'document', () => editor.inspect());
+          toolResult =
+            info.has_signatures || info.encrypted_input
+              ? { unchanged: true }
+              : { bytes: editor.saveCompacted() };
+        } else if (operation === 'pdf-tools')
           toolResult = pdfSessions.json(entry, 'tools', () => editor.documentTools());
         else if (operation === 'pdf-preflight')
           // Profile names are scalar enum values, not pre-encoded JSON payloads.
@@ -425,7 +441,15 @@ async function handleMessage({ data }) {
         // Install the exact serialized revision before computing targets. The
         // host can immediately reuse this inspection instead of parsing and
         // scanning the output again; its object fingerprints match Undo/reopen.
-        const outputBytes = operation === 'pdf-edit' ? pdfSessions.checkpoint(lease) : null;
+        const checkpointOptions = { preservePreparedCMaps: preservesPreparedCMaps(data) };
+        const checkpoint =
+          operation === 'pdf-edit' && data.checkpointFormat === 'delta-v1'
+            ? pdfSessions.checkpointDelta(lease, checkpointOptions)
+            : null;
+        const outputBytes =
+          operation === 'pdf-edit'
+            ? checkpoint?.bytes || pdfSessions.checkpoint(lease, checkpointOptions)
+            : null;
         const cmapWarnings = await prepareSessionCMaps(entry);
         const info = pdfSessions.json(entry, 'document', () => editor.inspect());
         info.warnings.push(...cmapWarnings);
@@ -460,7 +484,27 @@ async function handleMessage({ data }) {
         if (operation === 'pdf-edit') {
           const bytes = outputBytes;
           self.postMessage(
-            { id, result: { info, runs, images, objects, fonts, outcomes, bytes } },
+            {
+              id,
+              result: {
+                info,
+                runs,
+                images,
+                objects,
+                fonts,
+                outcomes,
+                bytes,
+                ...(checkpoint
+                  ? {
+                      checkpoint: {
+                        kind: checkpoint.kind,
+                        baseLength: checkpoint.baseLength,
+                        length: checkpoint.length,
+                      },
+                    }
+                  : {}),
+              },
+            },
             [bytes.buffer],
           );
         } else self.postMessage({ id, result: { info, runs, images, objects, fonts } });

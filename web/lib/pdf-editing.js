@@ -5,6 +5,7 @@ import { PdfObjectWorkspace, OBJECT_DRAFT } from './pdf-objects.js';
 import { fittedImagePlacement } from './pdf-objects-geometry.js';
 import { fieldOptions } from './form-tools.js';
 import { requestPdfSource } from './processor.js';
+import { checkpointResult, preparePdfCheckpoint } from './pdf-checkpoint.js';
 
 const DEFAULT_DRAFT = Object.freeze({
   ...OBJECT_DRAFT,
@@ -70,6 +71,7 @@ export class PdfEditingWorkspace {
     this.registeredFonts = new Map();
     this.draft = { ...DEFAULT_DRAFT };
     this.font = null;
+    this.fontConfigurationKey = crypto.randomUUID();
     this.pendingFont = null;
     this.fontImportEpoch = 0;
     this.epoch = 0;
@@ -202,6 +204,7 @@ export class PdfEditingWorkspace {
       {
         font: await this.fontBytes(),
         fonts: [...this.registeredFonts].map(([name, bytes]) => ({ name, bytes })),
+        fontConfigurationKey: this.fontConfigurationKey,
         ...payload,
       },
       sourceId,
@@ -301,6 +304,9 @@ export class PdfEditingWorkspace {
         commands,
         ...image,
         resultSourceKey,
+        ...(typeof studio.assets.putRevision === 'function'
+          ? { checkpointFormat: 'delta-v1' }
+          : {}),
       },
       sourceId,
     );
@@ -377,8 +383,9 @@ export class PdfEditingWorkspace {
       else widgets.forEach((widget) => contentPages.add(widget.page));
     }
     const revisionStarted = performance.now();
+    const checkpoint = await preparePdfCheckpoint(result, sourceId, studio.assets);
     const revisedSource = await revisePdf(
-      new File([result.bytes], 'Edited document.pdf', { type: 'application/pdf' }),
+      checkpoint.file,
       studio.assets,
       [...new Set([...contentPages, ...annotationPages])],
       studio.progressUpdate,
@@ -388,6 +395,7 @@ export class PdfEditingWorkspace {
         info: result.info,
         previousPages: before.pages.filter((item) => item.pdfSourceId === sourceId),
         refreshAnnotations: [...new Set([...annotationPages, ...geometric])],
+        ...(checkpoint.persistSource ? { persistSource: checkpoint.persistSource } : {}),
       },
     );
     const revisionFinished = performance.now();
@@ -475,7 +483,7 @@ export class PdfEditingWorkspace {
       previewMs: previewFinished - commitFinished,
       publishMs: finished - previewFinished,
     });
-    return result;
+    return checkpointResult(result, checkpoint.file, revisedSource.pdfSourceId);
   }
   imageRequest(replace = false) {
     const page = this.studio.page;
@@ -736,22 +744,28 @@ export class PdfEditingWorkspace {
       // The worker retains the selected default and the named registration.
       if (retainedBytes + font.byteLength * 2 > 128 * 1024 * 1024)
         throw new Error('The custom fonts and default font must fit within 128 MB.');
-      const source = new Uint8Array(
-        await (await this.studio.assets.get(pending.sourceId)).arrayBuffer(),
+      if (!this.fontImportCurrent(pending))
+        throw new Error('The document changed while importing the font.');
+      const configurationKey = crypto.randomUUID();
+      await requestPdfSource(
+        this.studio.processor,
+        'pdf-font',
+        {
+          font,
+          fontConfigurationKey: configurationKey,
+          fonts: [...this.registeredFonts]
+            .filter(([key]) => key !== name)
+            .map(([name, bytes]) => ({ name, bytes }))
+            .concat({ name, bytes: font }),
+        },
+        pending.sourceId,
+        async () =>
+          new Uint8Array(await (await this.studio.assets.get(pending.sourceId)).arrayBuffer()),
       );
       if (!this.fontImportCurrent(pending))
         throw new Error('The document changed while importing the font.');
-      await this.studio.processor.request('pdf-font', {
-        bytes: source,
-        font,
-        fonts: [...this.registeredFonts]
-          .filter(([key]) => key !== name)
-          .map(([name, bytes]) => ({ name, bytes }))
-          .concat({ name, bytes: font }),
-      });
-      if (!this.fontImportCurrent(pending))
-        throw new Error('The document changed while importing the font.');
       this.font = font;
+      this.fontConfigurationKey = configurationKey;
       this.objectEditing.fontName = name;
       this.registeredFonts.set(name, font);
       this.fonts = this.fonts.filter(

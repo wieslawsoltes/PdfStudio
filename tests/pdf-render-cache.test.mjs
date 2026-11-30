@@ -117,6 +117,35 @@ test('PDF cache failed opens are retryable and never consume retained bytes', as
   await cache.clear();
 });
 
+test('fatal source transport failures retire an opened document but page errors do not', async () => {
+  const cache = new PdfRenderCache();
+  let alive = true,
+    closed = 0;
+  const open = async () => ({ bytes: 32, isUsable: () => alive, destroy: () => closed++ });
+  await assert.rejects(
+    cache.with('source', open, () => {
+      throw new Error('bad page');
+    }),
+    /bad page/,
+  );
+  assert.equal(cache.snapshot().documents, 1);
+  assert.equal(closed, 0);
+  await assert.rejects(
+    cache.with('source', open, () => {
+      alive = false;
+      throw new Error('source read failed');
+    }),
+    /source read failed/,
+  );
+  assert.equal(cache.snapshot().documents, 0);
+  assert.equal(cache.snapshot().sourceBytes, 0);
+  assert.equal(closed, 1);
+  alive = true;
+  assert.equal(await cache.with('source', open, () => 'retry succeeded'), 'retry succeeded');
+  assert.equal(cache.snapshot().opens, 2);
+  await cache.clear();
+});
+
 test('PDF cache never evicts a leased document when another source exceeds the budget', async () => {
   const cache = new PdfRenderCache({ maxDocuments: 1, maxSourceBytes: 80 });
   const started = deferred(),

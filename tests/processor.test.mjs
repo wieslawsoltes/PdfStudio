@@ -117,3 +117,106 @@ test('binary requests copy only the view range and preserve caller-owned input',
   assert.deepEqual([...new Uint8Array(message.formDataBytes)], [2]);
   assert.deepEqual([...source], [99, 1, 2, 3, 88]);
 });
+
+test('immutable font configurations avoid retransferring default and registered fonts', async () => {
+  const processor = respondingProcessor(() => ({ result: true })),
+    font = new Uint8Array([7, 8]),
+    face = new Uint8Array([9, 10, 11]);
+  await processor.requestSource(
+    'pdf-inspect',
+    { font, fonts: [{ name: 'Custom', bytes: face }], fontConfigurationKey: 'fonts-v1' },
+    'source-a',
+    () => {
+      throw new Error('A resident session must not load the source.');
+    },
+  );
+  const message = processor.worker.messages[0];
+  assert.equal(message.font, undefined);
+  assert.equal(message.fonts, undefined);
+  assert.equal(message.fontConfigurationOnly, true);
+  assert.equal(processor.stats().fontBytesSent, 0);
+  assert.equal(processor.stats().sourceBytesSent, 0);
+  assert.deepEqual([...font], [7, 8]);
+  assert.deepEqual([...face], [9, 10, 11]);
+});
+
+test('font misses retry inside the same queue item without reading the unchanged PDF', async () => {
+  const processor = respondingProcessor((message) =>
+    message.fontConfigurationOnly
+      ? { error: 'font configuration missing', code: 'PDF_FONT_CACHE_MISS' }
+      : { result: true },
+  );
+  const operation = processor.requestSource(
+    'pdf-edit',
+    { font: new Uint8Array([1, 2]), fontConfigurationKey: 'fonts-v2' },
+    'source-a',
+    () => {
+      throw new Error('The source is still resident.');
+    },
+  );
+  const queued = processor.request('pdf-cache-stats');
+  await Promise.all([operation, queued]);
+  assert.deepEqual(
+    processor.worker.messages.map((message) => message.operation),
+    ['pdf-edit', 'pdf-edit', 'pdf-cache-stats'],
+  );
+  assert.deepEqual([...new Uint8Array(processor.worker.messages[1].font)], [1, 2]);
+  assert.equal(processor.stats().fontBytesSent, 2);
+  assert.equal(processor.stats().fontConfigurationReloads, 1);
+  assert.equal(processor.stats().sourceReloads, 0);
+});
+
+test('a missing source sends its font configuration exactly once with the owned source retry', async () => {
+  const processor = respondingProcessor((message) =>
+    !message.bytes ? { error: 'source missing', code: 'PDF_SOURCE_CACHE_MISS' } : { result: true },
+  );
+  const source = new Uint8Array([1, 2, 3]),
+    font = new Uint8Array([4, 5]);
+  await processor.requestSource(
+    'pdf-inspect',
+    { font, fontConfigurationKey: 'fonts-v1' },
+    'source-a',
+    async () => source,
+  );
+  assert.equal(source.byteLength, 0);
+  assert.equal(processor.worker.messages.length, 2);
+  assert.equal(processor.stats().sourceBytesSent, 3);
+  assert.equal(processor.stats().fontBytesSent, 2);
+  assert.equal(processor.stats().sourceReloads, 1);
+  assert.deepEqual([...font], [4, 5]);
+});
+
+test('binary preparation failures remove the pending request before rejecting', async () => {
+  const processor = respondingProcessor(() => ({ result: true }));
+  await assert.rejects(
+    processor.request('pdf-inspect', { bytes: Symbol('invalid bytes') }),
+    TypeError,
+  );
+  assert.equal(processor.pending.size, 0);
+  assert.equal(processor.worker.messages.length, 0);
+});
+
+test('cancelled preprocessing leaves queued pixel buffers untouched and never enters the worker', async () => {
+  const processor = new Processor();
+  const first = processor.call('ready');
+  const controller = new AbortController();
+  const pixels = new Uint8ClampedArray([10, 20, 30, 255]);
+  const cancelled = processor.call(
+    'process',
+    { pixels, width: 1, height: 1 },
+    {},
+    { signal: controller.signal },
+  );
+  const rejection = assert.rejects(cancelled, { name: 'AbortError' });
+  await Promise.resolve();
+  assert.equal(processor.worker.messages.length, 1);
+  controller.abort();
+  const [{ id }] = processor.worker.messages;
+  processor.worker.onmessage({ data: { id, result: true } });
+  await first;
+  await rejection;
+  assert.equal(processor.worker.messages.length, 1);
+  assert.deepEqual([...pixels], [10, 20, 30, 255]);
+  assert.equal(processor.pending.size, 0);
+  processor.close();
+});

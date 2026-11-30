@@ -41,8 +41,10 @@ export class PdfRenderCache {
       const value = await entry.promise;
       return await action(value);
     } catch (error) {
-      // A malformed/cancelled open is never a permanent negative cache entry.
-      if (!entry.value) this.retire(entry);
+      // A failed range read can destroy an already-open PDF.js transport. It
+      // must be reopened on retry, while an ordinary page-level error leaves a
+      // healthy document reusable.
+      if (!entry.value || entry.value.isUsable?.() === false) this.retire(entry);
       throw error;
     } finally {
       release();

@@ -722,6 +722,10 @@ function ownGeometry(dict, rect) {
   }
 }
 /** Import supported native annotations; unsupported records remain in the source. */
+export function isEditableNativeAnnotationSubtype(subtype) {
+  return Object.hasOwn(KINDS, subtype);
+}
+
 export function readNativeAnnotations(page, viewport) {
   const array = page.node.Annots(),
     annotations = [],

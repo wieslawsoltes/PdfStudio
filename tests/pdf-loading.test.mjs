@@ -250,7 +250,7 @@ test('clearing deduplicated previews cannot reopen or repopulate a retired sourc
   assert.equal(pdfRenderStatistics(assets).previewBytes, 0);
 });
 
-test('lazy annotation import preserves hidden reviews and shares one stripped source for all reviewed pages', async () => {
+test('lazy annotation import preserves hidden reviews and masks appearances without rewriting its source', async () => {
   const pdf = await PDFDocument.load(await (await fixture(3, { annotations: true })).arrayBuffer());
   pdf.getPage(1).node.Annots().lookup(0).set(PDFName.of('F'), PDFNumber.of(2));
   const assets = store(),
@@ -271,12 +271,13 @@ test('lazy annotation import preserves hidden reviews and shares one stripped so
   );
   for (const page of pages.slice(1)) await renderPdfPagePreview(page, assets, 180);
   const stats = pdfRenderStatistics(assets);
-  assert.equal(stats.strippedSources, 1);
-  assert.equal(stats.reviewParses, 2, 'one review read and one shared stripped derivative');
-  assert.equal(stats.opens, 2, 'one original and one shared annotation-free render document');
+  assert.equal(stats.strippedSources, 0);
+  assert.equal(stats.annotationMasks, 3);
+  assert.equal(stats.reviewParses, 1, 'only the original review import parses through PDF-lib');
+  assert.equal(stats.opens, 1, 'all review views reuse the original rendering document');
 });
 
-test('restored annotated pages share one stripped source using only imported review identities', async () => {
+test('restored annotated pages share their original source using only imported review identities', async () => {
   const assets = store();
   const pages = await importPdf(await fixture(3, { annotations: true }), assets, () => {}, 100, {
     lazy: true,
@@ -292,15 +293,75 @@ test('restored annotated pages share one stripped source using only imported rev
     assert.deepEqual(pixel(image, 60, 100), [255, 255, 255, 255]);
   }
   const stats = pdfRenderStatistics(assets);
-  assert.equal(stats.strippedSources, 1);
-  assert.equal(stats.reviewParses, 2, 'one original import and one restored shared derivative');
-  assert.equal(stats.opens, 2, 'one original import and one restored shared render document');
+  assert.equal(stats.strippedSources, 0);
+  assert.equal(stats.annotationMasks, 3);
+  assert.equal(stats.reviewParses, 1, 'restoration does not need another PDF-lib parse');
+  assert.equal(stats.opens, 2, 'one original import and one restored original document');
   const native = await renderPdfPagePreview(
     { ...restored[0], pdfImportedAnnotationIds: [] },
     assets,
     180,
   );
   assert.deepEqual(pixel(native, 60, 100), [0, 0, 255, 255]);
+});
+
+test('scoped review masks preserve foreign artwork and widget appearances without a derivative PDF', async () => {
+  const pdf = await PDFDocument.load(await (await fixture(1, { annotations: true })).arrayBuffer()),
+    page = pdf.getPage(0),
+    field = pdf.getForm().createTextField('native-field');
+  field.setText('Value');
+  field.addToPage(page, {
+    x: 5,
+    y: 120,
+    width: 40,
+    height: 30,
+    backgroundColor: rgb(1, 1, 0),
+    borderWidth: 0,
+  });
+  const appearance = pdf.context.register(
+    pdf.context.flateStream('0 1 0 rg 0 0 30 30 re f', {
+      Type: 'XObject',
+      Subtype: 'Form',
+      BBox: [0, 0, 30, 30],
+      Resources: {},
+    }),
+  );
+  page.node.Annots().push(
+    pdf.context.register(
+      pdf.context.obj({
+        Type: 'Annot',
+        Subtype: 'Stamp',
+        Rect: [60, 120, 90, 150],
+        F: 4,
+        NM: PDFString.of('foreign-artwork'),
+        AP: { N: appearance },
+      }),
+    ),
+  );
+  const file = new File([await pdf.save()], 'Widget-and-artwork.pdf', { type: 'application/pdf' }),
+    assets = store(),
+    [imported] = await importPdf(file, assets, () => {}, 100, { lazy: true });
+  assert.equal(imported.annotations.length, 1);
+  file.arrayBuffer = () => {
+    throw new Error('Review rendering must not parse a full derivative.');
+  };
+  const image = await renderPdfPagePreview(imported, assets, 180);
+  assert.deepEqual(pixel(image, 60, 100), [255, 255, 255, 255], 'the managed square is hidden');
+  assert.deepEqual(pixel(image, 8, 57), [255, 255, 0, 255], 'native widget appearance is retained');
+  assert.deepEqual(pixel(image, 70, 45), [0, 255, 0, 255], 'foreign appearance is retained');
+  const native = await renderPdfPagePreview(
+    { ...imported, pdfImportedAnnotationIds: [] },
+    assets,
+    180,
+  );
+  assert.deepEqual(
+    pixel(native, 60, 100),
+    [0, 0, 255, 255],
+    'the next native view has no leaked mask',
+  );
+  assert.deepEqual(pixel(native, 70, 45), [0, 255, 0, 255]);
+  assert.equal(pdfRenderStatistics(assets).opens, 1);
+  assert.equal(pdfRenderStatistics(assets).strippedSources, 0);
 });
 
 test('native inspection geometry agrees with PDF.js for CropBox origins, rotation and UserUnit', async () => {
@@ -392,9 +453,9 @@ test('native revision inspection avoids another parser, raster, or PNG asset', a
   }));
   await Promise.all(updated.map((page) => renderPdfPagePreview(page, assets, 100)));
   assert.equal(
-    pdfRenderStatistics(assets).strippedSources,
-    1,
-    'all revised siblings share the registered review derivative',
+    pdfRenderStatistics(assets).annotationMasks,
+    3,
+    'all revised siblings use scoped masks on their original rendering document',
   );
 });
 
@@ -428,7 +489,8 @@ test('native annotation mutations explicitly refresh review import and preserve 
     pdfSourceId: revision.pdfSourceId,
   }));
   for (const page of updated) await renderPdfPagePreview(page, assets, 100);
-  assert.equal(pdfRenderStatistics(assets).strippedSources, 1);
+  assert.equal(pdfRenderStatistics(assets).strippedSources, 0);
+  assert.equal(pdfRenderStatistics(assets).annotationMasks, 3);
 });
 
 test('pre-cancelled PDF import performs no parser work or asset writes', async () => {
@@ -474,6 +536,168 @@ test('1,000-page lazy import has zero raster work and one native source asset', 
       sourceBytes: file.size,
       ...stats,
     }),
+  );
+});
+
+test('large PDF opening and first preview read only demanded Blob ranges', async (t) => {
+  const pdf = await PDFDocument.load(await (await fixture(2)).arrayBuffer()),
+    payload = pdf.context.register(pdf.context.stream(new Uint8Array(8 * 1024 * 1024).fill(0xa5)));
+  pdf.catalog.set(PDFName.of('PreservedBinaryPayload'), payload);
+  pdf.getPage(0).node.set(
+    PDFName.of('Annots'),
+    pdf.context.obj([
+      pdf.context.register(
+        pdf.context.obj({
+          Type: 'Annot',
+          Subtype: 'Link',
+          Rect: [50, 20, 90, 40],
+          A: { S: 'URI', URI: PDFString.of('https://example.com/preserved-link') },
+        }),
+      ),
+    ]),
+  );
+  const checkbox = pdf.getForm().createCheckBox('native-checkbox');
+  checkbox.addToPage(pdf.getPage(0), { x: 80, y: 120, width: 20, height: 20 });
+  checkbox.check();
+  const file = new File([await pdf.save()], 'Large-bytes.pdf', { type: 'application/pdf' }),
+    assets = store(),
+    ranges = [],
+    slice = file.slice.bind(file);
+  file.arrayBuffer = () => {
+    throw new Error('The renderer must not materialize the entire source.');
+  };
+  file.slice = (begin, end, type) => {
+    ranges.push([begin, end]);
+    return slice(begin, end, type);
+  };
+  const pages = await importPdf(file, assets, () => {}, 100, { lazy: true }),
+    image = await renderPdfPagePreview(pages[0], assets, 180),
+    stats = pdfRenderStatistics(assets);
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pixel(image, 20, 140), [255, 0, 0, 255]);
+  assert.equal(stats.fullSourceReads, 0);
+  assert.equal(stats.reviewParses, 0, 'links and widgets do not require an editable-review parser');
+  assert.deepEqual(pages[0].annotations, []);
+  assert.deepEqual(pages[0].pdfImportWarnings, []);
+  assert.ok(stats.rangeReads >= 2);
+  assert.ok(stats.sourceReadBytes < file.size / 8);
+  assert.equal(stats.sourceReadBytes, stats.rangeReadBytes);
+  assert.ok(ranges.every(([begin, end]) => end - begin < file.size));
+  assert.equal((await assets.get(pages[0].pdfSourceId)).size, file.size);
+  t.diagnostic(
+    JSON.stringify({
+      workload: '8 MiB retained payload first preview',
+      sourceBytes: file.size,
+      ...stats,
+    }),
+  );
+});
+
+test('range loading a scanned document decodes only the requested page image', async (t) => {
+  const pdf = await PDFDocument.create(),
+    pixels = new Uint8Array(512 * 768 * 3);
+  for (let offset = 0; offset < pixels.length; offset += 3) {
+    pixels[offset] = 12;
+    pixels[offset + 1] = 34;
+    pixels[offset + 2] = 200;
+  }
+  for (let index = 0; index < 4; index++) {
+    const page = pdf.addPage([120, 180]),
+      image = pdf.context.register(
+        pdf.context.stream(pixels.slice(), {
+          Type: 'XObject',
+          Subtype: 'Image',
+          Width: 512,
+          Height: 768,
+          ColorSpace: 'DeviceRGB',
+          BitsPerComponent: 8,
+        }),
+      );
+    page.node.set(PDFName.of('Resources'), pdf.context.obj({ XObject: { Scan: image } }));
+    page.node.addContentStream(
+      pdf.context.register(pdf.context.flateStream('q 120 0 0 180 0 0 cm /Scan Do Q')),
+    );
+  }
+  const file = new File([await pdf.save()], 'Scanned-pages.pdf', { type: 'application/pdf' }),
+    assets = store(),
+    pages = await importPdf(file, assets, () => {}, 100, { lazy: true }),
+    before = pdfRenderStatistics(assets),
+    image = await renderPdfPagePreview(pages[0], assets, 180),
+    after = pdfRenderStatistics(assets);
+  assert.equal(pages.length, 4);
+  assert.equal(before.renders, 0);
+  assert.ok(before.sourceReadBytes < file.size / 4);
+  assert.deepEqual(pixel(image, 60, 90), [12, 34, 200, 255]);
+  assert.equal(after.renders, 1);
+  assert.equal(after.fullSourceReads, 0);
+  assert.ok(after.sourceReadBytes < file.size / 2);
+  t.diagnostic(
+    JSON.stringify({
+      workload: 'four raw scanned pages first preview',
+      sourceBytes: file.size,
+      metadataReadBytes: before.sourceReadBytes,
+      previewReadBytes: after.sourceReadBytes,
+    }),
+  );
+  await clearPdfRenderCache(assets);
+  const slice = file.slice.bind(file);
+  file.slice = (begin, end, type) => {
+    const part = slice(begin, end, type);
+    if (begin >= 65536 && end < file.size - 65536)
+      part.arrayBuffer = async () => {
+        throw new Error('Simulated source I/O failure');
+      };
+    return part;
+  };
+  await assert.rejects(renderPdfPagePreview(pages[1], assets, 180));
+  assert.equal(
+    pdfRenderStatistics(assets).documents,
+    0,
+    'a failed opened range transport is evicted',
+  );
+  file.slice = slice;
+  const retried = await renderPdfPagePreview(pages[1], assets, 180);
+  assert.deepEqual(pixel(retried, 60, 90), [12, 34, 200, 255]);
+});
+
+test('native revision persistence is deferred until metadata and review validation succeed', async () => {
+  const assets = store(),
+    file = await fixture(1),
+    pages = await importPdf(file, assets, () => {}, 100, { lazy: true }),
+    writes = [],
+    persistSource = async (source, id) => {
+      writes.push({ source, id });
+      return assets.put(source, id);
+    },
+    sourceId = crypto.randomUUID();
+  await assert.rejects(
+    revisePdf(file, assets, [0], () => {}, {
+      lazy: true,
+      sourceId,
+      info: inspection(1, { user_unit: -1 }),
+      previousPages: pages,
+      persistSource,
+    }),
+    /Unsupported PDF page transform/,
+  );
+  assert.equal(writes.length, 0);
+  const revised = await revisePdf(file, assets, [0], () => {}, {
+    lazy: true,
+    sourceId,
+    info: inspection(1),
+    previousPages: pages,
+    persistSource,
+  });
+  assert.equal(revised.pdfSourceId, sourceId);
+  assert.deepEqual(writes, [{ source: file, id: sourceId }]);
+  await assert.rejects(
+    revisePdf(file, assets, [0], () => {}, {
+      lazy: true,
+      info: inspection(1),
+      previousPages: pages,
+      persistSource: async () => 'wrong-identity',
+    }),
+    /changed an immutable source identity/,
   );
 });
 

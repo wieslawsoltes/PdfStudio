@@ -43,11 +43,14 @@ import {
 import { browserPixelBudget } from './processing-geometry.js';
 import { PdfRenderCache } from './pdf-render-cache.js';
 import { SharedPdfWorker } from './pdf-render-worker.js';
+import { pdfBlobSource } from './pdf-range-source.js';
+import { rendererAnnotationIds, withHiddenRenderAnnotations } from './pdf-annotation-render.js';
 import { rebasePdfReviewPages } from './pdf-review-rebase.js';
 import {
   drawPdfAnnotations,
   writeNativeAnnotations,
   readNativeAnnotations,
+  isEditableNativeAnnotationSubtype,
   stripManagedAnnotations,
 } from './pdf-annotations.js';
 export { pageGeometry, exportRasterSize } from './pdf-layout.js';
@@ -78,6 +81,13 @@ function renderState(assets) {
       pngAssets: 0,
       reviewParses: 0,
       strippedSources: 0,
+      annotationMasks: 0,
+      sourceReads: 0,
+      sourceReadBytes: 0,
+      rangeReads: 0,
+      rangeReadBytes: 0,
+      fullSourceReads: 0,
+      fullSourceReadBytes: 0,
     };
     renderStates.set(assets, state);
   }
@@ -128,6 +138,13 @@ export function pdfRenderStatistics(assets) {
     pngAssets: s.pngAssets,
     reviewParses: s.reviewParses,
     strippedSources: s.strippedSources,
+    annotationMasks: s.annotationMasks,
+    sourceReads: s.sourceReads,
+    sourceReadBytes: s.sourceReadBytes,
+    rangeReads: s.rangeReads,
+    rangeReadBytes: s.rangeReadBytes,
+    fullSourceReads: s.fullSourceReads,
+    fullSourceReadBytes: s.fullSourceReadBytes,
     previewPages: s.images.size,
     previewBytes: s.imageBytes,
   };
@@ -159,18 +176,36 @@ export async function pdfRenderer() {
       });
   return rendererPromise;
 }
-async function openRenderedPdf(blob, signal) {
+async function openRenderedPdf(blob, signal, state) {
   checkAbort(signal);
   const pdfjs = await pdfRenderer();
-  checkAbort(signal);
-  const data = new Uint8Array(await blob.arrayBuffer());
   checkAbort(signal);
   // Cancellation abandons this caller's wait, not the worker used by other
   // cached documents and immutable source revisions.
   const worker = await waitForPreview(rendererWorker.get(), signal);
   checkAbort(signal);
-  const task = pdfjs.getDocument({
-    data,
+  let task;
+  const source = await pdfBlobSource(pdfjs, blob, {
+    signal,
+    onRead: ({ bytes, kind }) => {
+      if (!state) return;
+      state.sourceReads++;
+      state.sourceReadBytes += bytes;
+      if (kind === 'full') {
+        state.fullSourceReads++;
+        state.fullSourceReadBytes += bytes;
+      } else {
+        state.rangeReads++;
+        state.rangeReadBytes += bytes;
+      }
+    },
+    onFailure: () => {
+      void task?.destroy().catch(() => {});
+    },
+  });
+  checkAbort(signal);
+  task = pdfjs.getDocument({
+    ...source.parameters,
     worker,
     isEvalSupported: false,
     cMapUrl: new URL('vendor/cmaps/', document.baseURI).href,
@@ -184,10 +219,11 @@ async function openRenderedPdf(blob, signal) {
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
   try {
-    const pdf = await task.promise;
+    const pdf = await Promise.race([task.promise, source.failure]);
     checkAbort(signal);
     return pdf;
   } catch (error) {
+    source.abort(error);
     await task.destroy();
     checkAbort(signal);
     throw error;
@@ -196,10 +232,49 @@ async function openRenderedPdf(blob, signal) {
   }
 }
 function resource(blob, pdf) {
-  return { blob, pdf, bytes: blob.size, destroy: () => pdf.loadingTask.destroy() };
+  return {
+    blob,
+    pdf,
+    bytes: blob.size,
+    isUsable: () => !pdf.loadingTask.destroyed,
+    destroy: () => pdf.loadingTask.destroy(),
+  };
 }
-async function sourceResource(blob, signal) {
-  return resource(blob, await openRenderedPdf(blob, signal));
+async function sourceResource(blob, signal, state) {
+  return resource(blob, await openRenderedPdf(blob, signal, state));
+}
+
+/** Authoritative source facts for an unchanged native export. This always
+ * leases the original source, never a preview with removed annotations, and
+ * does not enumerate pages or materialize the entire source buffer. */
+export async function pdfSourcePageCount(sourceId, assets, { signal } = {}) {
+  checkAbort(signal);
+  if (typeof sourceId !== 'string' || !sourceId)
+    throw new Error('The original PDF source is missing.');
+  const state = renderState(assets),
+    generation = state.generation;
+  const checkGeneration = () => {
+    if (generation !== state.generation)
+      throw new DOMException('PDF processing was cancelled.', 'AbortError');
+  };
+  const reading = state.documents.with(
+    sourceId,
+    async () => {
+      const blob = await assets.get(sourceId);
+      checkGeneration();
+      // The caller owns its wait, while another preview/export may share the
+      // same opened source. Project clear still retires this document lease.
+      return sourceResource(blob, undefined, state);
+    },
+    ({ pdf }) => {
+      checkAbort(signal);
+      checkGeneration();
+      if (!Number.isSafeInteger(pdf.numPages) || pdf.numPages < 1)
+        throw new Error('The original PDF has an invalid page count.');
+      return pdf.numPages;
+    },
+  );
+  return waitForPreview(reading, signal);
 }
 function sourceSize(natural, dpi = 200, maxSide = 0) {
   const scale = Math.min(
@@ -213,7 +288,11 @@ function sourceSize(natural, dpi = 200, maxSide = 0) {
     scale,
   ];
 }
-async function renderSourcePage(source, dpi, { maxSide = 0, signal, state, preview = false } = {}) {
+async function renderSourcePage(
+  source,
+  dpi,
+  { maxSide = 0, signal, state, preview = false, annotationMode } = {},
+) {
   checkAbort(signal);
   const natural = source.getViewport({ scale: 1 });
   // A vector preview follows its bounded physical-pixel demand, including
@@ -231,6 +310,7 @@ async function renderSourcePage(source, dpi, { maxSide = 0, signal, state, previ
       canvas,
       viewport,
       background: '#fff',
+      ...(annotationMode === undefined ? {} : { annotationMode }),
     });
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
@@ -293,17 +373,45 @@ export function registerPdfRenderSources(assets, pages) {
 }
 function renderSelection(state, page, sourceId) {
   const ids = page.pdfImportedAnnotationIds || [];
-  if (!ids.length) return { key: sourceId, strips: null };
+  if (!ids.length) return { key: sourceId, page: page.pdfPage, strips: null };
   const record = state.reviews.get(sourceId) || state.projectReviews.get(sourceId);
   if (record && JSON.stringify(record.pages.get(page.pdfPage) || []) === JSON.stringify(ids))
-    return { key: `${sourceId}:review:${record.token}`, strips: record.pages };
+    return { key: `${sourceId}:review:${record.token}`, page: page.pdfPage, strips: record.pages };
   return {
     key: `${sourceId}:page:${page.pdfPage}:${JSON.stringify(ids)}`,
+    page: page.pdfPage,
     strips: new Map([[page.pdfPage, ids]]),
   };
 }
 async function renderedSource(assets, sourceId, selection, action) {
   const state = renderState(assets);
+  const renderIds = rendererAnnotationIds(selection.strips?.get(selection.page));
+  if (renderIds !== null) {
+    const fallback = Symbol('exact-source-strip');
+    const result = await state.documents.with(
+      sourceId,
+      async () => sourceResource(await assets.get(sourceId), undefined, state),
+      async ({ pdf }) => {
+        if (!renderIds.length) return action(pdf, state);
+        if (
+          !Number.isInteger(selection.page) ||
+          selection.page < 0 ||
+          selection.page >= pdf.numPages
+        )
+          throw new Error('The original PDF page is missing.');
+        const page = await pdf.getPage(selection.page + 1),
+          annotations = await page.getAnnotations({ intent: 'any' }),
+          actualIds = new Set(annotations.map((annotation) => annotation.id));
+        if (!renderIds.every((id) => actualIds.has(id))) return fallback;
+        const pdfjs = await pdfRenderer();
+        return withHiddenRenderAnnotations(pdf, renderIds, async () => {
+          state.annotationMasks++;
+          return action(pdf, state, { annotationMode: pdfjs.AnnotationMode.ENABLE_STORAGE });
+        });
+      },
+    );
+    if (result !== fallback) return result;
+  }
   return state.documents.with(
     selection.key,
     async () => {
@@ -321,7 +429,7 @@ async function renderedSource(assets, sourceId, selection, action) {
         });
         state.strippedSources++;
       }
-      return sourceResource(blob);
+      return sourceResource(blob, undefined, state);
     },
     ({ pdf }) => action(pdf, state),
   );
@@ -354,6 +462,14 @@ function pageModel(sourceId, file, index, viewport, review, lazy, rasterId = sou
   );
 }
 const emptyReview = () => ({ annotations: [], importedIds: [], warnings: [] });
+async function persistPdfSource(file, assets, sourceId, options) {
+  const storedId = await (options.persistSource
+    ? options.persistSource(file, sourceId)
+    : assets.put(file, sourceId));
+  if (storedId !== sourceId)
+    throw new Error('The PDF asset store changed an immutable source identity.');
+  return storedId;
+}
 
 export async function importPdf(
   file,
@@ -398,8 +514,7 @@ export async function revisePdf(file, assets, pageIndices, onProgress = () => {}
       )
     ) {
       checkAbort(options.signal);
-      const sourceId = await assets.put(file, options.sourceId);
-      checkAbort(options.signal);
+      const sourceId = options.sourceId || crypto.randomUUID();
       const reviews = new Map(
         options.previousPages.map((page) => [
           page.pdfPage,
@@ -415,6 +530,9 @@ export async function revisePdf(file, assets, pageIndices, onProgress = () => {}
         };
         return pageModel(sourceId, file, index, nativeViewport(pages[index]), review, true);
       });
+      checkAbort(options.signal);
+      await persistPdfSource(file, assets, sourceId, options);
+      checkAbort(options.signal);
       recordReviews(renderState(assets), sourceId, reviews);
       return complete({ pdfSourceId: sourceId, pages: result, pageCount: pages.length });
     }
@@ -496,7 +614,7 @@ async function readPdf(file, assets, onProgress, remaining, selected, options) {
   try {
     return await state.documents.with(
       key,
-      () => sourceResource(file, options.signal),
+      () => sourceResource(file, options.signal, state),
       async ({ pdf: original }) => {
         checkAbort(options.signal);
         if (original.isPureXfa)
@@ -511,26 +629,13 @@ async function readPdf(file, assets, onProgress, remaining, selected, options) {
         const reviews = new Map(),
           viewports = new Map();
         let sourceDocument,
+          sourceDocumentPromise,
           lastMetadataProgress = -Infinity;
-        for (const [position, index] of indices.entries()) {
+        const readMetadata = async (index) => {
           checkAbort(options.signal);
-          const now = performance.now();
-          // Metadata is much cheaper than a host/UI publication. Publish at a
-          // human-readable rate instead of serializing the whole project once
-          // for each page of a large document.
-          if (
-            position === 0 ||
-            position === indices.length - 1 ||
-            now - lastMetadataProgress >= 60
-          ) {
-            lastMetadataProgress = now;
-            onProgress(
-              `Reading ${file.name || 'PDF'}: page ${index + 1} of ${original.numPages}`,
-              position / Math.max(1, indices.length),
-            );
-          }
           const source = await original.getPage(index + 1);
           try {
+            checkAbort(options.signal);
             const viewport = source.getViewport({ scale: 1 });
             viewports.set(index, viewport);
             let review = emptyReview();
@@ -538,11 +643,20 @@ async function readPdf(file, assets, onProgress, remaining, selected, options) {
             // byte copy entirely for these documents, retaining exact review
             // import for pages that do have annotations (including unsupported).
             const annotations = await source.getAnnotations({ intent: 'any' });
-            if (annotations.length) {
-              if (!sourceDocument) {
-                sourceDocument = await PDFDocument.load(await file.arrayBuffer());
+            checkAbort(options.signal);
+            if (
+              annotations.some(
+                (annotation) =>
+                  !annotation.subtype || isEditableNativeAnnotationSubtype(annotation.subtype),
+              )
+            ) {
+              sourceDocumentPromise ||= (async () => {
+                const document = await PDFDocument.load(await file.arrayBuffer());
                 state.reviewParses++;
-              }
+                return document;
+              })();
+              sourceDocument = await sourceDocumentPromise;
+              checkAbort(options.signal);
               review = readNativeAnnotations(sourceDocument.getPage(index), viewport);
             }
             reviews.set(index, review);
@@ -550,14 +664,33 @@ async function readPdf(file, assets, onProgress, remaining, selected, options) {
           } finally {
             source.cleanup();
           }
-          // Yield between bounded metadata batches; never block input while
-          // enumerating a very large page tree.
-          if (position % 32 === 31) await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        // Batch independent metadata requests to amortize cross-worker round
+        // trips while bounding live page work. Every batch settles before the
+        // document lease can close, including cancellation and malformed pages.
+        for (let position = 0; position < indices.length; position += 8) {
+          checkAbort(options.signal);
+          const batch = indices.slice(position, position + 8),
+            now = performance.now();
+          if (
+            position === 0 ||
+            position + batch.length === indices.length ||
+            now - lastMetadataProgress >= 60
+          ) {
+            lastMetadataProgress = now;
+            onProgress(
+              `Reading ${file.name || 'PDF'}: page ${batch[0] + 1} of ${original.numPages}`,
+              position / Math.max(1, indices.length),
+            );
+          }
+          const completed = await Promise.allSettled(batch.map(readMetadata)),
+            failure = completed.find((result) => result.status === 'rejected');
+          if (failure) throw failure.reason;
+          if ((position + batch.length) % 32 === 0)
+            await new Promise((resolve) => setTimeout(resolve, 0));
         }
         checkAbort(options.signal);
-        const storedId = await assets.put(file, sourceId);
-        if (storedId !== sourceId)
-          throw new Error('The PDF asset store changed an immutable source identity.');
+        await persistPdfSource(file, assets, sourceId, options);
         const allReviews = new Map(
           (options.previousPages || []).map((page) => [
             page.pdfPage,
@@ -582,6 +715,8 @@ async function readPdf(file, assets, onProgress, remaining, selected, options) {
               new Blob([await sourceDocument.save({ updateFieldAppearances: false })], {
                 type: 'application/pdf',
               }),
+              options.signal,
+              state,
             );
           }
           try {
@@ -639,13 +774,14 @@ export async function rasterizePdfPage(page, assets, dpi, { signal } = {}) {
   const sourceId = page.pdfSourceId,
     state = renderState(assets);
   const selection = renderSelection(state, page, sourceId);
-  return renderedSource(assets, sourceId, selection, async (pdf) => {
+  return renderedSource(assets, sourceId, selection, async (pdf, state, rendering = {}) => {
     checkAbort(signal);
     if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
       throw new Error('The original PDF page is missing.');
     return renderSourcePage(await pdf.getPage(page.pdfPage + 1), clamp(dpi, 72, 600), {
       signal,
       state,
+      ...rendering,
     });
   });
 }
@@ -715,7 +851,7 @@ export async function renderPdfPagePreview(page, assets, maxSide = 0, { signal }
       throw new DOMException('The PDF preview session was closed.', 'AbortError');
     return renderPdfPagePreview(page, assets, maxSide, { signal });
   }
-  const job = renderedSource(assets, sourceId, selection, async (pdf) => {
+  const job = renderedSource(assets, sourceId, selection, async (pdf, state, rendering = {}) => {
     checkAbort(signal);
     if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
       throw new Error('The original PDF page is missing.');
@@ -724,6 +860,7 @@ export async function renderPdfPagePreview(page, assets, maxSide = 0, { signal }
       signal,
       state,
       preview: true,
+      ...rendering,
     });
   });
   state.imageJobs.set(key, { promise: job, signal, resolution: required });

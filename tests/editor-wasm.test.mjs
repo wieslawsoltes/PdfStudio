@@ -371,6 +371,100 @@ if (binary) {
     }
   });
 
+  test('actual Wasm checkpoint artifacts append, transfer once, compact, and rewrite explicit clears', async () => {
+    for (const useObjectStreams of [false, true]) {
+      const pdf = await PDFDocument.load(await fixture());
+      let current = new Uint8Array(await pdf.save({ useObjectStreams }));
+      const session = new engine.PdfEditorSession(current, '{}');
+      try {
+        for (const title of ['Checkpoint first', 'Checkpoint second']) {
+          commands(session, [{ type: 'set_metadata', metadata: { title } }]);
+          const checkpoint = session.saveCheckpointDelta();
+          try {
+            assert.equal(checkpoint.kind(), 'append');
+            assert.equal(checkpoint.baseLength(), current.length);
+            assert.ok(checkpoint.changedObjects() > 0);
+            const suffix = checkpoint.takeBytes();
+            assert.equal(checkpoint.takeBytes().length, 0, 'artifact transfers its bytes once');
+            assert.equal(checkpoint.length(), current.length + suffix.length);
+            const next = new Uint8Array(checkpoint.length());
+            next.set(current);
+            next.set(suffix, current.length);
+            current = next;
+          } finally {
+            checkpoint.free();
+          }
+          assert.equal((await PDFDocument.load(current)).getTitle(), title);
+          assert.equal(inspect(session).original_bytes, current.length);
+          assert.deepEqual(session.save(), current);
+        }
+        const run = JSON.parse(session.textRuns(0)).find(
+          (run) => run.text === 'Original invoice text',
+        );
+        commands(session, [
+          {
+            type: 'replace_text_run',
+            page: 0,
+            run: run.index,
+            expected_text: run.text,
+            text: 'Appended invoice text',
+          },
+        ]);
+        const textCheckpoint = session.saveCheckpointDelta();
+        try {
+          assert.equal(textCheckpoint.kind(), 'append');
+          assert.equal(textCheckpoint.baseLength(), current.length);
+          const next = new Uint8Array(textCheckpoint.length());
+          next.set(current);
+          next.set(textCheckpoint.takeBytes(), current.length);
+          current = next;
+          assert.match(await extractedText(current), /Appended invoice text/);
+          assert.doesNotMatch(await extractedText(current), /Original invoice text/);
+        } finally {
+          textCheckpoint.free();
+        }
+        const compact = session.saveCompacted();
+        assert.equal((await PDFDocument.load(compact)).getTitle(), 'Checkpoint second');
+        assert.equal(
+          Buffer.from(compact)
+            .toString('latin1')
+            .match(/startxref/g)?.length,
+          1,
+        );
+        assert.deepEqual(session.save(), current, 'export must not replace the working source');
+        const unchanged = session.saveCheckpointDelta();
+        try {
+          assert.equal(unchanged.kind(), 'unchanged');
+          assert.equal(unchanged.baseLength(), current.length);
+          assert.equal(unchanged.length(), current.length);
+          assert.equal(unchanged.takeBytes().length, 0);
+        } finally {
+          unchanged.free();
+        }
+        commands(session, [{ type: 'set_metadata', metadata: { title: '' } }]);
+        const cleared = session.saveCheckpointDelta();
+        try {
+          assert.equal(cleared.kind(), 'replace');
+          assert.equal(cleared.baseLength(), current.length);
+          const bytes = cleared.takeBytes();
+          assert.equal(bytes.length, cleared.length());
+          assert.equal((await PDFDocument.load(bytes)).getTitle() || '', '');
+          assert.equal(
+            Buffer.from(bytes)
+              .toString('latin1')
+              .match(/startxref/g)?.length,
+            1,
+          );
+          assert.deepEqual(session.save(), bytes);
+        } finally {
+          cleared.free();
+        }
+      } finally {
+        session.free();
+      }
+    }
+  });
+
   test('actual worker exposes native editing and assembly and releases bounded sessions', async (t) => {
     const source = (await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8'))
       .replaceAll("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href))
@@ -389,14 +483,22 @@ if (binary) {
       .replace(
         "'./lib/pdf-session-cache.js'",
         JSON.stringify(new URL('../web/lib/pdf-session-cache.js', import.meta.url).href),
+      )
+      .replace(
+        "'./lib/pdf-cmap-checkpoint.js'",
+        JSON.stringify(new URL('../web/lib/pdf-cmap-checkpoint.js', import.meta.url).href),
       );
     const worker = join(temporary, 'editing-worker.mjs');
     await writeFile(worker, source);
+    let transferReplies = false;
     const previousSelf = globalThis.self,
       messages = [];
     globalThis.self = {
       postMessage(message, transfer = []) {
-        messages.push({ message, transfer });
+        messages.push({
+          message: transferReplies ? structuredClone(message, { transfer }) : message,
+          transfer,
+        });
       },
     };
     try {
@@ -622,6 +724,88 @@ if (binary) {
           assert.equal((await call({ operation: 'pdf-cache-stats' })).message.result.entries, 0);
         },
       );
+      await t.test(
+        'delta worker replies survive real transfer and retain compact export sessions',
+        async () => {
+          await call({ operation: 'pdf-cache-clear' });
+          const before = (await call({ operation: 'pdf-cache-stats' })).message.result;
+          const fontConfigurationKey = 'delta-fonts';
+          let current = bytes,
+            sourceKey = 'delta-original';
+          const first = await call({
+            operation: 'pdf-inspect',
+            sourceKey,
+            bytes,
+            font,
+            fontConfigurationKey,
+            page: 0,
+          });
+          assert.equal(first.message.error, undefined, first.message.error);
+          transferReplies = true;
+          try {
+            for (let index = 1; index <= 3; index++) {
+              const resultSourceKey = `delta-${index}`;
+              const edited = await call({
+                operation: 'pdf-edit',
+                sourceKey,
+                resultSourceKey,
+                fontConfigurationKey,
+                fontConfigurationOnly: true,
+                checkpointFormat: 'delta-v1',
+                page: 0,
+                commands: [{ type: 'set_metadata', metadata: { title: `Delta ${index}` } }],
+              });
+              assert.equal(edited.message.error, undefined, edited.message.error);
+              assert.ok(edited.transfer.every((buffer) => buffer.byteLength === 0));
+              const { checkpoint, bytes: suffix, info } = edited.message.result;
+              assert.equal(checkpoint.kind, 'append');
+              assert.equal(checkpoint.baseLength, current.length);
+              assert.equal(checkpoint.length, current.length + suffix.length);
+              assert.equal(info.original_bytes, checkpoint.length);
+              const next = new Uint8Array(checkpoint.length);
+              next.set(current);
+              next.set(suffix, current.length);
+              current = next;
+              sourceKey = resultSourceKey;
+              assert.equal((await PDFDocument.load(current)).getTitle(), `Delta ${index}`);
+            }
+            const compacted = await call({
+              operation: 'pdf-save-compacted',
+              sourceKey,
+            });
+            assert.equal(compacted.message.error, undefined, compacted.message.error);
+            assert.equal(
+              (await PDFDocument.load(compacted.message.result.bytes)).getTitle(),
+              'Delta 3',
+            );
+            assert.equal(
+              Buffer.from(compacted.message.result.bytes)
+                .toString('latin1')
+                .match(/startxref/g)?.length,
+              1,
+            );
+            const reread = await call({
+              operation: 'pdf-inspect',
+              sourceKey,
+              bytes: current,
+              fontConfigurationKey,
+              fontConfigurationOnly: true,
+              page: 0,
+            });
+            assert.equal(reread.message.error, undefined, reread.message.error);
+            assert.equal(reread.message.result.info.original_bytes, current.length);
+            const after = (await call({ operation: 'pdf-cache-stats' })).message.result;
+            assert.equal(after.opens - before.opens, 1);
+            assert.equal(after.fontRegistrations - before.fontRegistrations, 1);
+            assert.equal(after.incrementalCheckpoints - before.incrementalCheckpoints, 3);
+            assert.equal(after.cmapPasses - before.cmapPasses, 1);
+            assert.equal(after.sourceMaterializations - before.sourceMaterializations, 0);
+          } finally {
+            transferReplies = false;
+            await call({ operation: 'pdf-cache-clear' });
+          }
+        },
+      );
       await t.test('all named preflight profiles use their distinct native checks', async () => {
         const expected = {
           general: [],
@@ -662,6 +846,38 @@ if (binary) {
           assert.equal(rejected.message.result, undefined);
         }
       });
+      await t.test(
+        'a project compaction hint cannot rewrite an incremental signed source',
+        async () => {
+          const signing = new engine.PdfSigningSession(
+            bytes,
+            JSON.stringify({
+              fieldName: 'CompactionSignature',
+              cmsCapacity: 8192,
+            }),
+          );
+          let signed;
+          try {
+            // A prepared signature revision has the same /Sig and /ByteRange
+            // structure used by compaction policy; no signing authority is needed.
+            signed = signing.preparedBytes();
+          } finally {
+            signing.free();
+          }
+          assert.ok(Buffer.from(signed).toString('latin1').includes('/Prev'));
+          const original = signed.slice();
+          const response = await call({
+            operation: 'pdf-save-compacted',
+            sourceKey: 'signed-compaction-hint',
+            bytes: signed,
+          });
+          assert.equal(response.message.error, undefined, response.message.error);
+          assert.deepEqual(response.message.result, { unchanged: true });
+          assert.deepEqual(signed, original);
+          assert.equal(response.transfer.length, 0);
+          await call({ operation: 'pdf-cache-clear' });
+        },
+      );
       await t.test(
         'FDF and XFDF names roundtrip values through the native worker bridge',
         async () => {

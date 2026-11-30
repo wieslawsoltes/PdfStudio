@@ -1,7 +1,7 @@
 //! Stateful, bounded bridge to the original-document editor. The worker owns
 //! sessions and frees them on success and on failure; byte arrays never use JSON.
 use crate::{js_error, parse_json};
-use pdf_studio_pdf::{Command, OpenOptions, PdfEditor};
+use pdf_studio_pdf::{CheckpointDelta, CheckpointKind, Command, OpenOptions, PdfEditor};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -9,13 +9,51 @@ pub struct PdfEditorSession {
     editor: PdfEditor,
 }
 
+/// A checkpoint transfers only its new bytes. The caller composes append bytes
+/// with the immutable base; binary data is never encoded into JSON arrays.
+#[wasm_bindgen]
+pub struct PdfCheckpointArtifact {
+    checkpoint: CheckpointDelta,
+}
+
+#[wasm_bindgen]
+impl PdfCheckpointArtifact {
+    pub fn kind(&self) -> String {
+        match self.checkpoint.kind {
+            CheckpointKind::Append => "append",
+            CheckpointKind::Replace => "replace",
+            CheckpointKind::Unchanged => "unchanged",
+        }
+        .into()
+    }
+
+    #[wasm_bindgen(js_name = baseLength)]
+    pub fn base_length(&self) -> usize {
+        self.checkpoint.base_length
+    }
+
+    pub fn length(&self) -> usize {
+        self.checkpoint.length
+    }
+
+    #[wasm_bindgen(js_name = changedObjects)]
+    pub fn changed_objects(&self) -> usize {
+        self.checkpoint.changed_objects
+    }
+
+    #[wasm_bindgen(js_name = takeBytes)]
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.checkpoint.bytes)
+    }
+}
+
 #[wasm_bindgen]
 impl PdfEditorSession {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: &[u8], options: &str) -> Result<Self, JsValue> {
+    pub fn new(bytes: Vec<u8>, options: &str) -> Result<Self, JsValue> {
         let options: OpenOptions = parse_json(options, 8192, "PDF open options")?;
         Ok(Self {
-            editor: PdfEditor::open(bytes, options).map_err(js_error)?,
+            editor: PdfEditor::open_owned(bytes, options).map_err(js_error)?,
         })
     }
     #[wasm_bindgen(js_name = setFont)]
@@ -344,5 +382,17 @@ impl PdfEditorSession {
     #[wasm_bindgen(js_name = saveCheckpoint)]
     pub fn save_checkpoint(&mut self) -> Result<Vec<u8>, JsValue> {
         self.editor.save_checkpoint().map_err(js_error)
+    }
+
+    #[wasm_bindgen(js_name = saveCheckpointDelta)]
+    pub fn save_checkpoint_delta(&mut self) -> Result<PdfCheckpointArtifact, JsValue> {
+        Ok(PdfCheckpointArtifact {
+            checkpoint: self.editor.save_checkpoint_delta().map_err(js_error)?,
+        })
+    }
+
+    #[wasm_bindgen(js_name = saveCompacted)]
+    pub fn save_compacted(&self) -> Result<Vec<u8>, JsValue> {
+        self.editor.save_compacted().map_err(js_error)
     }
 }

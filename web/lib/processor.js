@@ -4,6 +4,14 @@ export class Processor {
     this.serial = Promise.resolve();
     this.sequence = 0;
     this.pending = new Map();
+    this.counters = {
+      requests: 0,
+      sourceReloads: 0,
+      sourceBytesSent: 0,
+      fontBytesSent: 0,
+      fontConfigurationProbes: 0,
+      fontConfigurationReloads: 0,
+    };
     this.worker = new Worker(new URL('processing-worker.js', document.baseURI), { type: 'module' });
     this.worker.onmessage = ({ data }) => {
       const item = this.pending.get(data.id);
@@ -23,9 +31,13 @@ export class Processor {
       this.pending.clear();
     };
   }
-  call(operation, image = {}, settings = {}) {
+  call(operation, image = {}, settings = {}, { signal } = {}) {
     const run = () =>
       new Promise((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(signal.reason || new DOMException('Processing cancelled.', 'AbortError'));
+          return;
+        }
         if (this.failure) {
           reject(this.failure);
           return;
@@ -62,14 +74,34 @@ export class Processor {
    */
   requestSource(operation, payload, sourceKey, loadBytes) {
     return this.enqueue(async () => {
-      try {
-        return await this.send(operation, { ...payload, sourceKey });
-      } catch (error) {
-        if (error.code !== 'PDF_SOURCE_CACHE_MISS') throw error;
-        const bytes = await loadBytes();
-        return this.send(operation, { ...payload, sourceKey, bytes }, new Set(['bytes']));
+      let data = { ...payload, sourceKey },
+        owned = new Set();
+      if (payload.fontConfigurationKey) {
+        delete data.font;
+        delete data.fonts;
+        data.fontConfigurationOnly = true;
+        this.counters.fontConfigurationProbes++;
       }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await this.send(operation, data, owned);
+        } catch (error) {
+          if (error.code === 'PDF_SOURCE_CACHE_MISS' && !owned.has('bytes')) {
+            const bytes = await loadBytes();
+            data = { ...payload, sourceKey, bytes, fontConfigurationOnly: false };
+            owned = new Set(['bytes']);
+            this.counters.sourceReloads++;
+          } else if (error.code === 'PDF_FONT_CACHE_MISS' && data.fontConfigurationOnly) {
+            data = { ...payload, sourceKey, fontConfigurationOnly: false };
+            this.counters.fontConfigurationReloads++;
+          } else throw error;
+        }
+      }
+      throw new Error('The PDF processing worker could not retain its source configuration.');
     });
+  }
+  stats() {
+    return { ...this.counters, pending: this.pending.size };
   }
   enqueue(run) {
     const task = this.serial.then(run, run);
@@ -83,19 +115,41 @@ export class Processor {
       this.pending.set(id, { resolve, reject });
       const data = { ...payload, id, operation };
       const transfer = [];
-      for (const name of ['bytes', 'font', 'imageBytes', 'clipboardBytes', 'formDataBytes', 'cms'])
-        if (data[name]) {
-          data[name] = transferBuffer(data[name], owned.has(name));
-          transfer.push(data[name]);
-        }
-      if (Array.isArray(data.fonts))
-        data.fonts = data.fonts.map((font) => {
-          const bytes = transferBuffer(font.bytes);
-          transfer.push(bytes);
-          return { name: font.name, faceIndex: font.faceIndex ?? 0, bytes };
-        });
       try {
+        for (const name of [
+          'bytes',
+          'font',
+          'imageBytes',
+          'imagePixels',
+          'clipboardBytes',
+          'formDataBytes',
+          'attachmentBytes',
+          'outputProfileBytes',
+          'otherBytes',
+          'cms',
+        ])
+          if (data[name]) {
+            data[name] = transferBuffer(data[name], owned.has(name));
+            transfer.push(data[name]);
+          }
+        if (Array.isArray(data.fonts))
+          data.fonts = data.fonts.map((font) => {
+            const bytes = transferBuffer(font.bytes);
+            transfer.push(bytes);
+            return { name: font.name, faceIndex: font.faceIndex ?? 0, bytes };
+          });
+        const sourceBytes = data.bytes?.byteLength || 0,
+          fontBytes =
+            (data.font?.byteLength || 0) +
+            (data.fonts || []).reduce((sum, face) => sum + face.bytes.byteLength, 0);
         this.worker.postMessage(data, transfer);
+        // Reading diagnostics must not make an otherwise idle pipeline change
+        // its own observable counters on every poll.
+        if (operation !== 'pdf-cache-stats') {
+          this.counters.requests++;
+          this.counters.sourceBytesSent += sourceBytes;
+          this.counters.fontBytesSent += fontBytes;
+        }
       } catch (error) {
         this.pending.delete(id);
         reject(error);

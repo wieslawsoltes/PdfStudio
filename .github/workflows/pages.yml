@@ -112,6 +112,7 @@ jobs:
           cp tmp/object-editing.json dist/screenshots/
           cp tmp/document-tools.json dist/screenshots/
           cp tmp/pdf-browser-performance.json dist/screenshots/
+          cp tmp/asset-storage-performance.json dist/screenshots/
           cp tmp/pdf-browser-performance-*.png dist/screenshots/
           cp tmp/object-edited.pdf dist/screenshots/
           cp tmp/object-cross-document.pdf dist/screenshots/
@@ -131,6 +132,7 @@ jobs:
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json
+            tmp/asset-storage-performance.json
             tmp/pdf-browser-performance-*.png
             tmp/object-edited.pdf
             tmp/object-cross-document.pdf
@@ -150,6 +152,7 @@ jobs:
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json
+            tmp/asset-storage-performance.json
             tmp/pdf-browser-performance-*.png
           if-no-files-found: ignore
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa

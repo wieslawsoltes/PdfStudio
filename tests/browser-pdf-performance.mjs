@@ -92,10 +92,16 @@ async function idle() {
 async function storageInventory() {
   return page.evaluate(`new Promise((resolve,reject)=>{
     const request=indexedDB.open('pdf-studio-v1');request.onerror=()=>reject(request.error);
-    request.onsuccess=()=>{const db=request.result,tx=db.transaction('assets','readonly');
-      const result={count:0,bytes:0,types:{}};const cursor=tx.objectStore('assets').openCursor();
-      cursor.onsuccess=()=>{const item=cursor.result;if(!item)return;const blob=item.value;
-        result.count++;result.bytes+=blob.size;result.types[blob.type]=(result.types[blob.type]||0)+1;item.continue();};
+    request.onsuccess=()=>{const db=request.result,stores=['assets'];if(db.objectStoreNames.contains('assetFragments'))stores.push('assetFragments');
+      const tx=db.transaction(stores,'readonly');
+      const result={count:0,bytes:0,types:{},storedBlobBytes:0,revisionMetadataBytes:0,revisions:0,fragments:0};
+      for(const store of stores){const cursor=tx.objectStore(store).openCursor();
+      cursor.onsuccess=()=>{const item=cursor.result;if(!item)return;const value=item.value;
+        if(store==='assets'){result.count++;result.bytes+=value.size;result.types[value.type]=(result.types[value.type]||0)+1;}
+        else result.fragments++;
+        if(value instanceof Blob)result.storedBlobBytes+=value.size;
+        else{result.revisions++;result.revisionMetadataBytes+=new TextEncoder().encode(JSON.stringify(value)).length;}
+        item.continue();};}
       tx.oncomplete=()=>{db.close();resolve(result);};tx.onerror=()=>{db.close();reject(tx.error);};};})`);
 }
 async function readSaved(count, expected) {
@@ -393,12 +399,13 @@ try {
         const expected='Performance page 1 revision ${iteration - 1}',text='Performance page 1 revision ${iteration}';
         const run=__pdfPerformance.runs.find(run=>run.text===expected&&run.editable);
         if(!run)throw new Error('Missing editable text '+expected);
-        const started=performance.now();const result=await pdfStudioHost.pdf.apply([{type:'replace_text_run',page:0,run:run.index,expected_text:expected,text}]);
+        const started=performance.now();const result=await pdfStudioHost.pdf.apply([{type:'replace_text_run',page:0,run:run.index,expected_text:expected,text}],{includeBytes:false});
         const elapsedMs=performance.now()-started;__pdfPerformance.runs=result.runs;
         if(!result.runs.some(run=>run.text===text))throw new Error('Edit result inspection is stale');
         const timings=(await pdfStudioHost.pdf.performance()).lastEdit;
         if(!timings||!Number.isFinite(timings.totalMs))throw new Error('Edit timings are missing');
-        return {iteration:${iteration},elapsedMs,timings};})()`),
+        if(!(result.sourceBlob instanceof Blob))throw new Error('Missing lazy source revision');
+        return {iteration:${iteration},elapsedMs,timings,checkpoint:result.checkpoint,sourceBytes:result.sourceBlob.size};})()`),
       );
       await idle();
       item.edits.at(-1).preview = await activeRaster();
@@ -419,6 +426,22 @@ try {
     assert(
       item.afterEdits.editor.checkpoints - before.editor.checkpoints === iterations,
       'Each edit must checkpoint exactly once',
+    );
+    assert(
+      item.afterEdits.editor.incrementalCheckpoints > before.editor.incrementalCheckpoints,
+      'Repeated ordinary edits never produced an incremental checkpoint',
+    );
+    assert(
+      item.afterEdits.transport.fontBytesSent === before.transport.fontBytesSent,
+      'Repeated edits retransferred an unchanged font configuration',
+    );
+    assert(
+      item.afterEdits.storage.revisionWrites > before.storage.revisionWrites,
+      'Repeated edits never persisted a shared-prefix revision',
+    );
+    assert(
+      item.afterEdits.editor.sourceMaterializations === before.editor.sourceMaterializations,
+      'Repeated edits materialized a complete cached worker source',
     );
     if (unaffectedId) {
       const deliveries = await page.evaluate(

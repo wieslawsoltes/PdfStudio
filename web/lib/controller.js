@@ -19,9 +19,10 @@ import {
   imageDataCanvas,
   pixelBytes,
 } from './images.js';
-import { Processor } from './processor.js';
+import { Processor, requestPdfSource } from './processor.js';
 import { Camera } from './camera.js';
 import { OcrEngine } from './ocr.js';
+import { ocrSourceKey } from './ocr-source-key.js';
 import {
   importPdf,
   assemblePdf,
@@ -29,6 +30,7 @@ import {
   renderPdfPagePreview,
   clearPdfRenderCache,
   registerPdfRenderSources,
+  pdfSourcePageCount,
 } from './pdf.js';
 import { saveOriginalPdf } from './pdf-native-save.js';
 import { assembleNativePages } from './pdf-native-assembly.js';
@@ -416,9 +418,18 @@ export class StudioController {
     );
   }
   async processed(page, maxSide = 0, options = {}) {
+    options.signal?.throwIfAborted();
     const image = await this.sourceImage(page, maxSide, options);
+    options.signal?.throwIfAborted();
     if (!isEdited(page) && !page.rotation) return image;
-    return this.processor.call('process', image, pipelineFor(page, image.width, image.height));
+    const result = await this.processor.call(
+      'process',
+      image,
+      pipelineFor(page, image.width, image.height),
+      options,
+    );
+    options.signal?.throwIfAborted();
+    return result;
   }
   async sourceImage(page, maxSide = 0, options = {}) {
     return page.pdfLazyRaster
@@ -702,6 +713,7 @@ export class StudioController {
     this.interactionEpoch++;
     this.previewEpoch++;
     this.lastEdit = null;
+    await this.ocrEngine?.close();
     await clearPdfRenderCache(this.assets);
     registerPdfRenderSources(this.assets, document.pages);
     await this.processor.request('pdf-cache-clear');
@@ -903,8 +915,9 @@ export class StudioController {
       throw new Error(
         'Remove redactions before recognizing text. Redacted PDFs omit the text layer for privacy.',
       );
-    const result = await this.ocrEngine.recognize(
-      await this.processed(page, 2600),
+    const result = await this.ocrEngine.recognizeSource(
+      ocrSourceKey(page),
+      (options) => this.processed(page, 2600, options),
       this.ocrLanguage,
     );
     if (
@@ -944,6 +957,20 @@ export class StudioController {
       !document.pages.some((page) => redactedSourceIds.has(page.pdfSourceId));
     const original = preserve
       ? await saveOriginalPdf(document, this.assets, {
+          sourcePageCount: (sourceId) => pdfSourcePageCount(sourceId, this.assets),
+          compactSource: async (sourceId, original) => {
+            if (!(await this.assets.revisionInfo(sourceId)).appended) return original;
+            const result = await requestPdfSource(
+              this.processor,
+              'pdf-save-compacted',
+              {},
+              sourceId,
+              async () => new Uint8Array(await original.arrayBuffer()),
+            );
+            return result.unchanged
+              ? original
+              : new Blob([result.bytes], { type: 'application/pdf' });
+          },
           onWarnings: (notices) => {
             warnings = [...new Set([...warnings, ...notices])];
           },

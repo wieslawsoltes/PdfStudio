@@ -1,3 +1,5 @@
+import { PdfByteSnapshot } from './pdf-byte-snapshot.js';
+
 /** Worker-local parsed PDF revisions. Keys identify immutable source assets;
  * changing a key's bytes is an error, never a cache invalidation strategy.
  *
@@ -103,6 +105,15 @@ export class PdfSessionCache {
       openMs: 0,
       inspectionMs: 0,
       checkpointMs: 0,
+      checkpointPayloadBytes: 0,
+      checkpointDocumentBytes: 0,
+      incrementalCheckpoints: 0,
+      replacementCheckpoints: 0,
+      unchangedCheckpoints: 0,
+      sourceMaterializations: 0,
+      sourceMaterializedBytes: 0,
+      fontPayloadHits: 0,
+      fontPayloadMisses: 0,
     };
   }
   remove(sourceKey, dispose = true) {
@@ -122,6 +133,10 @@ export class PdfSessionCache {
       ...this.counters,
       entries: this.entries.size,
       sourceBytes: this.sourceBytes,
+      sourceSegments: [...this.entries.values()].reduce(
+        (sum, entry) => sum + entry.snapshot.segments,
+        0,
+      ),
       inspectionBytes: [...this.entries.values()].reduce(
         (sum, entry) => sum + entry.inspectionBytes,
         0,
@@ -129,7 +144,7 @@ export class PdfSessionCache {
       limits: { ...this.limits },
     };
   }
-  acquire(data, { mutable = false } = {}) {
+  acquire(data, { mutable = false, ownedInput = false, preserveFonts = false } = {}) {
     const sourceKey = key(data.sourceKey, 'Source key');
     const resultKey = key(data.resultSourceKey, 'Result source key');
     if (resultKey && (!mutable || resultKey === sourceKey || this.entries.has(resultKey)))
@@ -144,25 +159,71 @@ export class PdfSessionCache {
     // Even an explicitly supplied password:null policy is handled by an
     // isolated lease. No credential or nondefault permission option is retained.
     const reusable = sourceKey != null && options && Object.keys(options).length === 0;
-    const configuration = fontConfiguration(data);
     let input = bytes(data.bytes);
     const known = this.entries.get(sourceKey);
     let entry = reusable ? known : null;
-    if (known && input && !equal(known.bytes, input)) {
+    if (known && input && !known.snapshot.equals(input)) {
       this.counters.keyMismatches++;
       throw error(
         'PDF_SOURCE_KEY_MISMATCH',
         'PDF bytes do not match their immutable source identity.',
       );
     }
+    let configurationKey = key(data.fontConfigurationKey, 'Font configuration key');
+    let configuration;
+    if (
+      preserveFonts &&
+      !mutable &&
+      entry &&
+      !('font' in data) &&
+      !('fonts' in data) &&
+      !configurationKey &&
+      data.fontConfigurationOnly !== true
+    ) {
+      // Serialization-only reads need no fonts. Preserve the exact retained
+      // editor configuration instead of reopening it with an empty one.
+      configuration = entry.fonts;
+      configurationKey = entry.fontConfigurationKey;
+    } else if (data.fontConfigurationOnly === true) {
+      if (!known && !input) {
+        this.counters.misses++;
+        throw error('PDF_SOURCE_CACHE_MISS', 'Reload the immutable PDF source and its fonts.');
+      }
+      if (!entry || !configurationKey || entry.fontConfigurationKey !== configurationKey) {
+        this.counters.fontPayloadMisses++;
+        throw error('PDF_FONT_CACHE_MISS', 'Reload the requested immutable font configuration.');
+      }
+      configuration = entry.fonts;
+      this.counters.fontPayloadHits++;
+    } else {
+      configuration = fontConfiguration(data);
+      if (
+        known &&
+        configurationKey &&
+        known.fontConfigurationKey === configurationKey &&
+        !equalFonts(known.fonts, configuration)
+      )
+        throw error(
+          'PDF_FONT_KEY_MISMATCH',
+          'Font bytes do not match their immutable configuration identity.',
+        );
+    }
     if (entry) {
       this.remove(sourceKey, false);
       if (!equalFonts(entry.fonts, configuration)) {
         this.counters.configurationChanges++;
-        input ||= entry.bytes;
+        if (!input) {
+          input = entry.snapshot.materialize();
+          ownedInput = true;
+          this.counters.sourceMaterializations++;
+          this.counters.sourceMaterializedBytes += input.byteLength;
+        }
         entry.editor.free();
         entry = null;
-      } else this.counters.hits++;
+      } else {
+        this.counters.hits++;
+        entry.fontConfigurationKey = configurationKey;
+      }
     }
     if (!entry) {
       if (!input) {
@@ -206,8 +267,9 @@ export class PdfSessionCache {
       const retainable = reusable && byteLength <= this.limits.maxEntryBytes;
       entry = {
         editor,
-        bytes: retainable ? input.slice() : input,
+        snapshot: new PdfByteSnapshot(input, { owned: ownedInput }),
         fonts: retainable ? retainFonts(configuration) : configuration,
+        fontConfigurationKey: configurationKey,
         byteLength,
         retainable,
         inspections: new Map(),
@@ -256,27 +318,84 @@ export class PdfSessionCache {
     }
     return value;
   }
-  checkpoint(lease) {
+  checkpoint(lease, options) {
     const started = this.now();
     let output;
     try {
       output = lease.entry.editor.saveCheckpoint();
-      this.counters.checkpoints++;
     } finally {
       this.counters.checkpointMs += this.now() - started;
     }
-    const entry = lease.entry;
+    this.acceptCheckpoint(
+      lease,
+      {
+        kind: 'replace',
+        baseLength: lease.entry.snapshot.byteLength,
+        length: output.byteLength,
+        bytes: output,
+      },
+      options,
+    );
+    return output;
+  }
+  checkpointDelta(lease, options) {
+    if (typeof lease.entry.editor.saveCheckpointDelta !== 'function') {
+      const baseLength = lease.entry.snapshot.byteLength,
+        bytes = this.checkpoint(lease, options);
+      return { kind: 'replace', baseLength, length: bytes.byteLength, bytes };
+    }
+    const started = this.now();
+    let artifact;
+    try {
+      artifact = lease.entry.editor.saveCheckpointDelta();
+      const revision = {
+        kind: artifact.kind(),
+        baseLength: artifact.baseLength(),
+        length: artifact.length(),
+        bytes: artifact.takeBytes(),
+      };
+      this.acceptCheckpoint(lease, revision, options);
+      return revision;
+    } finally {
+      artifact?.free();
+      this.counters.checkpointMs += this.now() - started;
+    }
+  }
+  acceptCheckpoint(lease, revision, { preservePreparedCMaps = false } = {}) {
+    const entry = lease.entry,
+      { kind, baseLength, length, bytes: output } = revision;
+    if (
+      !['append', 'replace', 'unchanged'].includes(kind) ||
+      !(output instanceof Uint8Array) ||
+      baseLength !== entry.snapshot.byteLength ||
+      !Number.isSafeInteger(length) ||
+      length < 1 ||
+      (kind === 'replace' && length !== output.byteLength) ||
+      (kind !== 'replace' && length !== baseLength + output.byteLength) ||
+      (kind === 'unchanged' && output.byteLength !== 0)
+    )
+      throw error('PDF_CHECKPOINT_INVALID', 'The PDF engine returned an invalid checkpoint.');
     this.invalidate(entry);
-    entry.cmapsPrepared = false;
-    entry.byteLength = output.byteLength + entry.fonts.byteLength;
+    entry.cmapsPrepared &&= preservePreparedCMaps;
+    entry.byteLength = length + entry.fonts.byteLength;
     entry.retainable &&= entry.byteLength <= this.limits.maxEntryBytes;
     if (lease.resultKey && entry.retainable) {
-      // The response buffer is transferred to the host; keep an independent
-      // immutable byte snapshot for collision checks and configuration changes.
-      entry.bytes = output.slice();
+      entry.snapshot =
+        kind === 'replace'
+          ? new PdfByteSnapshot(output)
+          : entry.snapshot.append(output, { baseLength, length });
       lease.retainKey = lease.resultKey;
     }
-    return output;
+    this.counters.checkpoints++;
+    this.counters.checkpointPayloadBytes += output.byteLength;
+    this.counters.checkpointDocumentBytes += length;
+    this.counters[
+      kind === 'append'
+        ? 'incrementalCheckpoints'
+        : kind === 'replace'
+          ? 'replacementCheckpoints'
+          : 'unchangedCheckpoints'
+    ]++;
   }
   release(lease, success) {
     if (lease.released) throw new Error('The PDF source lease has already finished.');
