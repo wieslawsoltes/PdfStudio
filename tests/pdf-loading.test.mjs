@@ -1,9 +1,8 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, copyFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createCanvas, ImageData, DOMMatrix, Path2D } from '@napi-rs/canvas';
 import { PDFDocument, PDFName, PDFNumber, PDFString, rgb, degrees } from 'pdf-lib';
 import {
@@ -19,7 +18,12 @@ import {
 } from '../web/lib/pdf.js';
 import { AssetStore } from '../web/lib/storage.js';
 
-const temporary = await mkdtemp(join(tmpdir(), 'pdf-studio-loading-tests-'));
+// PDF.js resolves its NodeCanvasFactory dependency relative to the copied module.
+// Keep this isolated site below the repository so scanned images use the pinned
+// @napi-rs/canvas package without relying on ambient global module paths.
+const temporaryRoot = fileURLToPath(new URL('../tmp/', import.meta.url));
+await mkdir(temporaryRoot, { recursive: true });
+const temporary = await mkdtemp(join(temporaryRoot, 'pdf-studio-loading-tests-'));
 await mkdir(join(temporary, 'vendor'));
 for (const name of ['pdf.mjs', 'pdf.worker.mjs'])
   await copyFile(
