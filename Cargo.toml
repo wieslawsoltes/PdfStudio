@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/pdf-studio-storage", "crates/pdf-studio-imaging", "crates/pdf-studio-document", "crates/pdf-studio-office", "crates/pdf-studio-pdf", "crates/pdf-studio-signing", "crates/pdf-studio-docusign", "crates/pdf-studio-wasm", "crates/pdf-studio-ui", "apps/pdf-studio"]
-exclude = ["FerroUI"]
+exclude = ["FerroUI", "vendor/lopdf"]
 resolver = "2"
 
 [workspace.package]
@@ -482,3 +482,6 @@ opt-level = 3
 # Pinned source hotfix for Graphite Metal's retained Objective-C objects.
 skia-bindings = { path = "FerroUI/external/rust-skia-bindings" }
 # <<< FerroUI profiles
+
+# PDF Studio: shared immutable stream payloads and source-slice loading.
+lopdf = { path = "vendor/lopdf" }

@@ -7,7 +7,9 @@ license = "MIT OR Apache-2.0"
 description = "Transactional, loss-aware editing of existing PDF object graphs"
 
 [dependencies]
-lopdf = { version = "0.47", default-features = false, features = ["wasm_js"] }
+# The owned-source/COW APIs are supplied by this licensed, pinned local fork.
+# An explicit path also preserves this dependency for consumers of the Git repo.
+lopdf = { path = "../../vendor/lopdf", default-features = false, features = ["wasm_js"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

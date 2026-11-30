@@ -5,7 +5,7 @@
 //! The payload remains reachable from the catalog so full-graph copies and
 //! writes pay its real cost. Both editing paths must produce identical bytes.
 use lopdf::{dictionary, Dictionary, Document, Object, Stream};
-use pdf_studio_pdf::{Command, OpenOptions, PdfEditor, RichTextRun, TextFrame};
+use pdf_studio_pdf::{CheckpointKind, Command, OpenOptions, PdfEditor, RichTextRun, TextFrame};
 use serde_json::{json, Value};
 use std::{hint::black_box, time::Instant};
 
@@ -148,11 +148,54 @@ fn main() -> Result<()> {
         checkpoint_bytes, cold_bytes,
         "retained and reopened edit results diverged"
     );
+    let mut incremental = PdfEditor::open(&source, OpenOptions::default())?;
+    incremental.set_default_font(FONT)?;
+    let mut deltas = Vec::new();
+    timed(&mut rows, "retained_edit_delta", edits, |index| {
+        incremental.apply(&[edit(index)])?;
+        deltas.push(incremental.save_checkpoint_delta()?);
+        Ok(())
+    })?;
+    // Reconstruct and independently reopen each returned revision outside the
+    // timed region. The measured delta path never copies the immutable prefix.
+    let mut assembled =
+        Vec::with_capacity(deltas.last().map_or(source.len(), |delta| delta.length));
+    assembled.extend_from_slice(&source);
+    for (index, delta) in deltas.iter().enumerate() {
+        assert_eq!(delta.base_length, assembled.len());
+        match delta.kind {
+            CheckpointKind::Append => assembled.extend_from_slice(&delta.bytes),
+            CheckpointKind::Replace => assembled = delta.bytes.clone(),
+            CheckpointKind::Unchanged => assert!(delta.bytes.is_empty()),
+        }
+        assert_eq!(delta.length, assembled.len());
+        let checked = PdfEditor::open(&assembled, OpenOptions::default())?;
+        let text = checked.text_runs(0)?;
+        assert!(text
+            .iter()
+            .any(|run| run.text.as_deref()
+                == Some(format!("Edit {index}: Zażółć Ελληνικά").as_str())));
+        assert_eq!(checked.inspect()?.pages.len(), pages);
+        if pages > 1 {
+            assert_eq!(
+                checked.text_runs(pages - 1)?[0].text.as_deref(),
+                Some("Source text")
+            );
+        }
+    }
+    assert_eq!(incremental.save()?, assembled);
+    let delta_info = json!({
+        "appends":deltas.iter().filter(|delta| delta.kind == CheckpointKind::Append).count(),
+        "replacements":deltas.iter().filter(|delta| delta.kind == CheckpointKind::Replace).count(),
+        "transferred_bytes":deltas.iter().map(|delta|delta.bytes.len()).sum::<usize>(),
+        "changed_objects":deltas.iter().map(|delta|delta.changed_objects).collect::<Vec<_>>(),
+        "independent_readbacks":deltas.len(),
+    });
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "pages":pages, "source_bytes":source.len(), "payload_mib":payload_mib,
-            "reads":reads, "edits":edits, "stages":rows,
+            "reads":reads, "edits":edits, "stages":rows, "delta":delta_info,
         }))?
     );
     Ok(())

@@ -366,7 +366,7 @@ fn hash_object(
                 if normalized.content.len() > maximum {
                     return Err(PdfError::Limit("comparison encoded stream bytes".into()));
                 }
-                normalized.content.clone()
+                normalized.content.to_vec()
             };
             budget.stream_bytes = budget
                 .stream_bytes

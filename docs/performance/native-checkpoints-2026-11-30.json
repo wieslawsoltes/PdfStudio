@@ -1,0 +1,1385 @@
+{
+  "scope": "Native Rust old/new comparison against 56cad0a core. Legacy complete checkpoint paths are compared directly, and the new internal delta path is compared with the previous retained complete checkpoint. Source composition, reopening assertions, browser rendering, storage and OCR are outside delta timing.",
+  "method": {
+    "samples_per_profile": 3,
+    "execution": "Fresh processes; sequential alternating old/new order by sample; no concurrent builds or timed browser/OCR runs.",
+    "build": "Rust release opt-level=3, lto=false, panic=unwind, one Cargo job, offline. These match the prior isolated baseline release flags.",
+    "validation": "Both executables assert legacy reopened and retained complete saves produce identical bytes. New executable independently composes and reopens every delta, checks Unicode edit text/page count/untouched last-page text, and compares retained complete save against composed bytes."
+  },
+  "provenance": {
+    "baseline_commit": "56cad0a5e4da2e2a3e0f2fac328097d79205b253",
+    "baseline_executable_sha256": "ae3bdee4c2490c2b2b12189613414ae7a9d933a5a6322396bfc146bef65f80ee",
+    "baseline_source_files_sha256": "0d4232f32b602e7e1b056c9587ea38342b49540edfd7170ae7d2353fdfcadba4",
+    "current_executable_sha256": "9bfa13c0ee5b1b80bbb76ac39448b2d0da3bcb61b137dddfa44f57d0a85f8253",
+    "current_source_files_sha256": "147b7e0d9b97ff2a4d8df4af4a9c121f14142e16cc128b1ab17177a01e198044",
+    "source_files_hashed": 77,
+    "source_hash_order": "Sorted core src/**/*.rs, benchmark example, core Cargo.toml, sorted vendored lopdf src/**/*.rs, vendor Cargo.toml; relative path NUL contents NUL.",
+    "dependency_lock_sha256": "cfdcebf9d87c97c439ff772616398ba206475f1a281d85f5fa3daadad44982f7",
+    "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "exact_final_source_build": true,
+    "started_at": "2026-11-30T14:51:07.685027+00:00",
+    "finished_at": "2026-11-30T14:51:27.115745+00:00"
+  },
+  "profiles": [
+    {
+      "name": "single-page",
+      "arguments": [
+        1,
+        50,
+        7,
+        0
+      ],
+      "samples": [
+        {
+          "variant": "before",
+          "sample": 1,
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.17055499999999998,
+              "per_operation_ms": 0.05685166666666666,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.037917000000000006,
+              "per_operation_ms": 0.0007583400000000001,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.278054,
+              "per_operation_ms": 0.02556108,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.7049559999999999,
+              "per_operation_ms": 0.014099119999999998,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.028383,
+              "per_operation_ms": 0.028383,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 52.315234000000004,
+              "per_operation_ms": 7.473604857142858,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 66.280715,
+              "per_operation_ms": 9.468673571428571,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 47.297666,
+              "per_operation_ms": 6.756809428571429,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 1,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              17,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 400200
+          },
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.131066,
+              "per_operation_ms": 0.04368866666666666,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.04635,
+              "per_operation_ms": 0.0009270000000000001,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.295011,
+              "per_operation_ms": 0.025900219999999998,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.8326979999999999,
+              "per_operation_ms": 0.01665396,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.017034999999999998,
+              "per_operation_ms": 0.017034999999999998,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 53.498295,
+              "per_operation_ms": 7.642613571428571,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 69.673518,
+              "per_operation_ms": 9.953359714285714,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 54.763982000000006,
+              "per_operation_ms": 7.823426,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 49.214539,
+              "per_operation_ms": 7.030648428571429,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 2,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              17,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 400200
+          },
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.09367,
+              "per_operation_ms": 0.031223333333333336,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.030876,
+              "per_operation_ms": 0.00061752,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.272356,
+              "per_operation_ms": 0.02544712,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.798756,
+              "per_operation_ms": 0.01597512,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.014732,
+              "per_operation_ms": 0.014732,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 48.718335,
+              "per_operation_ms": 6.9597621428571435,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 68.852758,
+              "per_operation_ms": 9.836108285714285,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 51.420190999999996,
+              "per_operation_ms": 7.3457415714285705,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 50.256019,
+              "per_operation_ms": 7.179431285714286,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 2,
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.15432099999999999,
+              "per_operation_ms": 0.05144033333333333,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.033691,
+              "per_operation_ms": 0.00067382,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.0667579999999999,
+              "per_operation_ms": 0.02133516,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.675342,
+              "per_operation_ms": 0.013506839999999999,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.022844,
+              "per_operation_ms": 0.022844,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 50.643108999999995,
+              "per_operation_ms": 7.234729857142857,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 68.86946200000001,
+              "per_operation_ms": 9.838494571428573,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 51.978659,
+              "per_operation_ms": 7.425522714285714,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 3,
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.12626900000000002,
+              "per_operation_ms": 0.04208966666666667,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.03325,
+              "per_operation_ms": 0.000665,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.017735,
+              "per_operation_ms": 0.0203547,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.757435,
+              "per_operation_ms": 0.0151487,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.020441,
+              "per_operation_ms": 0.020441,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 52.190866,
+              "per_operation_ms": 7.455838,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 70.94151699999999,
+              "per_operation_ms": 10.134502428571427,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 50.1369,
+              "per_operation_ms": 7.162414285714285,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 3,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              17,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 400200
+          },
+          "edits": 7,
+          "pages": 1,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 694,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 0.12352500000000001,
+              "per_operation_ms": 0.041175,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.047460999999999996,
+              "per_operation_ms": 0.00094922,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.14168,
+              "per_operation_ms": 0.0228336,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.724525,
+              "per_operation_ms": 0.0144905,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 0.017797,
+              "per_operation_ms": 0.017797,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 45.422526999999995,
+              "per_operation_ms": 6.488932428571428,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 65.55027,
+              "per_operation_ms": 9.364324285714286,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 46.338699999999996,
+              "per_operation_ms": 6.619814285714285,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 74.25058,
+              "per_operation_ms": 10.607225714285715,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        }
+      ],
+      "median_ms_per_operation": {
+        "before": {
+          "open": 0.05144033333333333,
+          "page_edit_batch": 0.022844,
+          "page_images": 0.00067382,
+          "page_objects": 0.02133516,
+          "reopen_edit_save": 9.838494571428573,
+          "retained_edit_checkpoint": 7.162414285714285,
+          "standard_font_layout": 0.014099119999999998,
+          "unicode_edit": 7.455838
+        },
+        "after": {
+          "open": 0.041175,
+          "page_edit_batch": 0.017034999999999998,
+          "page_images": 0.0009270000000000001,
+          "page_objects": 0.02544712,
+          "reopen_edit_save": 9.836108285714285,
+          "retained_edit_checkpoint": 7.3457415714285705,
+          "retained_edit_delta": 7.179431285714286,
+          "standard_font_layout": 0.01597512,
+          "unicode_edit": 6.9597621428571435
+        }
+      },
+      "ratios": {
+        "previous_full_checkpoint_over_new_delta": 0.9976297565471709,
+        "previous_full_checkpoint_over_new_full_checkpoint": 0.9750430526405474,
+        "previous_open_over_new_open": 1.2493098563043916
+      },
+      "source_bytes": 694
+    },
+    {
+      "name": "three-thousand-pages",
+      "arguments": [
+        3000,
+        50,
+        7,
+        0
+      ],
+      "samples": [
+        {
+          "variant": "before",
+          "sample": 1,
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 11.944635,
+              "per_operation_ms": 3.981545,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.17042500000000002,
+              "per_operation_ms": 0.0034085000000000005,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.3018299999999998,
+              "per_operation_ms": 0.026036599999999997,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.935121,
+              "per_operation_ms": 0.01870242,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 2.148869,
+              "per_operation_ms": 2.148869,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 65.468899,
+              "per_operation_ms": 9.352699857142856,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 132.638565,
+              "per_operation_ms": 18.94836642857143,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 80.10486399999999,
+              "per_operation_ms": 11.443551999999999,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 1,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              3016,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 629394
+          },
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 10.484547000000001,
+              "per_operation_ms": 3.4948490000000003,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.051146000000000004,
+              "per_operation_ms": 0.00102292,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.071385,
+              "per_operation_ms": 0.0214277,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.7931779999999999,
+              "per_operation_ms": 0.01586356,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.454068,
+              "per_operation_ms": 1.454068,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 68.013632,
+              "per_operation_ms": 9.716233142857144,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 162.448443,
+              "per_operation_ms": 23.20692042857143,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 97.923809,
+              "per_operation_ms": 13.989115571428572,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 65.67699,
+              "per_operation_ms": 9.382427142857143,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 2,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              3016,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 629394
+          },
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 12.412336,
+              "per_operation_ms": 4.137445333333333,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.12239299999999999,
+              "per_operation_ms": 0.0024478599999999996,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 2.261492,
+              "per_operation_ms": 0.04522984,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.697365,
+              "per_operation_ms": 0.013947300000000001,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.1483400000000001,
+              "per_operation_ms": 1.1483400000000001,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 55.038022,
+              "per_operation_ms": 7.8625745714285715,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 138.71847300000002,
+              "per_operation_ms": 19.816924714285715,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 106.413788,
+              "per_operation_ms": 15.201969714285713,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 74.638164,
+              "per_operation_ms": 10.662594857142858,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 2,
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 10.59971,
+              "per_operation_ms": 3.533236666666667,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.06017,
+              "per_operation_ms": 0.0012034,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.037944,
+              "per_operation_ms": 0.02075888,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.7583260000000001,
+              "per_operation_ms": 0.015166520000000001,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.499156,
+              "per_operation_ms": 1.499156,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 54.483112,
+              "per_operation_ms": 7.783301714285714,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 119.815274,
+              "per_operation_ms": 17.116467714285715,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 73.51068500000001,
+              "per_operation_ms": 10.50152642857143,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 3,
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 10.763696,
+              "per_operation_ms": 3.5878986666666663,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.07349,
+              "per_operation_ms": 0.0014698,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 2.834381,
+              "per_operation_ms": 0.05668762,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.8163130000000001,
+              "per_operation_ms": 0.016326260000000002,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 2.768367,
+              "per_operation_ms": 2.768367,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 54.085436,
+              "per_operation_ms": 7.726490857142857,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 123.0968,
+              "per_operation_ms": 17.58525714285714,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 82.69280599999999,
+              "per_operation_ms": 11.813258,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 3,
+          "delta": {
+            "appends": 6,
+            "changed_objects": [
+              3016,
+              8,
+              8,
+              8,
+              8,
+              8,
+              8
+            ],
+            "independent_readbacks": 7,
+            "replacements": 1,
+            "transferred_bytes": 629394
+          },
+          "edits": 7,
+          "pages": 3000,
+          "payload_mib": 0,
+          "reads": 50,
+          "source_bytes": 229463,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 11.923121,
+              "per_operation_ms": 3.9743736666666667,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.06035,
+              "per_operation_ms": 0.001207,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.27542,
+              "per_operation_ms": 0.0255084,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.725036,
+              "per_operation_ms": 0.01450072,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.104455,
+              "per_operation_ms": 1.104455,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 61.757048000000005,
+              "per_operation_ms": 8.82243542857143,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 168.163264,
+              "per_operation_ms": 24.023323428571427,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 97.611221,
+              "per_operation_ms": 13.944460142857142,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 7,
+              "elapsed_ms": 68.584767,
+              "per_operation_ms": 9.797823857142857,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        }
+      ],
+      "median_ms_per_operation": {
+        "before": {
+          "open": 3.5878986666666663,
+          "page_edit_batch": 2.148869,
+          "page_images": 0.0014698,
+          "page_objects": 0.026036599999999997,
+          "reopen_edit_save": 17.58525714285714,
+          "retained_edit_checkpoint": 11.443551999999999,
+          "standard_font_layout": 0.016326260000000002,
+          "unicode_edit": 7.783301714285714
+        },
+        "after": {
+          "open": 3.9743736666666667,
+          "page_edit_batch": 1.1483400000000001,
+          "page_images": 0.001207,
+          "page_objects": 0.0255084,
+          "reopen_edit_save": 23.20692042857143,
+          "retained_edit_checkpoint": 13.989115571428572,
+          "retained_edit_delta": 9.797823857142857,
+          "standard_font_layout": 0.01450072,
+          "unicode_edit": 8.82243542857143
+        }
+      },
+      "ratios": {
+        "previous_full_checkpoint_over_new_delta": 1.1679687415136948,
+        "previous_full_checkpoint_over_new_full_checkpoint": 0.8180325583536072,
+        "previous_open_over_new_open": 0.9027582627065514
+      },
+      "source_bytes": 229463
+    },
+    {
+      "name": "large-retained-payload",
+      "arguments": [
+        3000,
+        50,
+        3,
+        128
+      ],
+      "samples": [
+        {
+          "variant": "before",
+          "sample": 1,
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 646.979606,
+              "per_operation_ms": 215.65986866666665,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.104227,
+              "per_operation_ms": 0.00208454,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.149502,
+              "per_operation_ms": 0.02299004,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.697935,
+              "per_operation_ms": 0.0139587,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 470.245661,
+              "per_operation_ms": 470.245661,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 245.988069,
+              "per_operation_ms": 81.996023,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 960.867239,
+              "per_operation_ms": 320.2890796666667,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 921.228951,
+              "per_operation_ms": 307.076317,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 1,
+          "delta": {
+            "appends": 3,
+            "changed_objects": [
+              10,
+              8,
+              8
+            ],
+            "independent_readbacks": 3,
+            "replacements": 0,
+            "transferred_bytes": 390918
+          },
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 188.618743,
+              "per_operation_ms": 62.872914333333334,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.062023,
+              "per_operation_ms": 0.00124046,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.24164,
+              "per_operation_ms": 0.024832800000000002,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.639578,
+              "per_operation_ms": 0.01279156,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.365886,
+              "per_operation_ms": 1.365886,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 52.198297999999994,
+              "per_operation_ms": 17.399432666666666,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 537.221544,
+              "per_operation_ms": 179.073848,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 463.40645600000005,
+              "per_operation_ms": 154.4688186666667,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 53.398147,
+              "per_operation_ms": 17.799382333333334,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 2,
+          "delta": {
+            "appends": 3,
+            "changed_objects": [
+              10,
+              8,
+              8
+            ],
+            "independent_readbacks": 3,
+            "replacements": 0,
+            "transferred_bytes": 390918
+          },
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 185.22941400000002,
+              "per_operation_ms": 61.74313800000001,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.053851,
+              "per_operation_ms": 0.0010770200000000001,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.046087,
+              "per_operation_ms": 0.02092174,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.6313259999999999,
+              "per_operation_ms": 0.012626519999999999,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.211405,
+              "per_operation_ms": 1.211405,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 52.051359,
+              "per_operation_ms": 17.350452999999998,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 501.17067000000003,
+              "per_operation_ms": 167.05689,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 460.200442,
+              "per_operation_ms": 153.40014733333334,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 51.647364,
+              "per_operation_ms": 17.215788,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 2,
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 371.929643,
+              "per_operation_ms": 123.97654766666666,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.101172,
+              "per_operation_ms": 0.00202344,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.26833,
+              "per_operation_ms": 0.0253666,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.7183470000000001,
+              "per_operation_ms": 0.014366940000000002,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 54.858694,
+              "per_operation_ms": 54.858694,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 208.293327,
+              "per_operation_ms": 69.431109,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 879.903485,
+              "per_operation_ms": 293.3011616666667,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 501.89861,
+              "per_operation_ms": 167.29953666666668,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "before",
+          "sample": 3,
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 359.915283,
+              "per_operation_ms": 119.971761,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.091096,
+              "per_operation_ms": 0.0018219199999999999,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.180218,
+              "per_operation_ms": 0.02360436,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.6980759999999999,
+              "per_operation_ms": 0.013961519999999998,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 52.584748,
+              "per_operation_ms": 52.584748,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 205.58177999999998,
+              "per_operation_ms": 68.52726,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 1474.479335,
+              "per_operation_ms": 491.49311166666666,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 509.93414800000005,
+              "per_operation_ms": 169.97804933333336,
+              "stage": "retained_edit_checkpoint"
+            }
+          ]
+        },
+        {
+          "variant": "after",
+          "sample": 3,
+          "delta": {
+            "appends": 3,
+            "changed_objects": [
+              10,
+              8,
+              8
+            ],
+            "independent_readbacks": 3,
+            "replacements": 0,
+            "transferred_bytes": 390918
+          },
+          "edits": 3,
+          "pages": 3000,
+          "payload_mib": 128,
+          "reads": 50,
+          "source_bytes": 134447202,
+          "stages": [
+            {
+              "count": 3,
+              "elapsed_ms": 185.329814,
+              "per_operation_ms": 61.776604666666664,
+              "stage": "open"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.058347,
+              "per_operation_ms": 0.00116694,
+              "stage": "page_images"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 1.093948,
+              "per_operation_ms": 0.02187896,
+              "stage": "page_objects"
+            },
+            {
+              "count": 50,
+              "elapsed_ms": 0.6262880000000001,
+              "per_operation_ms": 0.012525760000000002,
+              "stage": "standard_font_layout"
+            },
+            {
+              "count": 1,
+              "elapsed_ms": 1.164595,
+              "per_operation_ms": 1.164595,
+              "stage": "page_edit_batch"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 54.027861,
+              "per_operation_ms": 18.009287,
+              "stage": "unicode_edit"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 710.114048,
+              "per_operation_ms": 236.70468266666668,
+              "stage": "reopen_edit_save"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 448.051251,
+              "per_operation_ms": 149.350417,
+              "stage": "retained_edit_checkpoint"
+            },
+            {
+              "count": 3,
+              "elapsed_ms": 61.863899,
+              "per_operation_ms": 20.62129966666667,
+              "stage": "retained_edit_delta"
+            }
+          ]
+        }
+      ],
+      "median_ms_per_operation": {
+        "before": {
+          "open": 123.97654766666666,
+          "page_edit_batch": 54.858694,
+          "page_images": 0.00202344,
+          "page_objects": 0.02360436,
+          "reopen_edit_save": 320.2890796666667,
+          "retained_edit_checkpoint": 169.97804933333336,
+          "standard_font_layout": 0.013961519999999998,
+          "unicode_edit": 69.431109
+        },
+        "after": {
+          "open": 61.776604666666664,
+          "page_edit_batch": 1.211405,
+          "page_images": 0.00116694,
+          "page_objects": 0.02187896,
+          "reopen_edit_save": 179.073848,
+          "retained_edit_checkpoint": 153.40014733333334,
+          "retained_edit_delta": 17.799382333333334,
+          "standard_font_layout": 0.012626519999999999,
+          "unicode_edit": 17.399432666666666
+        }
+      },
+      "ratios": {
+        "previous_full_checkpoint_over_new_delta": 9.54965999101055,
+        "previous_full_checkpoint_over_new_full_checkpoint": 1.1080696615237065,
+        "previous_open_over_new_open": 2.0068527290487648
+      },
+      "source_bytes": 134447202
+    }
+  ]
+}

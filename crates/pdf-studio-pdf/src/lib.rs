@@ -1,9 +1,13 @@
 //! Reusable editing of existing PDF files without converting their pages to images.
 //!
 //! All command batches are atomic. Unmodified saves return the input byte-for-byte.
-//! Edited saves retain the original object graph and perform a full PDF rewrite;
-//! they are not incremental signature-preserving updates or secure redaction.
+//! Explicit saves rewrite the reachable graph. Internal working checkpoints may
+//! append a bounded incremental revision; sanitization and destructive removals
+//! always rewrite. These APIs do not claim signature preservation or redaction.
 mod annotations;
+mod checkpoint;
+mod checkpoint_policy;
+pub use checkpoint::{CheckpointDelta, CheckpointKind};
 mod clipboard;
 mod document_analysis;
 mod text_analysis;
@@ -68,7 +72,7 @@ use lopdf::{Document, LoadOptions, Object};
 pub use model::*;
 
 pub struct PdfEditor {
-    original: Vec<u8>,
+    original: checkpoint::SourceSnapshot,
     accepted_source_bytes: usize,
     document: Document,
     // Validated once per committed graph. Page-local inspection must not walk
@@ -80,10 +84,23 @@ pub struct PdfEditor {
     encrypted_input: bool,
     signed_input: bool,
     warnings: Vec<String>,
+    // The previous committed graph is moved here on the first dirty edit,
+    // without an extra clone. Stream payloads share immutable source slices.
+    checkpoint_base: Option<Document>,
+    rewrite_required: bool,
 }
 
 impl PdfEditor {
-    pub fn open(bytes: &[u8], mut options: OpenOptions) -> Result<Self> {
+    pub fn open(bytes: &[u8], options: OpenOptions) -> Result<Self> {
+        if bytes.len() > options.max_input_bytes {
+            return Err(PdfError::Limit("input PDF bytes".into()));
+        }
+        Self::open_owned(bytes.to_vec(), options)
+    }
+
+    /// Consume an input allocation. The parsed streams and unchanged source
+    /// snapshot share its immutable bytes without an additional payload copy.
+    pub fn open_owned(bytes: Vec<u8>, mut options: OpenOptions) -> Result<Self> {
         if bytes.len() > options.max_input_bytes {
             return Err(PdfError::Limit("input PDF bytes".into()));
         }
@@ -94,8 +111,9 @@ impl PdfEditor {
         {
             return Err(error::invalid("resource limits must be positive"));
         }
-        let document = Document::load_mem_with_options(
-            bytes,
+        let bytes = std::sync::Arc::new(bytes);
+        let mut document = Document::load_shared_with_options(
+            bytes.clone(),
             LoadOptions {
                 password: options.password.take(),
                 strict: options.strict,
@@ -103,6 +121,23 @@ impl PdfEditor {
                 ..Default::default()
             },
         )?;
+        // Incremental PDFs can raise their effective version in the catalog
+        // while keeping the original file header unchanged (ISO 32000, 7.7.2).
+        let catalog_version = document
+            .catalog()
+            .ok()
+            .and_then(|catalog| catalog.get(b"Version").ok())
+            .and_then(|version| version.as_name().ok())
+            .and_then(|version| std::str::from_utf8(version).ok())
+            .map(str::to_owned);
+        if let Some(version) = catalog_version {
+            if matches!(
+                version.as_str(),
+                "1.0" | "1.1" | "1.2" | "1.3" | "1.4" | "1.5" | "1.6" | "1.7" | "2.0"
+            ) {
+                util::ensure_version(&mut document, &version);
+            }
+        }
         if document.is_encrypted() {
             return Err(PdfError::Unsupported(
                 "PDF could not be decrypted with the supplied password".into(),
@@ -125,7 +160,7 @@ impl PdfEditor {
             warnings.push("The input was decrypted. Edited output is unencrypted only when explicitly permitted.".into());
         }
         Ok(Self {
-            original: bytes.to_vec(),
+            original: checkpoint::SourceSnapshot::new(bytes.clone()),
             accepted_source_bytes: bytes.len(),
             document,
             page_ids,
@@ -135,6 +170,8 @@ impl PdfEditor {
             encrypted_input,
             signed_input,
             warnings,
+            checkpoint_base: None,
+            rewrite_required: encrypted_input || signed_input,
         })
     }
 
@@ -282,8 +319,9 @@ impl PdfEditor {
         let mut document = self.document.clone();
         document.encryption_state = None;
         document.trailer.remove(b"Encrypt");
+        document.trailer = checkpoint::plain_trailer(&document.trailer);
         document.prune_objects();
-        let mut bytes = Vec::new();
+        let mut bytes = Vec::with_capacity(checkpoint::serialized_len(&mut document)?);
         document.save_to(&mut bytes)?;
         Ok(bytes)
     }
@@ -568,7 +606,7 @@ impl PdfEditor {
         }
         let mut document = document;
         util::ensure_version(&mut document, "1.7");
-        self.document = document;
+        self.commit_graph(document);
         self.dirty = true;
         self.warnings.extend(outcome.warnings.clone());
         Ok(())
@@ -582,6 +620,13 @@ impl PdfEditor {
             return Err(PdfError::EncryptedDocument);
         }
         Ok(())
+    }
+
+    fn commit_graph(&mut self, document: Document) {
+        let previous = std::mem::replace(&mut self.document, document);
+        if self.checkpoint_base.is_none() {
+            self.checkpoint_base = Some(previous);
+        }
     }
 
     fn page_id(&self, index: usize) -> Result<lopdf::ObjectId> {
@@ -605,7 +650,14 @@ impl PdfEditor {
         // every page of a large document for a one-page transaction.
         let mut page_ids = std::borrow::Cow::Borrowed(self.page_ids.as_slice());
         let mut outcomes = Vec::with_capacity(commands.len());
+        let mut rewrite_required = self.rewrite_required;
         for command in commands {
+            rewrite_required |= checkpoint_policy::requires_rewrite(
+                command,
+                &document,
+                &page_ids,
+                self.options.max_stream_bytes,
+            );
             outcomes.push(execute(
                 &mut document,
                 &mut fonts,
@@ -639,12 +691,17 @@ impl PdfEditor {
             }
         }
         util::ensure_version(&mut document, "1.7");
-        self.document = document;
-        if let std::borrow::Cow::Owned(page_ids) = page_ids {
+        let updated_page_ids = match page_ids {
+            std::borrow::Cow::Owned(page_ids) => Some(page_ids),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        self.commit_graph(document);
+        if let Some(page_ids) = updated_page_ids {
             self.page_ids = page_ids;
         }
         self.fonts = fonts;
         self.dirty = true;
+        self.rewrite_required = rewrite_required;
         for outcome in &outcomes {
             self.warnings.extend(outcome.warnings.clone());
         }
@@ -692,7 +749,7 @@ impl PdfEditor {
             return Err(PdfError::Limit("merged PDF object count".into()));
         }
         let page_ids = pages::list(&document, self.options.max_pages)?;
-        self.document = document;
+        self.commit_graph(document);
         self.page_ids = page_ids;
         self.accepted_source_bytes = accepted_source_bytes;
         self.dirty = true;
@@ -709,7 +766,7 @@ impl PdfEditor {
 
     pub fn save(&self) -> Result<Vec<u8>> {
         if !self.dirty {
-            return Ok(self.original.clone());
+            return Ok(self.original.to_vec());
         }
         self.serialize_modified().map(|(_, output)| output)
     }
@@ -723,8 +780,12 @@ impl PdfEditor {
     /// source is clean, and subsequent unchanged saves return these exact bytes.
     /// A serialization failure leaves the editor and its source snapshot intact.
     pub fn save_checkpoint(&mut self) -> Result<Vec<u8>> {
+        self.save_checkpoint_bounded(None)
+    }
+
+    fn save_checkpoint_bounded(&mut self, max_output: Option<usize>) -> Result<Vec<u8>> {
         if !self.dirty {
-            return Ok(self.original.clone());
+            return Ok(self.original.to_vec());
         }
         self.may_modify()?;
         let max_id = if matches!(
@@ -741,27 +802,125 @@ impl PdfEditor {
         } else {
             self.document.max_id
         };
-        let mut output = Vec::with_capacity(self.original.len());
-        write_checkpoint(&mut self.document, &mut output)?;
+        let mut writer = with_checkpoint_graph(&mut self.document, |document| {
+            let capacity = checkpoint::serialized_len(document)?;
+            if max_output.is_some_and(|limit| capacity > limit) {
+                return Err(PdfError::Limit("checkpoint PDF bytes".into()));
+            }
+            let mut writer = checkpoint::SnapshotWriter::new(document, capacity);
+            document.save_to(&mut writer)?;
+            Ok(writer)
+        })?;
+        let source = std::sync::Arc::new(std::mem::take(&mut writer.bytes));
+        writer.rebind(&mut self.document, source.clone());
         let document = &mut self.document;
         document.max_id = max_id;
         document.encryption_state = None;
         document.xref_recovery = None;
         document.linearization = None;
         document.xref_section_count = 1;
+        document.xref_start = checkpoint::saved_xref(&source)?;
+        document.trailer.set("Size", i64::from(max_id) + 1);
         let signed_input = has_signatures(document);
         let warnings = if signed_input {
             vec!["The document contains digital signature objects. Editing requires explicit permission to invalidate signatures.".into()]
         } else {
             vec![]
         };
-        self.original = output.clone();
-        self.accepted_source_bytes = output.len();
+        self.original = checkpoint::SourceSnapshot::new(source.clone());
+        self.accepted_source_bytes = source.len();
         self.dirty = false;
         self.encrypted_input = false;
         self.signed_input = signed_input;
         self.warnings = warnings;
-        Ok(output)
+        self.checkpoint_base = None;
+        self.rewrite_required = signed_input;
+        Ok(source.as_ref().clone())
+    }
+
+    /// Export the current reachable graph as one clean PDF revision, including
+    /// when the working checkpoint currently contains appended history.
+    pub fn save_compacted(&self) -> Result<Vec<u8>> {
+        if !self.dirty && self.document.xref_section_count <= 1 {
+            return Ok(self.original.to_vec());
+        }
+        self.serialize_modified().map(|(_, output)| output)
+    }
+
+    /// Save a bounded working revision without copying unchanged source bytes.
+    /// Existing saves still return a complete PDF; callers using this additive
+    /// protocol compose an immutable prefix and append, or replace the source.
+    pub fn save_checkpoint_delta(&mut self) -> Result<CheckpointDelta> {
+        let base_length = self.original.len();
+        if !self.dirty {
+            return Ok(CheckpointDelta {
+                kind: CheckpointKind::Unchanged,
+                base_length,
+                bytes: Vec::new(),
+                length: base_length,
+                changed_objects: 0,
+            });
+        }
+        self.may_modify()?;
+        let budget = (!self.rewrite_required)
+            .then(|| {
+                self.original
+                    .append_budget(&self.document, self.options.max_input_bytes)
+            })
+            .flatten();
+        if let Some(budget) = budget {
+            if let Some(baseline) = &self.checkpoint_base {
+                if let Some(output) =
+                    checkpoint::incremental_output(&self.document, baseline, base_length, budget)?
+                {
+                    if let Some((id, catalog)) = output.catalog_version {
+                        self.document.objects.insert(id, catalog);
+                    }
+                    let kind = if output.bytes.is_empty() {
+                        CheckpointKind::Unchanged
+                    } else {
+                        CheckpointKind::Append
+                    };
+                    if kind == CheckpointKind::Append {
+                        self.original.append(output.bytes.clone());
+                        self.document.xref_start = output.xref_start;
+                        self.document.xref_section_count += 1;
+                        self.document.reference_table.cross_reference_type =
+                            lopdf::xref::XrefType::CrossReferenceTable;
+                        self.document.trailer = checkpoint::plain_trailer(&self.document.trailer);
+                        self.document
+                            .trailer
+                            .set("Size", i64::from(self.document.max_id) + 1);
+                    }
+                    self.dirty = false;
+                    self.checkpoint_base = None;
+                    self.accepted_source_bytes = self.original.len();
+                    self.signed_input = has_signatures(&self.document);
+                    self.rewrite_required = self.signed_input;
+                    self.warnings = if self.signed_input {
+                        vec!["The document contains digital signature objects. Editing requires explicit permission to invalidate signatures.".into()]
+                    } else {
+                        vec![]
+                    };
+                    return Ok(CheckpointDelta {
+                        kind,
+                        base_length,
+                        bytes: output.bytes,
+                        length: self.original.len(),
+                        changed_objects: output.changed_objects,
+                    });
+                }
+            }
+        }
+        let changed_objects = self.document.objects.len();
+        let bytes = self.save_checkpoint_bounded(Some(self.options.max_input_bytes))?;
+        Ok(CheckpointDelta {
+            kind: CheckpointKind::Replace,
+            base_length,
+            length: bytes.len(),
+            bytes,
+            changed_objects,
+        })
     }
 
     fn serialize_modified(&self) -> Result<(Document, Vec<u8>)> {
@@ -771,8 +930,9 @@ impl PdfEditor {
         // this unencrypted working copy was checked above.
         document.encryption_state = None;
         document.trailer.remove(b"Encrypt");
-        let mut output = Vec::new();
+        document.trailer = checkpoint::plain_trailer(&document.trailer);
         document.prune_objects();
+        let mut output = Vec::with_capacity(checkpoint::serialized_len(&mut document)?);
         document.save_to(&mut output)?;
         Ok((document, output))
     }
@@ -782,7 +942,22 @@ impl PdfEditor {
 // buffers stay in place, avoiding a second full graph clone after an atomic
 // edit. lopdf 0.47's plain writer leaves objects/trailer/max_id untouched; its
 // only graph mutation is raising the PDF version for an xref stream.
+#[cfg(test)]
 fn write_checkpoint(document: &mut Document, target: &mut impl std::io::Write) -> Result<()> {
+    with_checkpoint_graph(document, |document| {
+        document.save_to(target)?;
+        Ok(())
+    })
+}
+
+fn with_checkpoint_graph<T>(
+    document: &mut Document,
+    write: impl FnOnce(&mut Document) -> Result<T>,
+) -> Result<T> {
+    let original_trailer = document.trailer.clone();
+    let original_encryption = document.encryption_state.take();
+    document.trailer = checkpoint::plain_trailer(&document.trailer);
+    document.trailer.remove(b"Encrypt");
     let reachable = document
         .traverse_objects(|_| {})
         .into_iter()
@@ -801,12 +976,16 @@ fn write_checkpoint(document: &mut Document, target: &mut impl std::io::Write) -
         .filter_map(|id| document.objects.remove(&id).map(|object| (id, object)))
         .collect::<Vec<_>>();
     let version = document.version.clone();
-    if let Err(error) = document.save_to(target) {
-        document.objects.extend(removed);
-        document.version = version;
-        return Err(error.into());
+    match write(document) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            document.objects.extend(removed);
+            document.version = version;
+            document.trailer = original_trailer;
+            document.encryption_state = original_encryption;
+            Err(error)
+        }
     }
-    Ok(())
 }
 
 fn page_at(page_ids: &[lopdf::ObjectId], index: usize) -> Result<lopdf::ObjectId> {

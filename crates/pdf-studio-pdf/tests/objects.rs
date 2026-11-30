@@ -741,7 +741,7 @@ fn forms_inherit_resolved_fonts_even_when_local_resources_shadow_the_name() {
             .as_stream()
             .unwrap()
             .clone();
-        form.content = b"BT 1 0 0 1 10 20 Tm (MMMM) Tj ET".to_vec();
+        form.content = b"BT 1 0 0 1 10 20 Tm (MMMM) Tj ET".to_vec().into();
         form.dict.set("Length", form.content.len() as i64);
         form.dict.set(
             "Resources",
@@ -997,7 +997,7 @@ fn form_bounds_retain_bbox_for_uncertain_or_unexpanded_content() {
             .unwrap()
             .as_stream_mut()
             .unwrap();
-        form.content = source.as_bytes().to_vec();
+        form.content = source.as_bytes().to_vec().into();
         form.dict.set("Length", form.content.len() as i64);
         form.dict.set(
             "Resources",
@@ -1027,7 +1027,7 @@ fn form_bounds_retain_bbox_for_uncertain_or_unexpanded_content() {
         .unwrap()
         .as_stream_mut()
         .unwrap();
-    form.content = b"/Next Do".to_vec();
+    form.content = b"/Next Do".to_vec().into();
     form.dict.set("Length", form.content.len() as i64);
     form.dict.set(
         "Resources",
@@ -1053,7 +1053,7 @@ fn fully_scanned_empty_forms_are_not_interactive() {
         .unwrap()
         .as_stream_mut()
         .unwrap();
-    form.content = b"q 0.5 0.2 0.1 rg Q".to_vec();
+    form.content = b"q 0.5 0.2 0.1 rg Q".to_vec().into();
     form.dict.set("Length", form.content.len() as i64);
     let input = bytes(&mut doc);
     let editor = PdfEditor::open(&input, OpenOptions::default()).unwrap();
@@ -1143,7 +1143,7 @@ fn shading_uses_page_clip_fallback_without_shrinking_off_crop_object_geometry() 
         .unwrap()
         .as_stream_mut()
         .unwrap();
-    form.content = b"/Sh sh".to_vec();
+    form.content = b"/Sh sh".to_vec().into();
     form.dict.set("Length", form.content.len() as i64);
     form.dict.set(
         "Resources",
@@ -1405,7 +1405,9 @@ fn ungroup_shared_form_remaps_local_fonts_without_changing_other_occurrences() {
         .unwrap()
         .as_stream_mut()
         .unwrap();
-    form.content = b"BT /F1 20 Tf 1 0 0 1 10 20 Tm (MMMM) Tj ET".to_vec();
+    form.content = b"BT /F1 20 Tf 1 0 0 1 10 20 Tm (MMMM) Tj ET"
+        .to_vec()
+        .into();
     form.dict.set("Length", form.content.len() as i64);
     form.dict
         .set("Resources", dictionary! {"Font"=>dictionary!{"F1"=>font}});

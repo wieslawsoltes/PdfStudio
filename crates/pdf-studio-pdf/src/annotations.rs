@@ -398,6 +398,37 @@ pub(crate) fn update(
     store(doc, page, index, entries, node, id)
 }
 
+/// Whether this replacement explicitly removes data from an existing annotation.
+/// Inspect the pre-command graph so geometry-only replacements of blank drawing
+/// annotations can still use incremental checkpoints. Lookup failures are handled
+/// conservatively by the caller and rejected by the actual editing operation.
+pub(crate) fn replacement_removes_data(
+    doc: &Document,
+    page: ObjectId,
+    index: usize,
+    value: &Annotation,
+) -> Result<bool> {
+    let entries = util::resolve(doc, doc.get_dictionary(page)?.get(b"Annots")?)?.as_array()?;
+    let old = util::dict(
+        doc,
+        entries
+            .get(index)
+            .ok_or_else(|| PdfError::NotFound(format!("annotation {index}")))?,
+    )?;
+    if old.get(b"Subtype").and_then(Object::as_name).ok() != Some(subtype(value.kind).as_bytes()) {
+        return Ok(true);
+    }
+    let removed = |key: &[u8], next: &str| {
+        next.is_empty()
+            && util::dict_text(doc, old, key).is_some_and(|previous| !previous.is_empty())
+    };
+    Ok(removed(b"Contents", &value.contents)
+        || removed(b"RC", &value.contents)
+        || removed(b"T", &value.author)
+        || removed(b"Subj", &value.subject)
+        || value.name.as_ref().is_some_and(|name| removed(b"NM", name)))
+}
+
 pub(crate) fn replace(
     doc: &mut Document,
     fonts: &mut FontState,

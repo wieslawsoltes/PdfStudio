@@ -2832,6 +2832,24 @@ fn imported_value(field: &forms::Field, value: DataValue) -> Result<FieldValue> 
         )),
     }
 }
+
+/// Determine whether an import's explicit empty/off values require removing
+/// prior bytes from the checkpoint. Invalid input is classified conservatively;
+/// the editing transaction itself validates it and rejects it without committing.
+/// Nonempty bulk imports remain eligible for changed-object serialization.
+pub(crate) fn import_clears_values(format: FormDataFormat, data: &[u8], max_bytes: usize) -> bool {
+    let entries = match format {
+        FormDataFormat::Fdf => parse_fdf(data, max_bytes),
+        FormDataFormat::Xfdf => parse_xfdf(data, max_bytes),
+    };
+    entries.map_or(true, |entries| {
+        entries.iter().any(|entry| match &entry.value {
+            DataValue::Empty => true,
+            DataValue::Scalar(value) => value.is_empty() || value == "Off",
+            DataValue::Multiple(values) => values.is_empty() || values.iter().any(String::is_empty),
+        })
+    })
+}
 fn append_outcome(outcome: &mut EditOutcome, next: EditOutcome) {
     outcome.warnings.extend(next.warnings);
     outcome.object_ids.extend(next.object_ids);

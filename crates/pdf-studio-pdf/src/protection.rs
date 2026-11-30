@@ -83,6 +83,7 @@ pub(crate) fn save(
     let mut output = doc.clone();
     output.encryption_state = None;
     output.trailer.remove(b"Encrypt");
+    output.trailer = crate::checkpoint::plain_trailer(&output.trailer);
     output.prune_objects();
     output.version = "2.0".into();
     output.encrypt(&state)?;
@@ -112,7 +113,7 @@ pub(crate) fn save(
             "The open and permissions passwords become identical after Unicode normalization.",
         ));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(crate::checkpoint::serialized_len(&mut output)?);
     output.save_to(&mut bytes)?;
     Ok(bytes)
 }
