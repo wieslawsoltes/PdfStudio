@@ -46,7 +46,7 @@ fn select(
         move |value| option(key, json!(value)),
     )
 }
-fn section(title: &'static str, content: Element) -> Element {
+fn section(title: &'static str, icon: &str, content: Element) -> Element {
     let name = format!(
         "text-section-{}",
         title
@@ -58,13 +58,7 @@ fn section(title: &'static str, content: Element) -> Element {
             })
             .collect::<String>()
     );
-    expander()
-        .name(name)
-        .header(title)
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-        .child(border().margin((0.0, 10.0)).child(content))
-        .into_element()
+    inspector_group(name, title, icon, content)
 }
 fn action(name: &'static str, label: &'static str, icon: &str, enabled: bool) -> Element {
     panel_button(name, label, icon, enabled, false, move || command(name))
@@ -73,6 +67,7 @@ fn multiline(draft: &Value, name: &'static str, label: &'static str) -> Element 
     text_box()
         .name(format!("doc-{name}"))
         .automation_properties_name(Some(label.into()))
+        .min_width(0.0)
         .text(text(draft, name))
         .accepts_return(true)
         .text_wrapping(TextWrapping::Wrap)
@@ -146,14 +141,26 @@ fn font_field(state: &UiSnapshot, draft: &Value) -> Element {
         .iter()
         .map(|(_, label)| combo_box_item().child(label.clone()).into_element())
         .collect::<Vec<_>>();
-    rsx! {StackPanel{spacing:5.0,
-        {caption("Font")}
-        {combo_box().name("doc-storyFont").automation_properties_name(Some("Story font".into()))
-            .min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch).selected_index(index)
-            .on_changed(SelectingItemsControl::selected_index_property(),move |index| {
-                if let Some((key,_))=fonts.get(*index as usize) {option("storyFont",json!(key));}
-            }).children(children).into_element()}
-    }}
+    labeled_control(
+        "Font",
+        combo_box()
+            .name("doc-storyFont")
+            .automation_properties_name(Some("Story font".into()))
+            .min_width(0.0)
+            .min_height(44.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .selected_index(index)
+            .on_changed(
+                SelectingItemsControl::selected_index_property(),
+                move |index| {
+                    if let Some((key, _)) = fonts.get(*index as usize) {
+                        option("storyFont", json!(key));
+                    }
+                },
+            )
+            .children(children)
+            .into_element(),
+    )
 }
 
 pub fn stories_panel(state: &UiSnapshot) -> Element {
@@ -247,7 +254,7 @@ pub fn stories_panel(state: &UiSnapshot) -> Element {
     rsx! {StackPanel{spacing:14.0,
         {header(state,"Flow styled text through ordered frames. Preview shows exactly where each frame continues and whether source text remains overset.")}
         {panel_action_rows([action("doc-story-new","New story","add",loaded),action("doc-text-analysis","Analyze page text","search",loaded)])}
-        {if !stories.is_empty() {section("Saved stories",rsx!{StackPanel{spacing:8.0,
+        {if !stories.is_empty() {section("Saved stories","text",rsx!{StackPanel{spacing:8.0,
             {story_rows}{pager("storyListPage",story_page,stories.len(),12)}
         }})}else{Element::Empty}}
         {stored_warnings}
@@ -255,7 +262,7 @@ pub fn stories_panel(state: &UiSnapshot) -> Element {
         {input(draft,"Story name","storyId")}
         {multiline(draft,"storyText","Story source text")}
         {caption(if has_source {"Existing rich styles are retained. A changed span inherits its insertion style; choose uniform formatting to change all runs."} else {"Write the complete source once. Each frame receives the next complete line."})}
-        {section("Frames & pages",rsx!{StackPanel{spacing:10.0,
+        {section("Frames & pages","pages",rsx!{StackPanel{spacing:10.0,
             {select(draft,"Frame layout","storyLayoutMode",&[("pages","One frame on each selected page"),("preserve","Keep existing linked frames")])}
             Border{is_visible:preserve,
                 {caption("Existing frame geometry, rotation, skew and paint identities are retained. Choose a new page layout to rebuild the chain.")}
@@ -270,7 +277,7 @@ pub fn stories_panel(state: &UiSnapshot) -> Element {
             }
             {select(draft,"If the last frame is full","storyOverflow",&[("error","Require all text to fit"),("keep_overset","Keep unplaced source for later")])}
         }})}
-        {section("Typography & paragraphs",rsx!{StackPanel{spacing:10.0,
+        {section("Typography & paragraphs","text",rsx!{StackPanel{spacing:10.0,
             {select(draft,"Formatting","storyFormatting",&[("preserve","Preserve rich styles"),("uniform","Use this font and size throughout")])}
             {font_field(state,draft)}
             {field_grid([input(draft,"Font size","storySize"),input(draft,"Line spacing","storyLineSpacing")],2)}
@@ -291,7 +298,7 @@ pub fn stories_panel(state: &UiSnapshot) -> Element {
                 {frame_rows}{pager("storyFramePage",frame_page,frames.len(),20)}
             }
         }
-        {if !analysis.is_null() {section("Review detected structure",rsx!{StackPanel{spacing:10.0,
+        {if !analysis.is_null() {section("Review detected structure","search",rsx!{StackPanel{spacing:10.0,
             {caption(format!("{} paragraph candidates · {} table candidates",paragraphs.len(),tables.len()))}
             {caption("Candidates come from paint geometry and alignment. Selecting one only selects its source objects; confirm reading order and cell meaning before assigning structure.")}
             {candidate_rows}{pager("textCandidatePage",candidate_page,candidates.len(),20)}
@@ -356,12 +363,12 @@ pub fn find_panel(state: &UiSnapshot) -> Element {
         {input(draft,"Find text","searchText")}
         {field_grid([check("Match case","searchCase"),check("Whole words","searchWholeWord")],2)}
         {action("doc-search","Find in document","search",loaded&&!text(draft,"searchText").is_empty())}
-        {section("Replace matching text",rsx!{StackPanel{spacing:8.0,
+        {section("Replace matching text","edit",rsx!{StackPanel{spacing:8.0,
             {input(draft,"Replacement text","searchReplacement")}
             {caption("An empty replacement removes the match. Rich frames keep styled spans and their affine placement; each replacement is one undoable PDF edit.")}
         }})}
         Border{is_visible:!report.is_null(),
-            StackPanel{spacing:10.0,
+            StackPanel{name:"doc-search-results",spacing:10.0,
                 {heading(format!("{} matches · {} pages checked",matches.len(),report["pages_checked"].as_u64().unwrap_or(0)))}
                 Border{is_visible:flag(report,"truncated"),{caption("The result limit was reached. Refine the search to inspect the remaining occurrences.")}}
                 {rows}{pager("searchResultPage",page,matches.len(),20)}

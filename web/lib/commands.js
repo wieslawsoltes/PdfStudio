@@ -634,7 +634,8 @@ export function installCommands(studio, pickers) {
           return;
         case 'ocr':
           return studio.run('Starting text recognition…', () => studio.recognize());
-        case 'copy-text':
+        case 'copy-text': {
+          const guidanceOperation = studio.guidanceOperation ?? null;
           if (studio.page?.ocrText)
             return navigator.clipboard
               .writeText(studio.page.ocrText)
@@ -642,8 +643,9 @@ export function installCommands(studio, pickers) {
                 studio.status = 'Recognized text copied';
                 studio.publish();
               })
-              .catch((error) => studio.fail(error));
+              .catch((error) => studio.fail(error, guidanceOperation));
           return;
+        }
         case 'add-text':
           invalidate();
           studio.tool = 'text';

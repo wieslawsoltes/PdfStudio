@@ -1,0 +1,2841 @@
+[
+  {
+    "id": "open",
+    "title": "Open files and capture pages",
+    "category": "Start",
+    "destination": "home",
+    "requires": "none",
+    "primary": "import",
+    "anchor": "empty-import",
+    "summary": "Bring PDFs, images and paper into a document.",
+    "prepare": "Choose Open files for PDFs and images, Scan page for your camera, or Blank page to create a page. Files are added to the current document; create a new project first when you want a separate document.",
+    "perform": "Choose a file and wait for its first page to appear. For a camera scan, allow camera access, frame the page and use Capture. Cancelling the chooser leaves this step available.",
+    "review": "Check page orientation and order. Scan & clean can straighten and improve captured pages; Edit PDF works with the original content of imported PDFs.",
+    "aliases": [
+      "camera-capture",
+      "camera-close",
+      "camera-switch",
+      "empty-import"
+    ],
+    "actions": [
+      {
+        "id": "import",
+        "title": "Open files",
+        "command": "import",
+        "anchor": "empty-import"
+      },
+      {
+        "id": "add-blank",
+        "title": "Add blank page",
+        "command": "add-blank",
+        "anchor": "empty-blank"
+      },
+      {
+        "id": "camera-capture",
+        "title": "Capture page",
+        "command": "camera-capture",
+        "anchor": "camera-capture"
+      },
+      {
+        "id": "project-new",
+        "title": "New project",
+        "command": "project-new",
+        "anchor": "home-new-project"
+      },
+      {
+        "id": "camera",
+        "title": "Open camera",
+        "command": "camera",
+        "anchor": "empty-camera"
+      },
+      {
+        "id": "open-project",
+        "title": "Open project",
+        "command": "open-project",
+        "anchor": "open-project"
+      },
+      {
+        "id": "sample",
+        "title": "Open sample scan",
+        "command": "sample",
+        "anchor": "sample"
+      },
+      {
+        "id": "camera-switch",
+        "title": "Switch camera",
+        "command": "camera-switch",
+        "anchor": "camera-switch",
+        "instruction": "Choose Scan page to open the camera first. If more than one camera is available, choose Switch in the capture toolbar and wait for the new camera preview before continuing."
+      }
+    ]
+  },
+  {
+    "id": "scan",
+    "title": "Scan & clean",
+    "category": "Prepare pages",
+    "destination": "adjust",
+    "requires": "page",
+    "primary": "auto-prepare",
+    "anchor": "auto-prepare",
+    "summary": "Crop, straighten and improve a scanned page.",
+    "prepare": "Select the page to improve. Inspect existing annotations before changing crop, perspective, deskew or lens geometry. The controls explain when an annotation must be removed first.",
+    "perform": "Use Prepare page for automatic cleanup, or adjust crop, tone, light, color and detail individually. Apply crop to commit its corner handles. Compare original lets you inspect the change.",
+    "review": "Inspect small text and page edges at reading size. Check highlights and shadows before applying the same settings to every page. Undo returns to the previous result.",
+    "aliases": [
+      "auto-crop",
+      "auto-enhance",
+      "auto-prepare",
+      "crop-apply",
+      "crop-cancel",
+      "crop-expand",
+      "crop-inset",
+      "crop-reset",
+      "preset-auto",
+      "preset-bw",
+      "preset-color",
+      "preset-grayscale",
+      "preset-original",
+      "scan-advanced-group",
+      "scan-cleanup-group",
+      "scan-color-group",
+      "scan-crop-group",
+      "scan-ocr-group",
+      "scan-quality-group"
+    ],
+    "actions": [
+      {
+        "id": "auto-prepare",
+        "title": "Prepare a page automatically",
+        "command": "auto-prepare",
+        "anchor": "auto-prepare"
+      },
+      {
+        "id": "crop-margin",
+        "title": "Adjust crop margin",
+        "command": "crop-margin",
+        "anchor": "crop-expand"
+      },
+      {
+        "id": "adjust",
+        "title": "Adjust scan appearance",
+        "command": "adjust",
+        "anchor": "scan-cleanup-group"
+      },
+      {
+        "id": "preset",
+        "title": "Apply cleanup preset",
+        "command": "preset",
+        "anchor": "preset-auto"
+      },
+      {
+        "id": "apply-crop",
+        "title": "Apply crop",
+        "command": "apply-crop",
+        "anchor": "crop-apply",
+        "instruction": "Choose crop editing and adjust its corners around the page. Use Apply crop in the crop toolbar to commit the current clockwise, convex boundary. If annotations prevent a geometry change, resolve the warning before trying again."
+      },
+      {
+        "id": "apply-to-all",
+        "title": "Apply adjustments to other pages",
+        "command": "apply-to-all",
+        "anchor": "apply-to-all"
+      },
+      {
+        "id": "auto-crop",
+        "title": "Find page edges",
+        "command": "auto-crop",
+        "anchor": "auto-crop"
+      },
+      {
+        "id": "auto-deskew",
+        "title": "Straighten text automatically",
+        "command": "auto-deskew",
+        "anchor": "auto-deskew"
+      },
+      {
+        "id": "auto-enhance",
+        "title": "Clean up a scan",
+        "command": "auto-enhance",
+        "anchor": "auto-enhance"
+      },
+      {
+        "id": "reset",
+        "title": "Reset page adjustments",
+        "command": "reset",
+        "anchor": "reset"
+      },
+      {
+        "id": "scan-analyze",
+        "title": "Check scan quality",
+        "command": "scan-analyze",
+        "anchor": "scan-analyze"
+      },
+      {
+        "id": "crop-reset",
+        "title": "Reset crop handles",
+        "command": "crop-reset",
+        "anchor": "crop-reset",
+        "instruction": "Open Crop & straighten and choose crop editing. Use Reset to full image in the crop toolbar to return its corner handles to the whole image. This changes the crop draft; use Apply crop afterward if you want to commit it to the page."
+      }
+    ]
+  },
+  {
+    "id": "ocr",
+    "title": "Recognize text",
+    "category": "Prepare pages",
+    "destination": "ocr",
+    "requires": "page",
+    "primary": "ocr",
+    "anchor": "ocr",
+    "summary": "Recognize and copy text from scanned pages.",
+    "prepare": "Select a scan with readable text, crop unused borders and correct its orientation. Choose the language that matches the text.",
+    "perform": "Use Recognize text and wait for processing to finish. The recognized text appears in the text area; Copy text transfers it to the clipboard.",
+    "review": "Proofread names, numbers, columns and punctuation against the page. Recognition quality depends on the scan; improve its contrast and retry when needed.",
+    "aliases": [
+      "ocr",
+      "ocr-text"
+    ],
+    "actions": [
+      {
+        "id": "ocr",
+        "title": "Recognize text",
+        "command": "ocr",
+        "anchor": "ocr"
+      },
+      {
+        "id": "copy-text",
+        "title": "Copy recognized text",
+        "command": "copy-text",
+        "anchor": "copy-text"
+      }
+    ]
+  },
+  {
+    "id": "pages",
+    "title": "Organize pages",
+    "category": "Prepare pages",
+    "destination": "pages",
+    "requires": "page",
+    "primary": "rotate",
+    "anchor": "page-options",
+    "summary": "Select, reorder, rename, rotate, duplicate and remove pages.",
+    "prepare": "Choose a page in the page list. Use selection checkboxes for operations on several pages; check the selection count before changing or deleting them.",
+    "perform": "Use the page actions to rotate, duplicate or remove the selection. Page details provides a name and Move up / Move down for precise ordering.",
+    "review": "Review the resulting order and orientation. Undo restores changes made in the document. Deleting a page also removes its annotations from the current revision.",
+    "aliases": [
+      "delete",
+      "duplicate",
+      "page-actions-scroll",
+      "page-details",
+      "page-down",
+      "page-name",
+      "page-options",
+      "page-up",
+      "pages-pane",
+      "pages-scroll",
+      "rotate",
+      "select-all"
+    ],
+    "actions": [
+      {
+        "id": "rotate",
+        "title": "Rotate page clockwise",
+        "command": "rotate",
+        "anchor": "rotate"
+      },
+      {
+        "id": "add-blank",
+        "title": "Add blank page",
+        "command": "add-blank",
+        "anchor": "empty-blank"
+      },
+      {
+        "id": "delete",
+        "title": "Delete a page",
+        "command": "delete",
+        "anchor": "delete"
+      },
+      {
+        "id": "duplicate",
+        "title": "Duplicate a page",
+        "command": "duplicate",
+        "anchor": "duplicate"
+      },
+      {
+        "id": "move-page",
+        "title": "Move page up",
+        "command": "move-page",
+        "anchor": "page-up"
+      },
+      {
+        "id": "import",
+        "title": "Open files",
+        "command": "import",
+        "anchor": "empty-import"
+      },
+      {
+        "id": "rename-page",
+        "title": "Rename page",
+        "command": "rename-page",
+        "anchor": "page-name"
+      },
+      {
+        "id": "select-all",
+        "title": "Select all pages",
+        "command": "select-all",
+        "anchor": "select-all"
+      },
+      {
+        "id": "select-page-toggle",
+        "title": "Select pages for batch actions",
+        "command": "select-page-toggle",
+        "anchor": "pages-pane"
+      }
+    ]
+  },
+  {
+    "id": "edit",
+    "title": "Edit PDF content",
+    "category": "Edit & review",
+    "destination": "edit",
+    "requires": "pdf",
+    "primary": "pdf-add-text",
+    "anchor": "pdf-add-text-section",
+    "summary": "Edit original PDF text, images, bookmarks, metadata and page bounds.",
+    "prepare": "Open an original PDF page. The editor inspects it on demand. A scanned image has no original text objects; use OCR or add text for that kind of page.",
+    "perform": "Choose the matching section: select an existing text segment to replace it, add text or an image, change page bounds, or update metadata and bookmarks. Use the section's Apply action to commit its values.",
+    "review": "Inspect the page at reading size and check line breaks, font appearance and image placement. Save & export creates the resulting PDF; Undo restores the previous document revision.",
+    "aliases": [
+      "pdf-add-text",
+      "pdf-add-text-section",
+      "pdf-bookmark",
+      "pdf-bookmarks-section",
+      "pdf-crop-page",
+      "pdf-inspect-edit",
+      "pdf-metadata",
+      "pdf-metadata-section",
+      "pdf-page-box-section",
+      "pdf-replace-text",
+      "pdf-reset-crop",
+      "pdf-text-run",
+      "pdf-text-segments-section"
+    ],
+    "actions": [
+      {
+        "id": "pdf-add-text",
+        "title": "Add text to a PDF page",
+        "command": "pdf-add-text",
+        "anchor": "pdf-add-text"
+      },
+      {
+        "id": "pdf-add-image",
+        "title": "Add an image to a PDF",
+        "command": "pdf-add-image",
+        "anchor": "pdf-add-image"
+      },
+      {
+        "id": "pdf-bookmark",
+        "title": "Bookmark the current page",
+        "command": "pdf-bookmark",
+        "anchor": "pdf-bookmark"
+      },
+      {
+        "id": "pdf-crop-page",
+        "title": "Apply a PDF page boundary",
+        "command": "pdf-crop-page",
+        "anchor": "pdf-crop-page"
+      },
+      {
+        "id": "pdf-metadata",
+        "title": "Update PDF properties",
+        "command": "pdf-metadata",
+        "anchor": "pdf-metadata"
+      },
+      {
+        "id": "pdf-replace-text",
+        "title": "Replace original PDF text",
+        "command": "pdf-replace-text",
+        "anchor": "pdf-replace-text",
+        "instruction": "Expand Text segments, select an editable text segment and enter its replacement. Choose Apply text change. Read-only or unsupported segments cannot be replaced with this control; review the reported reason."
+      },
+      {
+        "id": "pdf-replace-image",
+        "title": "Replace a PDF image",
+        "command": "pdf-replace-image",
+        "anchor": "pdf-replace-image"
+      },
+      {
+        "id": "pdf-reset-crop",
+        "title": "Reset the PDF page boundary",
+        "command": "pdf-reset-crop",
+        "anchor": "pdf-reset-crop"
+      },
+      {
+        "id": "pdf-inspect",
+        "title": "Inspect or refresh PDF",
+        "command": "pdf-inspect",
+        "anchor": "pdf-inspect-edit",
+        "instruction": "Open an original PDF page. Choose Inspect PDF, or Refresh PDF when it has already been inspected, and wait for the text, image and object information to load. This reads the source; it does not change PDF content."
+      }
+    ]
+  },
+  {
+    "id": "objects",
+    "title": "Edit PDF objects",
+    "category": "Edit & review",
+    "destination": "edit",
+    "requires": "pdf",
+    "primary": "pdf-object-geometry",
+    "anchor": "pdf-object-list-section",
+    "summary": "Select and transform original text, paths, groups and images.",
+    "prepare": "Choose Select objects, then select an object on the page or in the object list. Available actions depend on the selected objects' capabilities. Select several objects for alignment, distribution or grouping.",
+    "perform": "Use Geometry for position and dimensions, Arrange for stacking and alignment, Style for paint and opacity, and the clipboard actions to move or duplicate objects. Path editing exposes nodes and their handles.",
+    "review": "Check transformed bounds, clipping, stacking and text appearance. Make sure a group or layer change affects the intended objects; Undo restores the previous state.",
+    "aliases": [
+      "pdf-object-align-bottom",
+      "pdf-object-align-center",
+      "pdf-object-align-left",
+      "pdf-object-align-middle",
+      "pdf-object-align-right",
+      "pdf-object-align-top",
+      "pdf-object-arrange-section",
+      "pdf-object-back",
+      "pdf-object-backward",
+      "pdf-object-clear",
+      "pdf-object-clipboard-section",
+      "pdf-object-copy",
+      "pdf-object-crop",
+      "pdf-object-crop-section",
+      "pdf-object-cut",
+      "pdf-object-delete",
+      "pdf-object-distribute-horizontal",
+      "pdf-object-distribute-vertical",
+      "pdf-object-duplicate",
+      "pdf-object-fill",
+      "pdf-object-flip-horizontal",
+      "pdf-object-flip-vertical",
+      "pdf-object-font",
+      "pdf-object-forward",
+      "pdf-object-front",
+      "pdf-object-geometry",
+      "pdf-object-geometry-section",
+      "pdf-object-group",
+      "pdf-object-list",
+      "pdf-object-list-next",
+      "pdf-object-list-previous",
+      "pdf-object-list-section",
+      "pdf-object-mode",
+      "pdf-object-node-curve",
+      "pdf-object-node-delete",
+      "pdf-object-node-insert",
+      "pdf-object-node-line",
+      "pdf-object-node-list",
+      "pdf-object-node-next",
+      "pdf-object-node-position",
+      "pdf-object-node-previous",
+      "pdf-object-opacity",
+      "pdf-object-pan",
+      "pdf-object-paste",
+      "pdf-object-paste-in-place",
+      "pdf-object-path-finish",
+      "pdf-object-path-section",
+      "pdf-object-path-start",
+      "pdf-object-promote-inline-image",
+      "pdf-object-replace-image",
+      "pdf-object-reset-font",
+      "pdf-object-rotate",
+      "pdf-object-rotate-left",
+      "pdf-object-rotate-right",
+      "pdf-object-select-all",
+      "pdf-object-stroke",
+      "pdf-object-style-section",
+      "pdf-object-text",
+      "pdf-object-text-section",
+      "pdf-object-ungroup",
+      "pdf-objectText"
+    ],
+    "actions": [
+      {
+        "id": "pdf-object-geometry",
+        "title": "Apply object position and size",
+        "command": "pdf-object-geometry",
+        "anchor": "pdf-object-geometry"
+      },
+      {
+        "id": "pdf-object-align",
+        "title": "Align PDF objects",
+        "command": "pdf-object-align",
+        "anchor": "pdf-object-align-left"
+      },
+      {
+        "id": "pdf-object-style",
+        "title": "Change object fill, stroke or opacity",
+        "command": "pdf-object-style",
+        "anchor": "pdf-object-fill"
+      },
+      {
+        "id": "pdf-object-arrange",
+        "title": "Arrange PDF object stacking",
+        "command": "pdf-object-arrange",
+        "anchor": "pdf-object-front"
+      },
+      {
+        "id": "pdf-object-node-convert",
+        "title": "Change a path segment type",
+        "command": "pdf-object-node-convert",
+        "anchor": "pdf-object-node-line"
+      },
+      {
+        "id": "pdf-object-font",
+        "title": "Choose a font file",
+        "command": "pdf-object-font",
+        "anchor": "pdf-object-font"
+      },
+      {
+        "id": "pdf-object-clear",
+        "title": "Clear the object selection",
+        "command": "pdf-object-clear",
+        "anchor": "pdf-object-clear"
+      },
+      {
+        "id": "pdf-object-copy",
+        "title": "Copy PDF objects",
+        "command": "pdf-object-copy",
+        "anchor": "pdf-object-copy"
+      },
+      {
+        "id": "pdf-object-crop",
+        "title": "Crop a PDF image",
+        "command": "pdf-object-crop",
+        "anchor": "pdf-object-crop"
+      },
+      {
+        "id": "pdf-object-cut",
+        "title": "Cut PDF objects",
+        "command": "pdf-object-cut",
+        "anchor": "pdf-object-cut"
+      },
+      {
+        "id": "pdf-object-delete",
+        "title": "Delete PDF objects",
+        "command": "pdf-object-delete",
+        "anchor": "pdf-object-delete"
+      },
+      {
+        "id": "pdf-object-node-delete",
+        "title": "Delete a path node",
+        "command": "pdf-object-node-delete",
+        "anchor": "pdf-object-node-delete"
+      },
+      {
+        "id": "pdf-object-distribute",
+        "title": "Distribute PDF objects evenly",
+        "command": "pdf-object-distribute",
+        "anchor": "pdf-object-distribute-horizontal"
+      },
+      {
+        "id": "pdf-object-duplicate",
+        "title": "Duplicate PDF objects",
+        "command": "pdf-object-duplicate",
+        "anchor": "pdf-object-duplicate"
+      },
+      {
+        "id": "pdf-object-path-mode",
+        "title": "Edit path nodes",
+        "command": "pdf-object-path-mode",
+        "anchor": "pdf-object-path-start"
+      },
+      {
+        "id": "pdf-object-flip",
+        "title": "Flip PDF objects",
+        "command": "pdf-object-flip",
+        "anchor": "pdf-object-flip-horizontal"
+      },
+      {
+        "id": "pdf-object-group",
+        "title": "Group PDF objects",
+        "command": "pdf-object-group",
+        "anchor": "pdf-object-group"
+      },
+      {
+        "id": "pdf-object-node-insert",
+        "title": "Insert a path midpoint",
+        "command": "pdf-object-node-insert",
+        "anchor": "pdf-object-node-insert"
+      },
+      {
+        "id": "pdf-object-mode",
+        "title": "Select original PDF objects",
+        "command": "pdf-object-mode",
+        "anchor": "pdf-object-mode"
+      },
+      {
+        "id": "pdf-object-node-move",
+        "title": "Apply a path node position",
+        "command": "pdf-object-node-move",
+        "anchor": "pdf-object-node-position"
+      },
+      {
+        "id": "pdf-object-paste",
+        "title": "Paste PDF objects",
+        "command": "pdf-object-paste",
+        "anchor": "pdf-object-paste"
+      },
+      {
+        "id": "pdf-object-paste-in-place",
+        "title": "Paste PDF objects in place",
+        "command": "pdf-object-paste-in-place",
+        "anchor": "pdf-object-paste-in-place"
+      },
+      {
+        "id": "pdf-object-node-select",
+        "title": "Select path nodes and handles",
+        "command": "pdf-object-node-select",
+        "anchor": "pdf-object-node-previous"
+      },
+      {
+        "id": "pdf-object-promote-inline-image",
+        "title": "Make an inline image editable",
+        "command": "pdf-object-promote-inline-image",
+        "anchor": "pdf-object-promote-inline-image"
+      },
+      {
+        "id": "pdf-replace-image",
+        "title": "Replace a PDF image",
+        "command": "pdf-replace-image",
+        "anchor": "pdf-replace-image"
+      },
+      {
+        "id": "pdf-object-reset-font",
+        "title": "Use the default text font",
+        "command": "pdf-object-reset-font",
+        "anchor": "pdf-object-reset-font"
+      },
+      {
+        "id": "pdf-object-rotate",
+        "title": "Rotate PDF objects",
+        "command": "pdf-object-rotate",
+        "anchor": "pdf-object-rotate-left"
+      },
+      {
+        "id": "pdf-object-select",
+        "title": "Choose a PDF object",
+        "command": "pdf-object-select",
+        "anchor": "pdf-object-list"
+      },
+      {
+        "id": "pdf-object-select-all",
+        "title": "Select all PDF objects",
+        "command": "pdf-object-select-all",
+        "anchor": "pdf-object-select-all"
+      },
+      {
+        "id": "pdf-object-text",
+        "title": "Apply original PDF text changes",
+        "command": "pdf-object-text",
+        "anchor": "pdf-object-text"
+      },
+      {
+        "id": "pdf-object-ungroup",
+        "title": "Ungroup PDF objects",
+        "command": "pdf-object-ungroup",
+        "anchor": "pdf-object-ungroup"
+      },
+      {
+        "id": "pdf-object-transform",
+        "title": "Move or resize PDF objects",
+        "command": "pdf-object-transform",
+        "anchor": "document-canvas",
+        "instruction": "Choose Select objects and select original PDF content that supports transforms. Drag the selection to move it, or drag a selection handle to resize it, then release the pointer. Review its final bounds and clipping; the guide waits for the actual PDF edit."
+      },
+      {
+        "id": "pdf-object-nudge",
+        "title": "Nudge PDF objects",
+        "command": "pdf-object-nudge",
+        "anchor": "document-canvas",
+        "instruction": "Choose Select objects, select editable original PDF objects and focus the page canvas. Press an Arrow key to move the selection by one point, or hold Shift for ten points. Keep focus out of text and numeric fields while using these shortcuts."
+      },
+      {
+        "id": "pdf-object-node-nudge",
+        "title": "Nudge a path node",
+        "command": "pdf-object-node-nudge",
+        "anchor": "document-canvas",
+        "instruction": "Select an editable path, enable path editing and select its node or handle on the canvas. Press an Arrow key to move that node by one point, or hold Shift for ten points. The guide waits for a successful node edit, not selecting the path."
+      }
+    ]
+  },
+  {
+    "id": "text-frame",
+    "title": "Text frames and styled runs",
+    "category": "Edit & review",
+    "destination": "edit",
+    "requires": "pdf",
+    "primary": "pdf-object-text-frame",
+    "anchor": "pdf-object-text-frame-section",
+    "summary": "Control text frame layout and formatting within a PDF object.",
+    "prepare": "Select an editable text object. Inspect its frame, alignment, spacing and text runs before applying layout changes.",
+    "perform": "Edit the frame settings and apply them, or select a run to change its text, font and spacing. Add or remove runs as needed. Font import allows you to choose a supported font face.",
+    "review": "Inspect wrapping, baselines, clipping and overflow. Check every modified run and use Undo if the chosen metrics do not fit the frame.",
+    "aliases": [
+      "pdf-object-frame-layout-section",
+      "pdf-object-run-add",
+      "pdf-object-run-apply",
+      "pdf-object-run-delete",
+      "pdf-object-run-font-file",
+      "pdf-object-run-list",
+      "pdf-object-run-next",
+      "pdf-object-run-previous",
+      "pdf-object-run-section",
+      "pdf-object-run-spacing-section",
+      "pdf-object-text-frame",
+      "pdf-object-text-frame-section",
+      "pdf-objectRunFont",
+      "pdf-objectRunText"
+    ],
+    "actions": [
+      {
+        "id": "pdf-object-text-frame",
+        "title": "Apply a text frame",
+        "command": "pdf-object-text-frame",
+        "anchor": "pdf-object-text-frame"
+      },
+      {
+        "id": "pdf-object-font",
+        "title": "Choose a font file",
+        "command": "pdf-object-font",
+        "anchor": "pdf-object-font"
+      },
+      {
+        "id": "pdf-object-run-select",
+        "title": "Select a text run",
+        "command": "pdf-object-run-select",
+        "anchor": "pdf-object-run-previous"
+      },
+      {
+        "id": "pdf-object-run-add",
+        "title": "Add a text run",
+        "command": "pdf-object-run-add",
+        "anchor": "pdf-object-run-add"
+      },
+      {
+        "id": "pdf-object-run-apply",
+        "title": "Update a text run",
+        "command": "pdf-object-run-apply",
+        "anchor": "pdf-object-run-apply"
+      },
+      {
+        "id": "pdf-object-run-delete",
+        "title": "Remove a text run",
+        "command": "pdf-object-run-delete",
+        "anchor": "pdf-object-run-delete"
+      }
+    ]
+  },
+  {
+    "id": "font-import",
+    "title": "Import a font",
+    "category": "Edit & review",
+    "destination": "edit",
+    "requires": "pdf",
+    "primary": "pdf-font-import",
+    "anchor": "pdf-font-import-review",
+    "summary": "Inspect a font file and choose a face for PDF text.",
+    "prepare": "Select an editable text object or run and use its font-file action. Choose a font file; collections can contain several faces.",
+    "perform": "Choose a font file using Choose font. In Import font, select the intended collection face, review its availability and choose Import selected face. This registers the font in the current editing session. Apply the text edit separately to change PDF content.",
+    "review": "Check the imported face in the font choices. When you apply a text edit with it, review glyph coverage, text width and line breaks. Font import alone does not replace existing PDF text.",
+    "aliases": [
+      "pdf-font-cancel",
+      "pdf-font-import",
+      "pdf-font-import-face",
+      "pdf-font-import-review"
+    ],
+    "actions": [
+      {
+        "id": "pdf-font-import",
+        "title": "Import the selected font face",
+        "command": "pdf-font-import",
+        "anchor": "pdf-font-import",
+        "instruction": "Choose a font file first so the Import font panel appears. Select the intended face and review any embedding restriction or validation message. Choose Import selected face to register that face in this editing session; a separate text edit applies it to PDF content."
+      },
+      {
+        "id": "pdf-font-face-select",
+        "title": "Choose a font collection face",
+        "command": "pdf-font-face-select",
+        "anchor": "pdf-font-import-face",
+        "instruction": "Choose a font file first. If it contains more than one face, choose a different face in Font collection face and wait for validation. Review its name and availability before importing it."
+      }
+    ]
+  },
+  {
+    "id": "annotate",
+    "title": "Annotate and mark up",
+    "category": "Edit & review",
+    "destination": "annotate",
+    "requires": "page",
+    "primary": "annotate",
+    "anchor": "annotation-tool-catalog",
+    "summary": "Add notes, text, highlights, drawings, shapes and redaction marks.",
+    "prepare": "Choose the annotation tool and its color, width or text settings. Use Select to edit an existing annotation. A locked annotation must be unlocked before editing.",
+    "perform": "Place or draw the annotation on the page. Polygon and polyline tools have explicit Finish and Cancel actions. Select a mark to edit its properties, ordering, comment or clipboard state.",
+    "review": "Check placement, visibility and export behavior. Review redaction and flattening options in Save & export before distributing a document containing sensitive material.",
+    "aliases": [
+      "annotation-arrangement",
+      "annotation-back",
+      "annotation-comment-group",
+      "annotation-contents",
+      "annotation-copy",
+      "annotation-cut",
+      "annotation-delete",
+      "annotation-deselect",
+      "annotation-duplicate",
+      "annotation-front",
+      "annotation-hidden",
+      "annotation-lock",
+      "annotation-page-actions",
+      "annotation-paste",
+      "annotation-tool",
+      "annotation-tool-catalog",
+      "comments-export",
+      "comments-import",
+      "remove-annotations",
+      "tool-note"
+    ],
+    "actions": [
+      {
+        "id": "draw-arrow",
+        "title": "Add arrow",
+        "command": "annotate",
+        "kind": "arrow",
+        "anchor": "tool-arrow",
+        "instruction": "Choose Arrow and drag from its starting point to its endpoint. Release the pointer to add the arrow. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-ellipse",
+        "title": "Add ellipse",
+        "command": "annotate",
+        "kind": "ellipse",
+        "anchor": "tool-ellipse",
+        "instruction": "Choose Ellipse and drag its bounds on the page. Release the pointer, then review its stroke and fill. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-ink",
+        "title": "Add freehand drawing",
+        "command": "annotate",
+        "kind": "ink",
+        "anchor": "tool-ink",
+        "instruction": "Choose Ink and draw a stroke on the page. Release the pointer to add the stroke. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-highlight",
+        "title": "Add highlight",
+        "command": "annotate",
+        "kind": "highlight",
+        "anchor": "tool-highlight",
+        "instruction": "Choose Highlight and drag across the text area you want to mark. Release the pointer and check that the highlight covers the intended area. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-line",
+        "title": "Add line",
+        "command": "annotate",
+        "kind": "line",
+        "anchor": "tool-line",
+        "instruction": "Choose Line and drag from its starting point to its endpoint. Release the pointer to add the line. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-polygon",
+        "title": "Add polygon",
+        "command": "annotate",
+        "kind": "polygon",
+        "anchor": "tool-polygon",
+        "instruction": "Choose Polygon and click successive vertices on the page. Use Finish shape after placing enough vertices; Cancel discards the draft. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-polyline",
+        "title": "Add polyline",
+        "command": "annotate",
+        "kind": "polyline",
+        "anchor": "tool-polyline",
+        "instruction": "Choose Polyline and click successive vertices on the page. Use Finish shape after placing enough points; Cancel discards the draft. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-rectangle",
+        "title": "Add rectangle",
+        "command": "annotate",
+        "kind": "rectangle",
+        "anchor": "tool-rectangle",
+        "instruction": "Choose Rectangle and drag its bounds on the page. Release the pointer, then review its stroke and fill. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-redact",
+        "title": "Add redaction mark",
+        "command": "annotate",
+        "kind": "redact",
+        "anchor": "tool-redact",
+        "instruction": "Choose Redact and drag over the exact area to mark. Review its bounds carefully and review the export options before sharing the document. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-stamp",
+        "title": "Add stamp",
+        "command": "annotate",
+        "kind": "stamp",
+        "anchor": "tool-stamp",
+        "instruction": "Choose Stamp and its text or appearance, then click or tap the page to place the stamp. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-note",
+        "title": "Add sticky note",
+        "command": "annotate",
+        "kind": "note",
+        "anchor": "tool-note",
+        "instruction": "Choose Note, set its text and appearance, then click or tap the page where the note should appear. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-strikeout",
+        "title": "Add strikeout",
+        "command": "annotate",
+        "kind": "strikeout",
+        "anchor": "tool-strikeout",
+        "instruction": "Choose Strikeout and drag across the text area you want to mark. Release the pointer and check that it crosses the intended text. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-text",
+        "title": "Add text annotation",
+        "command": "annotate",
+        "kind": "text",
+        "anchor": "tool-text",
+        "instruction": "Choose Text, enter the intended text in the annotation controls, then click or tap the page to place it. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-underline",
+        "title": "Add underline",
+        "command": "annotate",
+        "kind": "underline",
+        "anchor": "tool-underline",
+        "instruction": "Choose Underline and drag across the text area you want to mark. Release the pointer and check the line placement. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "annotate",
+        "title": "Place an annotation",
+        "command": "annotate",
+        "anchor": "annotation-tool-catalog"
+      },
+      {
+        "id": "annotation-paste",
+        "title": "Paste an annotation",
+        "command": "annotation-paste",
+        "anchor": "annotation-paste"
+      },
+      {
+        "id": "annotation-layer",
+        "title": "Arrange annotation stacking",
+        "command": "annotation-layer",
+        "anchor": "annotation-front"
+      },
+      {
+        "id": "comments-export",
+        "title": "Export comments",
+        "command": "comments-export",
+        "anchor": "comments-export"
+      },
+      {
+        "id": "comments-import",
+        "title": "Import comments",
+        "command": "comments-import",
+        "anchor": "comments-import"
+      },
+      {
+        "id": "annotation-copy",
+        "title": "Copy an annotation",
+        "command": "annotation-copy",
+        "anchor": "annotation-copy"
+      },
+      {
+        "id": "annotation-cut",
+        "title": "Cut an annotation",
+        "command": "annotation-cut",
+        "anchor": "annotation-cut"
+      },
+      {
+        "id": "annotation-delete",
+        "title": "Delete an annotation",
+        "command": "annotation-delete",
+        "anchor": "annotation-delete"
+      },
+      {
+        "id": "annotation-select",
+        "title": "Deselect an annotation",
+        "command": "annotation-select",
+        "anchor": "annotation-deselect"
+      },
+      {
+        "id": "annotation-duplicate",
+        "title": "Duplicate an annotation",
+        "command": "annotation-duplicate",
+        "anchor": "annotation-duplicate"
+      },
+      {
+        "id": "annotation-update",
+        "title": "Edit annotation properties",
+        "command": "annotation-update",
+        "anchor": "annotation-comment-group"
+      },
+      {
+        "id": "remove-annotations",
+        "title": "Clear page annotations",
+        "command": "remove-annotations",
+        "anchor": "remove-annotations"
+      },
+      {
+        "id": "draw-text-box",
+        "title": "Add text box",
+        "command": "annotate",
+        "kind": "text-box",
+        "anchor": "tool-text-box",
+        "instruction": "Choose Text box, enter the text in the annotation controls, then drag a rectangular area on the page. Release the pointer to place the text box. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-callout",
+        "title": "Add callout",
+        "command": "annotate",
+        "kind": "callout",
+        "anchor": "tool-callout",
+        "instruction": "Choose Callout, enter the text in the annotation controls, then drag its text-box area on the page. Review the box and leader after placement. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "draw-squiggly",
+        "title": "Add squiggly underline",
+        "command": "annotate",
+        "kind": "squiggly",
+        "anchor": "tool-squiggly",
+        "instruction": "Choose Squiggly and drag across the text area you want to mark. Release the pointer and check the wavy underline. Choosing the tool alone does not complete this step; the annotation must be placed on the page."
+      },
+      {
+        "id": "annotation-move",
+        "title": "Move an annotation",
+        "command": "annotation-move",
+        "anchor": "document-canvas",
+        "instruction": "Choose Select annotations, select an unlocked annotation, and drag its body to the intended position on the page. Release the pointer to commit the move. Opening properties or selecting the annotation alone does not complete this step."
+      },
+      {
+        "id": "annotation-resize",
+        "title": "Resize an annotation",
+        "command": "annotation-resize",
+        "anchor": "document-canvas",
+        "instruction": "Choose Select annotations and select an unlocked annotation. Drag one of its resize handles to change its bounds, then release the pointer. Check the text or shape inside the new bounds before continuing."
+      }
+    ]
+  },
+  {
+    "id": "comments",
+    "title": "Review comments",
+    "category": "Edit & review",
+    "destination": "comments",
+    "requires": "page",
+    "primary": "annotation-reply",
+    "anchor": "comments-panel",
+    "summary": "Read threads, reply, resolve feedback and exchange review comments.",
+    "prepare": "Select a comment in the list or its annotation on the page. Search and filter the list to focus on the feedback you need.",
+    "perform": "Enter a reply and post it, or resolve the selected thread. Import and export use XFDF review files associated with the open document.",
+    "review": "Review the full thread and its resolved state. Imported comments should align with the intended document; inspect their page positions before sharing.",
+    "aliases": [
+      "comment-back",
+      "comment-contents",
+      "comment-post-reply",
+      "comment-reply",
+      "comment-resolve",
+      "comment-thread",
+      "comments-export",
+      "comments-import",
+      "comments-panel"
+    ],
+    "actions": [
+      {
+        "id": "annotation-reply",
+        "title": "Post a reply",
+        "command": "annotation-reply",
+        "anchor": "comment-post-reply"
+      },
+      {
+        "id": "annotation-resolve",
+        "title": "Resolve or reopen a comment",
+        "command": "annotation-resolve",
+        "anchor": "comment-resolve",
+        "instruction": "Select a comment to open its thread. Choose Resolve comment to mark it resolved, or Reopen comment to return a resolved thread to the open list. Check the thread status after the action."
+      },
+      {
+        "id": "annotation-select",
+        "title": "Return to the comment list",
+        "command": "annotation-select",
+        "anchor": "comment-back"
+      },
+      {
+        "id": "comments-export",
+        "title": "Export comments",
+        "command": "comments-export",
+        "anchor": "comments-export"
+      },
+      {
+        "id": "comments-import",
+        "title": "Import comments",
+        "command": "comments-import",
+        "anchor": "comments-import"
+      },
+      {
+        "id": "annotation-reply-delete",
+        "title": "Delete a reply",
+        "command": "annotation-reply-delete",
+        "anchor": "comment-thread",
+        "instruction": "Select a comment to open its thread. Locate the exact reply and choose Delete reply. This also removes replies nested beneath it. Review the thread after the deletion; Undo restores the previous document state."
+      },
+      {
+        "id": "annotation-reply-update",
+        "title": "Edit and save a reply",
+        "command": "annotation-reply-update",
+        "anchor": "comment-thread",
+        "instruction": "Select a comment to open its thread. Choose Edit reply on the reply you want to change, update its text or author, then choose Save reply. The guide waits for that saved update; opening the editor or typing a draft does not complete the step."
+      }
+    ]
+  },
+  {
+    "id": "forms",
+    "title": "Fill and create forms",
+    "category": "Edit & review",
+    "destination": "forms",
+    "requires": "pdf",
+    "primary": "pdf-set-field",
+    "anchor": "pdf-form-field",
+    "summary": "Fill interactive fields or add new form fields.",
+    "prepare": "Open a PDF and choose a field. For a new field, choose its type, name, page position and required state.",
+    "perform": "Enter a value and apply it, or use Add field to create the configured control. Advanced form tools provide properties, calculations, data exchange and XFA operations.",
+    "review": "Check each field's display and value, including checkboxes and choice fields. Verify required values and export a copy to test in your intended PDF reader.",
+    "aliases": [
+      "pdf-add-field",
+      "pdf-create-field-section",
+      "pdf-fieldRequired",
+      "pdf-form-field",
+      "pdf-set-field"
+    ],
+    "actions": [
+      {
+        "id": "pdf-set-field",
+        "title": "Fill a form field",
+        "command": "pdf-set-field",
+        "anchor": "pdf-set-field"
+      },
+      {
+        "id": "pdf-add-field",
+        "title": "Create a form field",
+        "command": "pdf-add-field",
+        "anchor": "pdf-add-field"
+      },
+      {
+        "id": "pdf-select-field",
+        "title": "Choose a form field",
+        "command": "pdf-select-field",
+        "anchor": "pdf-form-field"
+      }
+    ]
+  },
+  {
+    "id": "forms-advanced",
+    "title": "Form properties, calculations and data",
+    "category": "Edit & review",
+    "destination": "forms",
+    "requires": "pdf",
+    "primary": "doc-form-properties",
+    "anchor": "doc-form-properties",
+    "summary": "Manage field definitions, calculated values, FDF/XFDF and XFA data.",
+    "prepare": "Inspect the form and select the field to change. Check field names and calculation dependencies before renaming or deleting fields.",
+    "perform": "Apply field properties, configure a calculation, recalculate values, or import/export form data. Reset and Clear values affect existing answers; XFA conversion changes the form representation.",
+    "review": "Review field appearances and calculated results. Check imported values against the form and test changed fields in the reader used by recipients.",
+    "aliases": [
+      "doc-form-calculation",
+      "doc-form-calculation-remove",
+      "doc-form-clear-values",
+      "doc-form-data-export",
+      "doc-form-data-import",
+      "doc-form-delete",
+      "doc-form-properties",
+      "doc-form-recalculate",
+      "doc-form-rename",
+      "doc-form-reset",
+      "doc-form-select",
+      "doc-tools-inspect",
+      "doc-xfa-export",
+      "doc-xfa-flatten",
+      "doc-xfa-import",
+      "doc-xfa-keep"
+    ],
+    "actions": [
+      {
+        "id": "doc-form-properties",
+        "title": "Apply form field properties",
+        "command": "doc-form-properties",
+        "anchor": "doc-form-properties"
+      },
+      {
+        "id": "doc-form-calculation",
+        "title": "Apply a field calculation",
+        "command": "doc-form-calculation",
+        "anchor": "doc-form-calculation"
+      },
+      {
+        "id": "doc-form-clear-values",
+        "title": "Clear stored field values and defaults",
+        "command": "doc-form-clear-values",
+        "anchor": "doc-form-clear-values"
+      },
+      {
+        "id": "doc-xfa-convert",
+        "title": "Convert XFA to AcroForm",
+        "command": "doc-xfa-convert",
+        "anchor": "doc-xfa-keep"
+      },
+      {
+        "id": "doc-form-delete",
+        "title": "Delete a form field",
+        "command": "doc-form-delete",
+        "anchor": "doc-form-delete"
+      },
+      {
+        "id": "doc-form-select",
+        "title": "Choose a field to edit",
+        "command": "doc-form-select",
+        "anchor": "doc-form-select"
+      },
+      {
+        "id": "doc-form-data-export",
+        "title": "Export field data",
+        "command": "doc-form-data-export",
+        "anchor": "doc-form-data-export"
+      },
+      {
+        "id": "doc-xfa-import",
+        "title": "Import XFA datasets XML",
+        "command": "doc-xfa-import",
+        "anchor": "doc-xfa-import"
+      },
+      {
+        "id": "doc-form-data-import",
+        "title": "Import field data",
+        "command": "doc-form-data-import",
+        "anchor": "doc-form-data-import"
+      },
+      {
+        "id": "doc-tools-inspect",
+        "title": "Inspect form properties",
+        "command": "doc-tools-inspect",
+        "anchor": "doc-tools-inspect"
+      },
+      {
+        "id": "doc-form-recalculate",
+        "title": "Recalculate all fields",
+        "command": "doc-form-recalculate",
+        "anchor": "doc-form-recalculate"
+      },
+      {
+        "id": "doc-form-calculation-remove",
+        "title": "Remove a field calculation",
+        "command": "doc-form-calculation-remove",
+        "anchor": "doc-form-calculation-remove"
+      },
+      {
+        "id": "doc-form-rename",
+        "title": "Rename a form field",
+        "command": "doc-form-rename",
+        "anchor": "doc-form-rename"
+      },
+      {
+        "id": "doc-form-reset",
+        "title": "Reset values to defaults",
+        "command": "doc-form-reset",
+        "anchor": "doc-form-reset"
+      },
+      {
+        "id": "doc-xfa-export",
+        "title": "Save XFA datasets XML",
+        "command": "doc-xfa-export",
+        "anchor": "doc-xfa-export"
+      }
+    ]
+  },
+  {
+    "id": "find",
+    "title": "Find and replace",
+    "category": "Edit & review",
+    "destination": "find-text",
+    "requires": "pdf",
+    "primary": "doc-search",
+    "anchor": "doc-search",
+    "summary": "Find text throughout a PDF and review replacements.",
+    "prepare": "Enter the search text and choose case, whole-word and scope options. Original PDF text is searchable; scanned image text may require recognition first.",
+    "perform": "Run Find, inspect the matching page and select a result. Enter replacement text and use the explicit replacement action for the intended result or scope.",
+    "review": "Check that the intended occurrence changed and that surrounding text still fits. Repeat the search to review remaining matches.",
+    "aliases": [
+      "doc-search"
+    ],
+    "actions": [
+      {
+        "id": "doc-search",
+        "title": "Find in document",
+        "command": "doc-search",
+        "anchor": "doc-search"
+      },
+      {
+        "id": "doc-search-replace",
+        "title": "Replace a text match",
+        "command": "doc-search-replace",
+        "anchor": "doc-search-results"
+      },
+      {
+        "id": "doc-search-select",
+        "title": "Show a text occurrence",
+        "command": "doc-search-select",
+        "anchor": "doc-search-results"
+      }
+    ]
+  },
+  {
+    "id": "text-stories",
+    "title": "Linked text stories",
+    "category": "Edit & review",
+    "destination": "text-stories",
+    "requires": "pdf",
+    "primary": "doc-story-preview",
+    "anchor": "doc-story-preview",
+    "summary": "Flow styled text across linked frames and pages.",
+    "prepare": "Analyze the PDF or create a story, then select the story and its frames. Check reading order, frame geometry and the font used for layout.",
+    "perform": "Edit the story content and settings, then Preview layout. Inspect the preview before Apply story commits changes to the document.",
+    "review": "Check overflow, line breaks, columns and page transitions. Adjust frame sizes or text styles and preview again before applying a revised layout.",
+    "aliases": [
+      "doc-story-apply",
+      "doc-story-new",
+      "doc-story-preview",
+      "doc-text-analysis",
+      "pdf-object-font"
+    ],
+    "actions": [
+      {
+        "id": "doc-story-preview",
+        "title": "Preview text flow",
+        "command": "doc-story-preview",
+        "anchor": "doc-story-preview"
+      },
+      {
+        "id": "doc-text-analysis",
+        "title": "Analyze page text",
+        "command": "doc-text-analysis",
+        "anchor": "doc-text-analysis"
+      },
+      {
+        "id": "doc-story-apply",
+        "title": "Apply a linked text story",
+        "command": "doc-story-apply",
+        "anchor": "doc-story-apply"
+      },
+      {
+        "id": "pdf-object-font",
+        "title": "Choose a font file",
+        "command": "pdf-object-font",
+        "anchor": "pdf-object-font"
+      },
+      {
+        "id": "doc-story-new",
+        "title": "Create a text story",
+        "command": "doc-story-new",
+        "anchor": "doc-story-new"
+      },
+      {
+        "id": "doc-story-select",
+        "title": "Open a saved text story",
+        "command": "doc-story-select",
+        "anchor": "text-section-saved-stories"
+      },
+      {
+        "id": "doc-text-candidate-select",
+        "title": "Choose detected text structure",
+        "command": "doc-text-candidate-select",
+        "anchor": "text-section-review-detected-structure"
+      }
+    ]
+  },
+  {
+    "id": "layers",
+    "title": "PDF layers",
+    "category": "Document structure",
+    "destination": "layers",
+    "requires": "pdf",
+    "primary": "doc-layer",
+    "anchor": "layer-create-apply",
+    "summary": "Manage optional content, visibility, usage and presentations.",
+    "prepare": "Inspect the layer list and choose a layer or saved presentation. Locked layers restrict changes; visibility can differ between screen, print and export.",
+    "perform": "Create or rename a layer, change visibility and usage defaults, arrange groups, or assign pages and selected objects. Saved presentations retain a configuration; choose its opening-view action explicitly.",
+    "review": "Review screen visibility and print/export usage separately. Check the opening configuration and that objects belong to the intended layer.",
+    "aliases": [
+      "document-layers",
+      "layer-assign-all",
+      "layer-assign-page",
+      "layer-assign-selection",
+      "layer-configurations",
+      "layer-create",
+      "layer-create-apply",
+      "layer-delete-configuration",
+      "layer-delete-unused",
+      "layer-down",
+      "layer-group",
+      "layer-lock",
+      "layer-order",
+      "layer-page-membership",
+      "layer-promote",
+      "layer-properties",
+      "layer-rename",
+      "layer-save-configuration",
+      "layer-toggle",
+      "layer-up",
+      "layer-usage",
+      "layer-use-configuration"
+    ],
+    "actions": [
+      {
+        "id": "layer-assign-all",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "assign_pages",
+        "anchor": "layer-assign-all"
+      },
+      {
+        "id": "layer-usage",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "set_usage",
+        "anchor": "layer-usage"
+      },
+      {
+        "id": "layer-create-apply",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "create",
+        "anchor": "layer-create-apply"
+      },
+      {
+        "id": "layer-assign-page",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "assign_pages",
+        "anchor": "layer-assign-page"
+      },
+      {
+        "id": "layer-delete-configuration",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "delete_configuration",
+        "anchor": "layer-delete-configuration"
+      },
+      {
+        "id": "layer-delete-unused",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "delete_unused",
+        "anchor": "layer-delete-unused"
+      },
+      {
+        "id": "layer-group",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "set_order",
+        "anchor": "layer-group"
+      },
+      {
+        "id": "layer-down",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "set_order",
+        "anchor": "layer-down"
+      },
+      {
+        "id": "layer-promote",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "set_order",
+        "anchor": "layer-promote"
+      },
+      {
+        "id": "layer-up",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "set_order",
+        "anchor": "layer-up"
+      },
+      {
+        "id": "layer-rename",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "rename",
+        "anchor": "layer-rename"
+      },
+      {
+        "id": "layer-save-configuration",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "save_configuration",
+        "anchor": "layer-save-configuration"
+      },
+      {
+        "id": "doc-layer",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "anchor": "layer-create-apply"
+      },
+      {
+        "id": "layer-use-configuration",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "operation": "activate_configuration",
+        "anchor": "layer-use-configuration"
+      },
+      {
+        "id": "doc-layer-assign-selection",
+        "title": "Add selected objects to layer",
+        "command": "doc-layer-assign-selection",
+        "anchor": "layer-assign-selection"
+      },
+      {
+        "id": "layer-toggle",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "anchor": "layer-toggle",
+        "instruction": "Select a layer in the layer list. Use Show layer or Hide layer to change its visibility in the selected configuration. A locked layer must be unlocked before its visibility can be changed.",
+        "operation": "set_visibility"
+      },
+      {
+        "id": "layer-lock",
+        "title": "Change layer settings",
+        "command": "doc-layer",
+        "anchor": "layer-lock",
+        "instruction": "Select a layer and choose Lock layer or Unlock layer. Check the lock indicator in the selected configuration. Locking controls available editing actions; it does not encrypt the document.",
+        "operation": "set_locked"
+      }
+    ]
+  },
+  {
+    "id": "accessibility",
+    "title": "Accessibility and tags",
+    "category": "Document structure",
+    "destination": "accessibility",
+    "requires": "pdf",
+    "primary": "doc-accessibility",
+    "anchor": "tag-set-language",
+    "summary": "Review language, tags, alternative text and reading order.",
+    "prepare": "Inspect the structure tree and document language. Select a tag to see its role, alternative text, page association and place in the reading order.",
+    "perform": "Set language, edit tag properties, arrange the tree, or tag untagged pages. Repair structure associations when the parent tree needs rebuilding.",
+    "review": "Review logical reading order and meaningful alternative text. Automatic tagging is a starting point: inspect the structure and verify it with the accessibility tools used for your document requirements.",
+    "aliases": [
+      "document-tag-findings",
+      "document-tags",
+      "tag-add-child",
+      "tag-add-root",
+      "tag-apply-properties",
+      "tag-automatic",
+      "tag-create-container",
+      "tag-current-page",
+      "tag-details",
+      "tag-findings",
+      "tag-indent",
+      "tag-language",
+      "tag-move-down",
+      "tag-move-up",
+      "tag-outdent",
+      "tag-rebuild-parents",
+      "tag-set-language",
+      "tag-show-page",
+      "tag-ungroup",
+      "tag-untagged-pages"
+    ],
+    "actions": [
+      {
+        "id": "tag-add-child",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "create_node",
+        "anchor": "tag-add-child"
+      },
+      {
+        "id": "tag-add-root",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "create_node",
+        "anchor": "tag-add-root"
+      },
+      {
+        "id": "tag-apply-properties",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "patch_node",
+        "anchor": "tag-apply-properties"
+      },
+      {
+        "id": "tag-move-up",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "reorder_children",
+        "anchor": "tag-move-up"
+      },
+      {
+        "id": "tag-move-down",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "reorder_children",
+        "anchor": "tag-move-down"
+      },
+      {
+        "id": "tag-indent",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "move_node",
+        "anchor": "tag-indent"
+      },
+      {
+        "id": "tag-outdent",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "move_node",
+        "anchor": "tag-outdent"
+      },
+      {
+        "id": "tag-rebuild-parents",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "rebuild_parent_tree",
+        "anchor": "tag-rebuild-parents"
+      },
+      {
+        "id": "tag-set-language",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "set_language",
+        "anchor": "tag-set-language"
+      },
+      {
+        "id": "tag-current-page",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "auto_tag",
+        "anchor": "tag-current-page"
+      },
+      {
+        "id": "tag-untagged-pages",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "auto_tag",
+        "anchor": "tag-untagged-pages"
+      },
+      {
+        "id": "tag-ungroup",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "operation": "delete_node",
+        "anchor": "tag-ungroup"
+      },
+      {
+        "id": "doc-accessibility",
+        "title": "Edit document tags",
+        "command": "doc-accessibility",
+        "anchor": "tag-set-language"
+      }
+    ]
+  },
+  {
+    "id": "production",
+    "title": "Print and document production",
+    "category": "Document structure",
+    "destination": "production",
+    "requires": "pdf",
+    "primary": "doc-preflight",
+    "anchor": "doc-preflight",
+    "summary": "Check a PDF, set page boxes and labels, manage color and document properties.",
+    "prepare": "Choose a preflight profile and inspect the document. Review page units, box relationships and output requirements before applying production changes.",
+    "perform": "Run preflight to inspect findings. Other sections apply page boxes, labels, an ICC output profile, XMP, viewer preferences, sanitization and optimization.",
+    "review": "Review findings and export a report where needed. Recheck after changes. Sanitization removes configured data; inspect the resulting document before distribution.",
+    "aliases": [
+      "doc-findings-back",
+      "doc-findings-next",
+      "doc-optimize",
+      "doc-output-profile",
+      "doc-page-boxes",
+      "doc-page-labels",
+      "doc-preflight",
+      "doc-preflight-export",
+      "doc-sanitize",
+      "doc-viewer-preferences",
+      "doc-xmp",
+      "doc-xmp-apply"
+    ],
+    "actions": [
+      {
+        "id": "doc-preflight",
+        "title": "Run document checks",
+        "command": "doc-preflight",
+        "anchor": "doc-preflight"
+      },
+      {
+        "id": "doc-xmp-apply",
+        "title": "Apply XMP metadata",
+        "command": "doc-xmp-apply",
+        "anchor": "doc-xmp-apply"
+      },
+      {
+        "id": "doc-page-boxes",
+        "title": "Apply a page box",
+        "command": "doc-page-boxes",
+        "anchor": "doc-page-boxes"
+      },
+      {
+        "id": "doc-page-labels",
+        "title": "Apply page numbering",
+        "command": "doc-page-labels",
+        "anchor": "doc-page-labels"
+      },
+      {
+        "id": "doc-output-profile",
+        "title": "Choose ICC profile",
+        "command": "doc-output-profile",
+        "anchor": "doc-output-profile"
+      },
+      {
+        "id": "doc-compare-select",
+        "title": "Show a page with a check finding",
+        "command": "doc-compare-select",
+        "anchor": "doc-preflight-results"
+      },
+      {
+        "id": "doc-optimize",
+        "title": "Optimize document",
+        "command": "doc-optimize",
+        "anchor": "doc-optimize"
+      },
+      {
+        "id": "doc-sanitize",
+        "title": "Remove selected data",
+        "command": "doc-sanitize",
+        "anchor": "doc-sanitize"
+      },
+      {
+        "id": "doc-viewer-preferences",
+        "title": "Save print and viewer preferences",
+        "command": "doc-viewer-preferences",
+        "anchor": "doc-viewer-preferences"
+      },
+      {
+        "id": "doc-preflight-export",
+        "title": "Save the document check report",
+        "command": "doc-preflight-export",
+        "anchor": "doc-preflight-export"
+      }
+    ]
+  },
+  {
+    "id": "attachments",
+    "title": "Embedded attachments",
+    "category": "Share & sign",
+    "destination": "attachments",
+    "requires": "pdf",
+    "primary": "doc-attachment-add",
+    "anchor": "doc-attachment-add",
+    "summary": "Add, name, download and remove embedded files.",
+    "prepare": "Open the PDF's attachment list. Select an existing file to inspect its details or choose Add attachment for a new file.",
+    "perform": "Choose a file and wait for embedding to complete. Selected attachments can be downloaded, renamed or removed using their explicit actions.",
+    "review": "Check the attachment name and size. Download a copy when you need to verify its contents; removal changes the current PDF revision.",
+    "aliases": [
+      "doc-attachment-add",
+      "doc-attachment-apply-name",
+      "doc-attachment-back",
+      "doc-attachment-next"
+    ],
+    "actions": [
+      {
+        "id": "doc-attachment-add",
+        "title": "Add attachment",
+        "command": "doc-attachment-add",
+        "anchor": "doc-attachment-add"
+      },
+      {
+        "id": "doc-attachment-rename",
+        "title": "Rename an attachment",
+        "command": "doc-attachment-rename",
+        "anchor": "doc-attachment-apply-name"
+      },
+      {
+        "id": "doc-attachment-download",
+        "title": "Save an attachment",
+        "command": "doc-attachment-download",
+        "anchor": "doc-attachments-list"
+      },
+      {
+        "id": "doc-attachment-remove",
+        "title": "Remove an attachment",
+        "command": "doc-attachment-remove",
+        "anchor": "doc-attachments-list"
+      }
+    ]
+  },
+  {
+    "id": "protection",
+    "title": "Password protection",
+    "category": "Share & sign",
+    "destination": "protect",
+    "requires": "none",
+    "primary": "doc-protect",
+    "anchor": "doc-protect",
+    "summary": "Open protected PDFs and create encrypted output.",
+    "prepare": "For a locked PDF, enter its password in the pending unlock panel. To protect output, open the document and choose passwords and permissions.",
+    "perform": "Use Unlock to open a pending PDF, or export the protected document after reviewing its settings. Creating an unsigned copy is a separate explicit action.",
+    "review": "Open the exported copy with the intended password and check its permissions. Keep the original file and required credentials according to your document workflow.",
+    "aliases": [
+      "doc-protect",
+      "doc-unlock",
+      "doc-unlock-cancel",
+      "doc-unsigned-copy"
+    ],
+    "actions": [
+      {
+        "id": "doc-protect",
+        "title": "Save protected PDF",
+        "command": "doc-protect",
+        "anchor": "doc-protect"
+      },
+      {
+        "id": "doc-unsigned-copy",
+        "title": "Create unsigned working copy",
+        "command": "doc-unsigned-copy",
+        "anchor": "doc-unsigned-copy"
+      },
+      {
+        "id": "doc-unlock",
+        "title": "Open editable copy",
+        "command": "doc-unlock",
+        "anchor": "doc-unlock"
+      }
+    ]
+  },
+  {
+    "id": "certificates",
+    "title": "Certificates and digital signatures",
+    "category": "Share & sign",
+    "destination": "protect",
+    "requires": "pdf",
+    "primary": "cert-verify",
+    "anchor": "cert-verify",
+    "summary": "Sign and verify PDFs with certificates and validation evidence.",
+    "prepare": "Verify existing signatures or import a signing identity and provide its passphrase. Configure trust, timestamping and evidence according to your signing workflow.",
+    "perform": "Use the explicit verification or signing action after reviewing the certificate and settings. Evidence can be imported, fetched, embedded and exported through the corresponding controls.",
+    "review": "Read the verification report, including coverage, trust and timestamp results. A mathematical signature check and trust validation answer different questions; review the reported details.",
+    "aliases": [
+      "cert-clear",
+      "cert-document-timestamp",
+      "cert-embed-evidence",
+      "cert-evidence-clear",
+      "cert-evidence-import",
+      "cert-import",
+      "cert-import-apply",
+      "cert-ocsp-fetch",
+      "cert-report-export",
+      "cert-sign",
+      "cert-trust-import",
+      "cert-verify",
+      "certificate-identity-password",
+      "certificate-services",
+      "certificate-signing-options",
+      "certificate-trust",
+      "certificate-validation-data"
+    ],
+    "actions": [
+      {
+        "id": "cert-verify",
+        "title": "Verify PDF signatures",
+        "command": "cert-verify",
+        "anchor": "cert-verify"
+      },
+      {
+        "id": "cert-clear",
+        "title": "Remove the signing identity",
+        "command": "cert-clear",
+        "anchor": "cert-clear"
+      },
+      {
+        "id": "cert-document-timestamp",
+        "title": "Timestamp and save the document",
+        "command": "cert-document-timestamp",
+        "anchor": "cert-document-timestamp"
+      },
+      {
+        "id": "cert-embed-evidence",
+        "title": "Embed verified validation data",
+        "command": "cert-embed-evidence",
+        "anchor": "cert-embed-evidence"
+      },
+      {
+        "id": "cert-evidence-clear",
+        "title": "Clear validation evidence",
+        "command": "cert-evidence-clear",
+        "anchor": "cert-evidence-clear"
+      },
+      {
+        "id": "cert-evidence-import",
+        "title": "Import validation evidence",
+        "command": "cert-evidence-import",
+        "anchor": "cert-evidence-import"
+      },
+      {
+        "id": "cert-import",
+        "title": "Choose a signing identity",
+        "command": "cert-import",
+        "anchor": "cert-import"
+      },
+      {
+        "id": "cert-import-apply",
+        "title": "Load the signing identity",
+        "command": "cert-import-apply",
+        "anchor": "cert-import-apply"
+      },
+      {
+        "id": "cert-ocsp-fetch",
+        "title": "Check identity revocation",
+        "command": "cert-ocsp-fetch",
+        "anchor": "cert-ocsp-fetch"
+      },
+      {
+        "id": "cert-report-export",
+        "title": "Save the verification report",
+        "command": "cert-report-export",
+        "anchor": "cert-report-export"
+      },
+      {
+        "id": "cert-sign",
+        "title": "Sign and save the PDF",
+        "command": "cert-sign",
+        "anchor": "cert-sign"
+      },
+      {
+        "id": "cert-trust-import",
+        "title": "Add a trusted certificate",
+        "command": "cert-trust-import",
+        "anchor": "cert-trust-import"
+      },
+      {
+        "id": "cert-trust-remove",
+        "title": "Remove certificate trust",
+        "command": "cert-trust-remove",
+        "anchor": "certificate-trust"
+      }
+    ]
+  },
+  {
+    "id": "compare",
+    "title": "Compare PDFs",
+    "category": "Edit & review",
+    "destination": "compare-pdf",
+    "requires": "pdf",
+    "primary": "doc-compare-open",
+    "anchor": "doc-compare-open",
+    "summary": "Align documents and inspect changes between PDF versions.",
+    "prepare": "Open the base PDF and choose the other PDF for comparison. Confirm that you are comparing the intended revisions.",
+    "perform": "Select the comparison file, wait for analysis and navigate the change list. Select a result to inspect its associated page.",
+    "review": "Review insertions, deletions and page alignment, then export the comparison report if required. Inspect layout-sensitive changes on the rendered pages.",
+    "aliases": [
+      "doc-compare-back",
+      "doc-compare-export",
+      "doc-compare-next",
+      "doc-compare-open"
+    ],
+    "actions": [
+      {
+        "id": "doc-compare-open",
+        "title": "Choose comparison PDF",
+        "command": "doc-compare-open",
+        "anchor": "doc-compare-open"
+      },
+      {
+        "id": "doc-compare-select",
+        "title": "Show a changed source page",
+        "command": "doc-compare-select",
+        "anchor": "doc-compare-results"
+      },
+      {
+        "id": "doc-compare-export",
+        "title": "Save comparison report",
+        "command": "doc-compare-export",
+        "anchor": "doc-compare-export"
+      }
+    ]
+  },
+  {
+    "id": "conversion",
+    "title": "Export to Office",
+    "category": "Share & sign",
+    "destination": "convert",
+    "requires": "pdf",
+    "primary": "doc-office-preview",
+    "anchor": "doc-office-preview",
+    "summary": "Analyze and convert PDFs to Word, Excel or PowerPoint.",
+    "prepare": "Select the output format and page scope. Analyze the PDF before export, especially when it contains tables, columns or complex page layouts.",
+    "perform": "Review the analysis and table candidates, choose the intended tables where applicable, then export the Office document. The conversion report explains detected limitations.",
+    "review": "Open the exported file in its target application and check text flow, tables, images and page breaks. Review any conversion warnings.",
+    "aliases": [
+      "doc-office-export",
+      "doc-office-preview",
+      "doc-office-report",
+      "doc-office-report-back",
+      "doc-office-report-next",
+      "doc-office-tables-back",
+      "doc-office-tables-next"
+    ],
+    "actions": [
+      {
+        "id": "doc-office-preview",
+        "title": "Analyze pages for Office export",
+        "command": "doc-office-preview",
+        "anchor": "doc-office-preview"
+      },
+      {
+        "id": "doc-compare-select",
+        "title": "Review a detected table on its page",
+        "command": "doc-compare-select",
+        "anchor": "doc-office-tables"
+      },
+      {
+        "id": "doc-office-export",
+        "title": "Export an Office document",
+        "command": "doc-office-export",
+        "anchor": "doc-office-export"
+      },
+      {
+        "id": "doc-office-table-toggle",
+        "title": "Include or exclude a detected table",
+        "command": "doc-office-table-toggle",
+        "anchor": "doc-office-tables"
+      },
+      {
+        "id": "doc-office-report",
+        "title": "Save conversion report",
+        "command": "doc-office-report",
+        "anchor": "doc-office-report"
+      }
+    ]
+  },
+  {
+    "id": "export",
+    "title": "Save and export",
+    "category": "Share & sign",
+    "destination": "export",
+    "requires": "page",
+    "primary": "export",
+    "anchor": "export-panel",
+    "summary": "Save an editable project or export PDF and image output.",
+    "prepare": "Choose paper, orientation, margins and image quality. Review annotation flattening, numbering, metadata and watermark options before export.",
+    "perform": "Export the complete document, selected pages or an image using the appropriate action. Save project retains editable workspace data for reopening.",
+    "review": "Open the downloaded output and check all affected pages. Review export notices and verify annotation, form and quality behavior in the intended reader.",
+    "aliases": [
+      "export-metadata-group",
+      "export-notices",
+      "export-options",
+      "export-page-group",
+      "export-panel",
+      "export-quality-group",
+      "export-review-group",
+      "flatten-annotations",
+      "page-numbers"
+    ],
+    "actions": [
+      {
+        "id": "export",
+        "title": "Export a PDF",
+        "command": "export",
+        "anchor": "export"
+      },
+      {
+        "id": "export-png",
+        "title": "Export a page as PNG",
+        "command": "export-png",
+        "anchor": "export-png"
+      },
+      {
+        "id": "save-project",
+        "title": "Export project",
+        "command": "save-project",
+        "anchor": "project-export-recovery"
+      },
+      {
+        "id": "export-selected",
+        "title": "Export selected pages as PDF",
+        "command": "export-selected",
+        "anchor": "export-selected"
+      },
+      {
+        "id": "open-project",
+        "title": "Open project",
+        "command": "open-project",
+        "anchor": "open-project"
+      }
+    ]
+  },
+  {
+    "id": "signing",
+    "title": "E-sign agreements",
+    "category": "Share & sign",
+    "destination": "sign",
+    "requires": "page",
+    "primary": "signing-prepare",
+    "anchor": "signing-prepare",
+    "summary": "Prepare, review and manage electronic signing envelopes.",
+    "prepare": "Configure the provider and connect the intended account. Add recipients and fields, then review the document, subject, message and routing order.",
+    "perform": "Prepare and review a draft before using Send. Existing envelopes have explicit refresh, download, resend, correct and void actions. The guide never sends or changes an envelope for you.",
+    "review": "Read the provider's status and recipient details. Verify the envelope and document before any external action and download completed documents when available.",
+    "aliases": [
+      "signing-account",
+      "signing-account-section",
+      "signing-certificate",
+      "signing-configure",
+      "signing-connect",
+      "signing-connection-settings",
+      "signing-correct",
+      "signing-create-section",
+      "signing-disconnect",
+      "signing-download",
+      "signing-draft",
+      "signing-envelope",
+      "signing-manage-section",
+      "signing-prepare",
+      "signing-recipients-section",
+      "signing-refresh",
+      "signing-resend",
+      "signing-review-confirmation",
+      "signing-review-refresh",
+      "signing-send",
+      "signing-void"
+    ],
+    "actions": [
+      {
+        "id": "signing-prepare",
+        "title": "Prepare signing fields",
+        "command": "signing-prepare",
+        "anchor": "signing-prepare"
+      },
+      {
+        "id": "signing-account",
+        "title": "Choose a DocuSign account",
+        "command": "signing-account",
+        "anchor": "signing-account"
+      },
+      {
+        "id": "signing-certificate",
+        "title": "Download the completion certificate",
+        "command": "signing-certificate",
+        "anchor": "signing-certificate"
+      },
+      {
+        "id": "signing-configure",
+        "title": "Save signing connection settings",
+        "command": "signing-configure",
+        "anchor": "signing-configure"
+      },
+      {
+        "id": "signing-connect",
+        "title": "Connect a DocuSign account",
+        "command": "signing-connect",
+        "anchor": "signing-connect"
+      },
+      {
+        "id": "signing-correct",
+        "title": "Correct an envelope",
+        "command": "signing-correct",
+        "anchor": "signing-correct"
+      },
+      {
+        "id": "signing-disconnect",
+        "title": "Disconnect the signing account",
+        "command": "signing-disconnect",
+        "anchor": "signing-disconnect"
+      },
+      {
+        "id": "signing-download",
+        "title": "Download the signed PDF",
+        "command": "signing-download",
+        "anchor": "signing-download"
+      },
+      {
+        "id": "signing-draft",
+        "title": "Create a DocuSign draft",
+        "command": "signing-draft",
+        "anchor": "signing-draft"
+      },
+      {
+        "id": "signing-refresh",
+        "title": "Refresh the envelope list",
+        "command": "signing-refresh",
+        "anchor": "signing-refresh"
+      },
+      {
+        "id": "signing-select",
+        "title": "Refresh current envelope",
+        "command": "signing-select",
+        "anchor": "signing-review-refresh"
+      },
+      {
+        "id": "signing-resend",
+        "title": "Resend an envelope notification",
+        "command": "signing-resend",
+        "anchor": "signing-resend"
+      },
+      {
+        "id": "signing-send",
+        "title": "Send selected draft",
+        "command": "signing-send",
+        "anchor": "signing-send"
+      },
+      {
+        "id": "signing-void",
+        "title": "Void",
+        "command": "signing-void",
+        "anchor": "signing-void"
+      }
+    ]
+  },
+  {
+    "id": "signing-compose",
+    "title": "Recipients and signing fields",
+    "category": "Share & sign",
+    "destination": "sign",
+    "requires": "page",
+    "primary": "signing-recipient-add",
+    "anchor": "signing-recipient-add",
+    "summary": "Configure recipient roles, routing and assigned signing fields.",
+    "prepare": "Choose the recipient role and enter the intended recipient's details. Check routing order and delivery settings before adding fields.",
+    "perform": "Add or select a recipient, then configure the fields assigned to that recipient. Review each field's page, bounds, type and required state.",
+    "review": "Check recipient identity, role, routing and field ownership. Prepare a preview and review it before sending the agreement.",
+    "aliases": [
+      "signing-compose-field",
+      "signing-compose-fields",
+      "signing-compose-recipient",
+      "signing-field-add",
+      "signing-field-remove",
+      "signing-recipient-add",
+      "signing-recipient-remove"
+    ],
+    "actions": [
+      {
+        "id": "signing-recipient-add",
+        "title": "Add a signing recipient",
+        "command": "signing-recipient-add",
+        "anchor": "signing-recipient-add"
+      },
+      {
+        "id": "signing-field-add",
+        "title": "Add a signing field",
+        "command": "signing-field-add",
+        "anchor": "signing-field-add"
+      },
+      {
+        "id": "signing-field-select",
+        "title": "Choose a signing field",
+        "command": "signing-field-select",
+        "anchor": "signing-compose-field"
+      },
+      {
+        "id": "signing-recipient-select",
+        "title": "Choose a signing recipient",
+        "command": "signing-recipient-select",
+        "anchor": "signing-compose-recipient"
+      },
+      {
+        "id": "signing-field-remove",
+        "title": "Remove a signing field",
+        "command": "signing-field-remove",
+        "anchor": "signing-field-remove"
+      },
+      {
+        "id": "signing-recipient-remove",
+        "title": "Remove a signing recipient",
+        "command": "signing-recipient-remove",
+        "anchor": "signing-recipient-remove"
+      }
+    ]
+  },
+  {
+    "id": "signing-operations",
+    "title": "Provider operations",
+    "category": "Share & sign",
+    "destination": "sign",
+    "requires": "none",
+    "primary": "signing-ops-preview",
+    "anchor": "signing-ops-preview",
+    "summary": "Inspect provider operation schemas, parameters, files and requests.",
+    "prepare": "Connect the intended account and choose an operation. Review its description, required parameters, body schema and file inputs.",
+    "perform": "Fill the request and use Preview first. Execute only after reviewing the method, target and content; Cancel stops a pending operation when supported.",
+    "review": "Review the response status and output. Download available results and verify effects in the provider account for operations that change remote data.",
+    "aliases": [
+      "signing-ops-body",
+      "signing-ops-cancel",
+      "signing-ops-clear",
+      "signing-ops-download",
+      "signing-ops-execute",
+      "signing-ops-file",
+      "signing-ops-group",
+      "signing-ops-preview",
+      "signing-ops-query",
+      "signing-ops-schema",
+      "signing-service-tools"
+    ],
+    "actions": [
+      {
+        "id": "signing-ops-preview",
+        "title": "Preview a provider request",
+        "command": "signing-ops-preview",
+        "anchor": "signing-ops-preview"
+      },
+      {
+        "id": "signing-ops-clear",
+        "title": "Clear the request result",
+        "command": "signing-ops-clear",
+        "anchor": "signing-ops-clear"
+      },
+      {
+        "id": "signing-ops-download",
+        "title": "Download a request result",
+        "command": "signing-ops-download",
+        "anchor": "signing-ops-download"
+      },
+      {
+        "id": "signing-ops-execute",
+        "title": "Execute the reviewed request",
+        "command": "signing-ops-execute",
+        "anchor": "signing-ops-execute"
+      },
+      {
+        "id": "signing-ops-file",
+        "title": "Attach a request file",
+        "command": "signing-ops-file",
+        "anchor": "signing-ops-file"
+      },
+      {
+        "id": "signing-ops-file-remove",
+        "title": "Remove an attached request file",
+        "command": "signing-ops-file-remove",
+        "anchor": "signing-ops-file"
+      },
+      {
+        "id": "signing-ops-schema-insert",
+        "title": "Add a schema field to the request",
+        "command": "signing-ops-schema-insert",
+        "anchor": "signing-ops-schema"
+      },
+      {
+        "id": "signing-ops-select",
+        "title": "Choose a provider operation",
+        "command": "signing-ops-select",
+        "anchor": "signing-service-tools"
+      }
+    ]
+  },
+  {
+    "id": "files",
+    "title": "Files and storage",
+    "category": "Start",
+    "destination": "files",
+    "requires": "none",
+    "primary": "storage-open",
+    "anchor": "files-browser",
+    "summary": "Browse, open, organize and save files in supported locations.",
+    "prepare": "Choose a location. Configure and connect a cloud provider when required, or use browser storage. Navigate folders or search for a file.",
+    "perform": "Select a file and use its action. File tools include open, save, rename, move, favorites, folder creation and Trash. Permanent deletion has its own confirmation.",
+    "review": "Check the selected location and resulting file name. Open a saved file when you need to confirm its contents. Trash and permanent deletion have different recovery behavior.",
+    "aliases": [
+      "files-browser",
+      "files-columns",
+      "files-current-document",
+      "files-details-scroll",
+      "files-location",
+      "files-locations-tab",
+      "files-page",
+      "files-projects-tab",
+      "files-scroll",
+      "files-selection",
+      "files-transfer",
+      "storage-application-settings",
+      "storage-auth-prepare",
+      "storage-cancel",
+      "storage-change-folder",
+      "storage-configure",
+      "storage-connect",
+      "storage-connection-settings",
+      "storage-create-folder",
+      "storage-delete-cancel",
+      "storage-delete-confirm",
+      "storage-delete-request",
+      "storage-disconnect",
+      "storage-document-actions",
+      "storage-favorite",
+      "storage-more",
+      "storage-move-cancel",
+      "storage-move-here",
+      "storage-new-folder",
+      "storage-open-selected",
+      "storage-provider",
+      "storage-query",
+      "storage-refresh",
+      "storage-rename",
+      "storage-rename-options",
+      "storage-replace-cancel",
+      "storage-replace-confirm",
+      "storage-replace-request",
+      "storage-restore",
+      "storage-save-copy",
+      "storage-save-options",
+      "storage-save-pdf",
+      "storage-save-project",
+      "storage-search",
+      "storage-start-move",
+      "storage-system-files",
+      "storage-up"
+    ],
+    "actions": [
+      {
+        "id": "storage-open",
+        "title": "Open a selected file",
+        "command": "storage-open",
+        "anchor": "storage-open-selected"
+      },
+      {
+        "id": "storage-auth-prepare",
+        "title": "Prepare cloud sign-in",
+        "command": "storage-auth-prepare",
+        "anchor": "storage-auth-prepare"
+      },
+      {
+        "id": "storage-connect",
+        "title": "Connect a storage location",
+        "command": "storage-connect",
+        "anchor": "storage-change-folder"
+      },
+      {
+        "id": "storage-create-folder",
+        "title": "Create folder",
+        "command": "storage-create-folder",
+        "anchor": "storage-create-folder"
+      },
+      {
+        "id": "storage-delete",
+        "title": "Delete a stored file",
+        "command": "storage-delete",
+        "anchor": "storage-delete-request",
+        "instruction": "Select the file in the connected location. Choose Delete, review the selected filename, then confirm Delete file. The guide waits for the provider to finish the deletion."
+      },
+      {
+        "id": "storage-purge",
+        "title": "Permanently delete a trashed file",
+        "command": "storage-purge",
+        "anchor": "storage-delete-confirm"
+      },
+      {
+        "id": "storage-disconnect",
+        "title": "Disconnect a storage location",
+        "command": "storage-disconnect",
+        "anchor": "storage-disconnect"
+      },
+      {
+        "id": "storage-favorite",
+        "title": "Add or remove a file favorite",
+        "command": "storage-favorite",
+        "anchor": "storage-favorite"
+      },
+      {
+        "id": "storage-more",
+        "title": "Load more files",
+        "command": "storage-more",
+        "anchor": "storage-more"
+      },
+      {
+        "id": "storage-move",
+        "title": "Move a file to this folder",
+        "command": "storage-move",
+        "anchor": "storage-move-here"
+      },
+      {
+        "id": "storage-up",
+        "title": "Open the parent folder",
+        "command": "storage-up",
+        "anchor": "storage-up"
+      },
+      {
+        "id": "storage-refresh",
+        "title": "Refresh files",
+        "command": "storage-refresh",
+        "anchor": "storage-refresh"
+      },
+      {
+        "id": "storage-rename",
+        "title": "Rename a file",
+        "command": "storage-rename",
+        "anchor": "storage-rename"
+      },
+      {
+        "id": "storage-restore",
+        "title": "Restore a trashed file",
+        "command": "storage-restore",
+        "anchor": "storage-restore"
+      },
+      {
+        "id": "storage-save-pdf",
+        "title": "Save PDF",
+        "command": "storage-save-pdf",
+        "anchor": "storage-save-pdf"
+      },
+      {
+        "id": "storage-save-project",
+        "title": "Save project",
+        "command": "storage-save-project",
+        "anchor": "storage-save-project"
+      },
+      {
+        "id": "storage-configure",
+        "title": "Save storage connection settings",
+        "command": "storage-configure",
+        "anchor": "storage-configure"
+      },
+      {
+        "id": "storage-search",
+        "title": "Search files",
+        "command": "storage-search",
+        "anchor": "storage-search"
+      },
+      {
+        "id": "storage-select",
+        "title": "Select a stored file",
+        "command": "storage-select",
+        "anchor": "files-browser"
+      },
+      {
+        "id": "storage-select-provider",
+        "title": "Choose a storage location",
+        "command": "storage-select-provider",
+        "anchor": "storage-provider"
+      },
+      {
+        "id": "storage-trash",
+        "title": "Move a file to Trash",
+        "command": "storage-trash",
+        "anchor": "storage-delete-request",
+        "instruction": "Choose browser storage and select the file. Choose Move to Trash, review the selected filename and confirm. Check Trash afterward; permanent deletion is a separate action."
+      },
+      {
+        "id": "storage-view",
+        "title": "Choose a file view",
+        "command": "storage-view",
+        "anchor": "storage-view"
+      }
+    ]
+  },
+  {
+    "id": "projects",
+    "title": "Saved projects",
+    "category": "Start",
+    "destination": "files",
+    "requires": "none",
+    "primary": "project-new",
+    "anchor": "projects-controls",
+    "summary": "Create, reopen, organize and preserve editable projects.",
+    "prepare": "Choose Projects in Files to see locally saved work. Search or filter projects and select the project you intend to manage.",
+    "perform": "Create or open a project, save a copy, rename, duplicate or favorite it. Export a project file for portability. Use Trash and its explicit restore/delete actions to manage removed projects.",
+    "review": "Check the current project title and page count. Browser storage and exported project files have different lifetimes; keep an exported copy when your workflow requires one.",
+    "aliases": [
+      "project-delete-cancel",
+      "project-delete-confirm",
+      "project-delete-request",
+      "project-details",
+      "project-duplicate",
+      "project-export-recovery",
+      "project-favorite",
+      "project-import",
+      "project-more",
+      "project-new",
+      "project-open",
+      "project-persist",
+      "project-query",
+      "project-rename",
+      "project-rename-options",
+      "project-restore",
+      "project-save-copy",
+      "project-search",
+      "project-storage-details",
+      "project-storage-status",
+      "project-trash",
+      "projects-columns",
+      "projects-controls",
+      "projects-details-scroll",
+      "projects-list",
+      "projects-scroll"
+    ],
+    "actions": [
+      {
+        "id": "project-new",
+        "title": "New project",
+        "command": "project-new",
+        "anchor": "project-new"
+      },
+      {
+        "id": "project-filter",
+        "title": "Filter saved projects",
+        "command": "project-filter",
+        "anchor": "home-saved-files"
+      },
+      {
+        "id": "project-delete",
+        "title": "Delete project",
+        "command": "project-delete",
+        "anchor": "project-delete-confirm"
+      },
+      {
+        "id": "project-duplicate",
+        "title": "Duplicate a project",
+        "command": "project-duplicate",
+        "anchor": "project-duplicate"
+      },
+      {
+        "id": "save-project",
+        "title": "Export project",
+        "command": "save-project",
+        "anchor": "project-export-recovery"
+      },
+      {
+        "id": "project-favorite",
+        "title": "Add or remove a project favorite",
+        "command": "project-favorite",
+        "anchor": "project-favorite"
+      },
+      {
+        "id": "project-import",
+        "title": "Import files",
+        "command": "project-import",
+        "anchor": "project-import"
+      },
+      {
+        "id": "project-persist",
+        "title": "Keep on this device",
+        "command": "project-persist",
+        "anchor": "project-persist"
+      },
+      {
+        "id": "project-trash",
+        "title": "Move to Trash",
+        "command": "project-trash",
+        "anchor": "project-trash"
+      },
+      {
+        "id": "project-open",
+        "title": "Open project",
+        "command": "project-open",
+        "anchor": "project-open"
+      },
+      {
+        "id": "project-rename",
+        "title": "Rename a project",
+        "command": "project-rename",
+        "anchor": "project-rename"
+      },
+      {
+        "id": "project-restore",
+        "title": "Restore a trashed project",
+        "command": "project-restore",
+        "anchor": "project-restore"
+      },
+      {
+        "id": "project-save-copy",
+        "title": "Save current copy",
+        "command": "project-save-copy",
+        "anchor": "project-save-copy"
+      },
+      {
+        "id": "project-search",
+        "title": "Search projects",
+        "command": "project-search",
+        "anchor": "project-search"
+      },
+      {
+        "id": "project-select",
+        "title": "Select a saved project",
+        "command": "project-select",
+        "anchor": "projects-list"
+      },
+      {
+        "id": "project-more",
+        "title": "Show more projects",
+        "command": "project-more",
+        "anchor": "project-more"
+      }
+    ]
+  },
+  {
+    "id": "view",
+    "title": "View and navigate",
+    "category": "Workspace",
+    "destination": "view",
+    "requires": "page",
+    "primary": "page-layout",
+    "anchor": "view-layout-single",
+    "summary": "Choose reading layout, zoom, page navigation and focus mode.",
+    "prepare": "Choose the reading layout that suits your document: single page, continuous, facing pages or grid. The cover option changes facing-page pairing.",
+    "perform": "Change the page layout or zoom. Fit page and Fit width adjust the current view; Pan moves the page. Focus mode hides surrounding workspace controls.",
+    "review": "Check the page and zoom indicators. View changes affect how you read and navigate the document; they do not rescale the PDF content.",
+    "aliases": [
+      "view-cover",
+      "view-layout-continuous",
+      "view-layout-facing",
+      "view-layout-grid",
+      "view-layout-single",
+      "view-page-number"
+    ],
+    "actions": [
+      {
+        "id": "page-layout",
+        "title": "Choose page layout",
+        "command": "page-layout",
+        "anchor": "view-layout-single"
+      },
+      {
+        "id": "zoom",
+        "title": "Change zoom",
+        "command": "zoom",
+        "anchor": "zoom-in"
+      },
+      {
+        "id": "compare",
+        "title": "Compare original",
+        "command": "compare",
+        "anchor": "view-compare"
+      },
+      {
+        "id": "view-cover",
+        "title": "Show cover page",
+        "command": "view-cover",
+        "anchor": "view-cover"
+      }
+    ]
+  },
+  {
+    "id": "document",
+    "title": "Document and history",
+    "category": "Workspace",
+    "destination": "document",
+    "requires": "none",
+    "primary": "undo",
+    "anchor": "document-actions",
+    "summary": "Manage the current document, add pages and review undo history.",
+    "prepare": "Use the document title menu for document actions. Check the current project and selected pages before adding content or changing history.",
+    "perform": "Add pages, save a project or use Undo and Redo to move through edits. The task panels provide focused document tools.",
+    "review": "Review the resulting document and selected page. Undo and Redo refer to document edits; external storage and provider actions have their own results.",
+    "aliases": [
+      "document-actions",
+      "document-name",
+      "document-new"
+    ],
+    "actions": [
+      {
+        "id": "undo",
+        "title": "Undo edit",
+        "command": "undo",
+        "anchor": "undo"
+      },
+      {
+        "id": "add-blank",
+        "title": "Add blank page",
+        "command": "add-blank",
+        "anchor": "empty-blank"
+      },
+      {
+        "id": "save-project",
+        "title": "Export project",
+        "command": "save-project",
+        "anchor": "project-export-recovery"
+      },
+      {
+        "id": "import",
+        "title": "Open files",
+        "command": "import",
+        "anchor": "empty-import"
+      },
+      {
+        "id": "redo",
+        "title": "Redo edit",
+        "command": "redo",
+        "anchor": "redo"
+      },
+      {
+        "id": "new-document",
+        "title": "Create a new document",
+        "command": "new-document",
+        "anchor": "document-new",
+        "instruction": "Choose New document in Document actions to create a separate empty document or project. Check its title before adding files or pages. The guide continues only after the new document has been created."
+      },
+      {
+        "id": "rename-document",
+        "title": "Rename the document",
+        "command": "rename-document",
+        "anchor": "document-name",
+        "instruction": "Edit Document name in Document actions. The name updates as you enter the new text. Check the resulting document title before continuing; this changes the project title, not a downloaded filename."
+      }
+    ]
+  },
+  {
+    "id": "settings",
+    "title": "Workspace settings",
+    "category": "Workspace",
+    "destination": "settings",
+    "requires": "none",
+    "primary": "ui-mode",
+    "anchor": "settings-experience",
+    "summary": "Choose tool detail and workspace preferences.",
+    "prepare": "Open Settings. Essential detail keeps common controls prominent; Detailed shows additional adjustment controls. This preference is independent of step-by-step guides.",
+    "perform": "Choose a default detail level. You can still expand individual groups and open guides or help at any time.",
+    "review": "Return to a tool and check the chosen detail level. Your document and pending field values remain part of the existing workspace.",
+    "aliases": [
+      "settings-experience",
+      "settings-page",
+      "settings-preferences",
+      "settings-saving",
+      "settings-scroll",
+      "settings-shortcuts",
+      "settings-workspace"
+    ],
+    "actions": [
+      {
+        "id": "ui-mode",
+        "title": "Choose scan control detail",
+        "command": "ui-mode",
+        "anchor": "settings-experience"
+      }
+    ]
+  },
+  {
+    "id": "appearance",
+    "title": "Appearance",
+    "category": "Workspace",
+    "destination": "settings",
+    "requires": "none",
+    "primary": "appearance",
+    "anchor": "settings-appearance",
+    "summary": "Use system, light or dark appearance.",
+    "prepare": "Open Settings and find Appearance. System follows the operating system's light/dark preference.",
+    "perform": "Choose System, Light or Dark. The native controls, document surroundings and guidance surfaces use the same theme resources.",
+    "review": "Check readability in the selected theme. The page content retains its document colors.",
+    "aliases": [
+      "settings-appearance"
+    ],
+    "actions": [
+      {
+        "id": "appearance",
+        "title": "Choose appearance",
+        "command": "appearance",
+        "anchor": "settings-appearance"
+      }
+    ]
+  }
+]

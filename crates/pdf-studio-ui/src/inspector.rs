@@ -3,20 +3,17 @@
 use crate::{command, design, dispatch, state::UiSnapshot, widgets::*};
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::TextWrapping;
-use ferroui_controls::primitives::{SelectingItemsControl, ToggleButton};
+use ferroui_controls::primitives::ToggleButton;
 use ferroui_controls::TextBox;
 use ferroui_view::prelude::*;
 use serde_json::json;
 
 fn adjustment(label: &'static str, key: &'static str, value: f64, min: f64, max: f64) -> Element {
     rsx! {
-        StackPanel { spacing: 2.0,
-            Grid { column_definitions: "*,Auto",column_spacing:design::ACTION_GAP,
-                TextBlock { text: label, font_size: design::CAPTION_SIZE,text_wrapping:TextWrapping::Wrap }
-                TextBlock { Grid.column: 1, text: format!("{value:.0}"), font_size: design::CAPTION_SIZE }
-            }
+        StackPanel { spacing: design::FIELD_GAP,min_width:0.0,
+            {value_label(label,format!("{value:.0}"))}
             Slider { name: format!("adjust-{key}"), minimum: min, maximum: max, value: value,
-                min_height: 44.0,
+                min_height: design::CONTROL_MIN,min_width:0.0,
                 AutomationProperties.name: Some(label.to_string()),
                 small_change: 1.0, large_change: 10.0,
                 on_value_changed: move |e| dispatch(json!({"type":"adjust","key":key,"value":e.new_value()})) }
@@ -31,34 +28,15 @@ fn choice(
     values: &'static [(&'static str, &'static str)],
     selected: &str,
 ) -> Element {
-    let index = values
-        .iter()
-        .position(|(value, _)| *value == selected)
-        .unwrap_or(0) as i32;
-    let control = combo_box()
-        .name(format!("{kind}-{key}"))
-        .automation_properties_name(Some(label.to_string()))
-        .min_height(44.0)
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .selected_index(index)
-        .on_changed(
-            SelectingItemsControl::selected_index_property(),
-            move |index| {
-                if let Some((value, _)) = values.get(*index as usize) {
-                    dispatch(json!({"type":kind,"key":key,"value":value}));
-                }
-            },
-        )
-        .children(
-            values
-                .iter()
-                .map(|(_, label)| combo_box_item().child(*label).into_element())
-                .collect::<Vec<_>>(),
-        );
-    stack_panel()
-        .spacing(5.0)
-        .children([caption(label), control.into_element()])
-        .into_element()
+    select_field(
+        label,
+        format!("{kind}-{key}"),
+        values,
+        selected,
+        move |value| {
+            dispatch(json!({"type":kind,"key":key,"value":value}));
+        },
+    )
 }
 
 fn export_slider(
@@ -69,10 +47,10 @@ fn export_slider(
     max: f64,
 ) -> Element {
     rsx! {
-        StackPanel { spacing: 2.0,
-            TextBlock { text: format!("{label}  {value:.0}"), font_size: design::CAPTION_SIZE,text_wrapping:TextWrapping::Wrap }
+        StackPanel { spacing: design::FIELD_GAP,min_width:0.0,
+            {value_label(label,format!("{value:.0}"))}
             Slider { name: format!("export-{key}"), minimum: min, maximum: max, value: value,
-                min_height: 44.0,
+                min_height: design::CONTROL_MIN,min_width:0.0,
                 AutomationProperties.name: Some(label.to_string()),
                 on_value_changed: move |e| dispatch(json!({"type":"export-option","key":key,"value":e.new_value()})) }
         }
@@ -80,21 +58,20 @@ fn export_slider(
 }
 
 fn export_text(label: &'static str, key: &'static str, value: &str) -> Element {
-    stack_panel()
-        .spacing(5.0)
-        .children([
-            caption(label),
-            text_box()
-                .name(format!("export-{key}"))
-                .automation_properties_name(Some(label.to_string()))
-                .min_height(44.0)
-                .text(value.to_string())
-                .on_changed(TextBox::text_property(), move |value| {
-                    dispatch(json!({"type":"export-option","key":key,"value":value}))
-                })
-                .into_element(),
-        ])
-        .into_element()
+    labeled_control(
+        label,
+        text_box()
+            .name(format!("export-{key}"))
+            .automation_properties_name(Some(label.to_string()))
+            .min_height(design::CONTROL_MIN)
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .text(value.to_string())
+            .on_changed(TextBox::text_property(), move |value| {
+                dispatch(json!({"type":"export-option","key":key,"value":value}))
+            })
+            .into_element(),
+    )
 }
 
 pub fn adjust_panel(state: &UiSnapshot) -> Element {
@@ -137,7 +114,7 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
             ])}
             {adjustment("Brightness","brightness",state.adjustments.brightness,-100.0,100.0)}
             {adjustment("Contrast","contrast",state.adjustments.contrast,-100.0,100.0)}
-            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-crop-group",header:"Crop & straighten",is_expanded:state.tool=="crop",
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-crop-group",AutomationProperties.name:Some("Crop & straighten".into()),header:expander_heading("Crop & straighten","crop"),is_expanded:state.tool=="crop",
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {choice("Paper proportions","crop-aspect","aspect",&[("auto","Estimate from corners"),("a4","A4 portrait"),("a4-landscape","A4 landscape"),("letter","US Letter portrait"),("letter-landscape","US Letter landscape")],&state.crop_aspect)}
                     {caption("Choose a known paper size to control perspective proportions. Drag the page boundary on the document.")}
@@ -149,7 +126,7 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
                     {panel_action("Auto straighten text","auto-deskew",has_page)}
                 }
             }
-            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-cleanup-group",header:"Paper cleanup & detail",is_expanded:advanced,
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-cleanup-group",AutomationProperties.name:Some("Paper cleanup & detail".into()),header:expander_heading("Paper cleanup & detail","adjust"),is_expanded:advanced,
                 StackPanel { spacing: 10.0, margin: (0.0,10.0),
                     {adjustment("Shadow removal","shadow",state.adjustments.shadow,0.0,100.0)}
                     {adjustment("Reduce noise","denoise",state.adjustments.denoise,0.0,100.0)}
@@ -158,7 +135,7 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
                     {adjustment("Paper white balance","whiteBalance",state.adjustments.white_balance,0.0,100.0)}
                 }
             }
-            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-color-group",header:"Light & color",is_expanded:advanced,
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch, name:"scan-color-group",AutomationProperties.name:Some("Light & color".into()),header:expander_heading("Light & color","appearance"),is_expanded:advanced,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {adjustment("Exposure (× 0.01 EV)","exposure",state.adjustments.exposure,-200.0,200.0)}
                     {adjustment("Gamma (%)","gamma",state.adjustments.gamma,50.0,200.0)}
@@ -169,19 +146,19 @@ pub fn adjust_panel(state: &UiSnapshot) -> Element {
                     {adjustment("Shadows","shadows",state.adjustments.shadows,-100.0,100.0)}
                 }
             }
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-advanced-group",header:"Lens correction",is_expanded:false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-advanced-group",AutomationProperties.name:Some("Lens correction".into()),header:expander_heading("Lens correction","focus"),is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {adjustment("Lens distortion","lens",state.adjustments.lens,-10.0,10.0)}
                     {caption("Use a small correction for camera lens distortion, then review the document edges.")}
                 }
             }
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-quality-group",header:"Scan quality",is_expanded:state.scan_report.is_some(),
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-quality-group",AutomationProperties.name:Some("Scan quality".into()),header:expander_heading("Scan quality","search"),is_expanded:state.scan_report.is_some(),
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {panel_action("Check scan quality","scan-analyze",has_page)}
                     {scan_report(state)}
                 }
             }
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-ocr-group",header:"Recognize text",is_expanded:false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"scan-ocr-group",AutomationProperties.name:Some("Recognize text".into()),header:expander_heading("Recognize text","ocr"),is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),{ocr_panel(state)}}
             }
             {rule()}
@@ -198,8 +175,8 @@ pub fn ocr_panel(state: &UiSnapshot) -> Element {
             |value|dispatch(json!({"type":"ocr-option","key":"language","value":value})))}
         {panel_button("ocr","Recognize text","ocr",state.selected_id.is_some()&&!state.busy,true,||command("ocr"))}
         Border{is_visible:!state.ocr_text.is_empty(),{section_header("Recognized text","Review the result before copying or exporting it.")}}
-        TextBox{name:"ocr-text",text:state.ocr_text.clone(),is_read_only:true,accepts_return:true,
-            min_height:100.0,max_height:220.0,text_wrapping:TextWrapping::Wrap,is_visible:!state.ocr_text.is_empty()}
+        TextBox{name:"ocr-text",AutomationProperties.name:Some("Recognized text".into()),text:state.ocr_text.clone(),is_read_only:true,accepts_return:true,
+            min_width:0.0,min_height:100.0,max_height:220.0,text_wrapping:TextWrapping::Wrap,is_visible:!state.ocr_text.is_empty()}
         Border{is_visible:!state.ocr_text.is_empty(),{panel_action("Copy recognized text","copy-text",!state.ocr_text.is_empty())}}
     }}
 }
@@ -238,7 +215,7 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
             {section_header("PDF document","Export your current edits and annotations to a PDF you can share.")}
             {caption(format!("{} pages · {}",state.pages.len(),if state.export.paper=="original"{"Original page sizes".to_string()}else{format!("{} · {} DPI",state.export.paper,state.export.dpi as u32)}))}
             {panel_button("export-panel","Export PDF","export",has_pages&&available,true,||command("export"))}
-            Expander{name:"export-notices",header:format!("Last export notices ({})",notices.len()),is_visible:!notices.is_empty(),
+            Expander{name:"export-notices",AutomationProperties.name:Some("Last export notices".into()),header:expander_heading(format!("Last export notices ({})",notices.len()),"info"),is_visible:!notices.is_empty(),
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:8.0,margin:(0.0,10.0),{notices}}
             }
@@ -253,13 +230,13 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                 panel_action("Open project", "open-project", available),
             ])}
             {caption("Project files use the .pdfstudio extension. Use Files to save to this browser or connected storage.")}
-            Expander{name:"export-options",header:"PDF export options",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            Expander{name:"export-options",AutomationProperties.name:Some("PDF export options".into()),header:expander_heading("PDF export options","export"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
               StackPanel{spacing:16.0,margin:(0.0,12.0),
             {heading("Page setup")}
             {choice("Page size","export-option","paper",&[("A4","A4 · 210 × 297 mm"),("Letter","US Letter"),("Legal","US Legal"),("A5","A5"),("A3","A3"),("original","Original page size")],&state.export.paper)}
             {choice("Orientation","export-option","orientation",&[("auto","Automatic"),("portrait","Portrait"),("landscape","Landscape")],&state.export.orientation)}
             {caption("Keep original page sizes for an existing PDF, or choose a paper format to lay out your pages for printing.")}
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-page-group",header:"Margins & page numbers",is_expanded:false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-page-group",AutomationProperties.name:Some("Margins & page numbers".into()),header:expander_heading("Margins & page numbers","pages"),is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {export_slider("Page margins (mm)","margins",state.export.margins,0.0,30.0)}
                     {check_box().name("page-numbers").min_height(44.0).is_checked(Some(state.export.page_numbers))
@@ -267,7 +244,7 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                         .child("Add page numbers").into_element()}
                 }
             }
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-quality-group",header:"Image quality & file size",is_expanded:false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-quality-group",AutomationProperties.name:Some("Image quality & file size".into()),header:expander_heading("Image quality & file size","image"),is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {choice("Image encoding","export-option","format",&[("jpeg","JPEG · smaller files"),("png","PNG · lossless")],&state.export.format)}
                     {export_slider("Resolution (DPI)","dpi",state.export.dpi,72.0,600.0)}
@@ -277,7 +254,7 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                     {caption("Higher resolution and JPEG quality increase detail and file size. PNG keeps image data lossless.")}
                 }
             }
-            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-review-group",header:"Annotations & comments",is_expanded:false,
+            Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-review-group",AutomationProperties.name:Some("Annotations & comments".into()),header:expander_heading("Annotations & comments","comments"),is_expanded:false,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {check_box().name("flatten-annotations").min_height(44.0).is_checked(Some(state.export.flatten_annotations))
                         .on_changed(ToggleButton::is_checked_property(),|value| dispatch(json!({"type":"export-option","key":"flattenAnnotations","value":value.unwrap_or(false)})))
@@ -285,7 +262,7 @@ pub fn export_panel(state: &UiSnapshot) -> Element {
                     {caption("Keep this off to preserve editable PDF annotations and review comments. Redactions are always applied to exported content.")}
                 }
             }
-            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-metadata-group", header: "Metadata & watermark", is_expanded: false,
+            Expander { horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"export-metadata-group", AutomationProperties.name:Some("Metadata & watermark".into()),header:expander_heading("Metadata & watermark","info"), is_expanded: false,
                 StackPanel { spacing: 10.0, margin: (0.0,10.0),
                     {field_grid([
                         export_text("Author","author",&state.export.author),

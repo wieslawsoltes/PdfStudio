@@ -72,25 +72,24 @@ fn multiline(
 ) -> Element {
     let key = key.into();
     let value = draft_value(draft, &key, fallback);
-    stack_panel()
-        .spacing(5.0)
-        .children([
-            caption(label),
-            text_box()
-                .name(format!("doc-{key}"))
-                .key(key.clone())
-                .automation_properties_name(Some(label.into()))
-                .text(value)
-                .accepts_return(true)
-                .text_wrapping(TextWrapping::Wrap)
-                .min_height(88.0)
-                .max_height(160.0)
-                .on_changed(TextBox::text_property(), move |value| {
-                    option(key.clone(), value.as_deref().unwrap_or_default())
-                })
-                .into_element(),
-        ])
-        .into_element()
+    labeled_control(
+        label,
+        text_box()
+            .name(format!("doc-{key}"))
+            .key(key.clone())
+            .automation_properties_name(Some(label.into()))
+            .text(value)
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .accepts_return(true)
+            .text_wrapping(TextWrapping::Wrap)
+            .min_height(88.0)
+            .max_height(160.0)
+            .on_changed(TextBox::text_property(), move |value| {
+                option(key.clone(), value.as_deref().unwrap_or_default())
+            })
+            .into_element(),
+    )
 }
 fn choose(
     label: &'static str,
@@ -113,32 +112,30 @@ fn choose(
         .iter()
         .map(|(_, label)| combo_box_item().child(short(label, 90)).into_element())
         .collect::<Vec<_>>();
-    stack_panel()
-        .spacing(5.0)
-        .children([
-            caption(label),
-            combo_box()
-                .name(format!("doc-{key}"))
-                .automation_properties_name(Some(label.into()))
-                .horizontal_alignment(HorizontalAlignment::Stretch)
-                .min_height(44.0)
-                .is_enabled(enabled)
-                .selected_index(index)
-                .on_changed(
-                    SelectingItemsControl::selected_index_property(),
-                    move |index| {
-                        if let Some((id, _)) = usize::try_from(*index)
-                            .ok()
-                            .and_then(|index| values.get(index))
-                        {
-                            option(key, id.as_str());
-                        }
-                    },
-                )
-                .children(choices)
-                .into_element(),
-        ])
-        .into_element()
+    labeled_control(
+        label,
+        combo_box()
+            .name(format!("doc-{key}"))
+            .automation_properties_name(Some(label.into()))
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .min_height(44.0)
+            .is_enabled(enabled)
+            .selected_index(index)
+            .on_changed(
+                SelectingItemsControl::selected_index_property(),
+                move |index| {
+                    if let Some((id, _)) = usize::try_from(*index)
+                        .ok()
+                        .and_then(|index| values.get(index))
+                    {
+                        option(key, id.as_str());
+                    }
+                },
+            )
+            .children(choices)
+            .into_element(),
+    )
 }
 fn header(
     state: &UiSnapshot,
@@ -548,12 +545,12 @@ pub fn layers_panel(state: &UiSnapshot) -> Element {
                 {caption(format!("{count} {}",if count==1{"layer"}else{"layers"}))}
                 Border{is_visible:!rows.is_empty(),{rsx!{Inventory{name:"document-layers",selection_key:"layerId",rows:rows,selected:selected_id,height:224.0}}}}
                 {selected_panel}
-                Expander{name:"layer-create",header:"Create a layer",is_expanded:layers.is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"layer-create",AutomationProperties.name:Some("Create a layer".into()),header:expander_heading("Create a layer","add"),is_expanded:layers.is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),{input(draft,"Layer name","layerName","")}
                         {panel_button("layer-create-apply","Create layer","add",enabled&&!new_name.trim().is_empty(),true,move||layer(json!({"type":"create","name":create_name,"visible":true})))}
                     }
                 }
-                Expander{name:"layer-configurations",header:"Saved presentations",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"layer-configurations",AutomationProperties.name:Some("Saved presentations".into()),header:expander_heading("Saved presentations","view"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {caption("Save visibility, ordering and locks as a presentation. Applying it sets the document's opening view.")}
                         {input(draft,"Presentation name","layerConfigName","")}
@@ -655,7 +652,7 @@ fn layer_selection(
         ],2)}
         Border{is_visible:!selected_objects.is_empty(),{panel_button("layer-assign-selection","Add selected objects to layer","layers",enabled&&!locked&&can_assign_selection,false,move||dispatch(json!({"type":"doc-layer-assign-selection","id":selection_id})))}}
         Border{is_visible:can_assign_selection,{caption("Adds layer membership to the selected paint objects. Existing outer memberships continue to apply.")}}
-        Expander{name:"layer-properties",header:"Layer properties",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"layer-properties",AutomationProperties.name:Some("Layer properties".into()),header:expander_heading("Layer properties","settings"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {input(draft,"Name",format!("layerRename:{id}"),&name)}
                 {panel_button("layer-rename","Rename layer","rename",enabled&&!rename.trim().is_empty()&&rename!=name,false,move||layer(json!({"type":"rename","id":rename_id,"name":rename})))}
@@ -665,7 +662,7 @@ fn layer_selection(
                 {caption("Layers referenced by page content cannot be deleted here. Hide them to keep the document's original graphics intact.")}
             }
         }
-        Expander{name:"layer-order",header:"Layer order and groups",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"layer-order",AutomationProperties.name:Some("Layer order and groups".into()),header:expander_heading("Layer order and groups","layers"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {action_grid([
                     panel_button("layer-up","Move up","up",enabled&&can_up,false,move||layer(json!({"type":"set_order","order":up,"configuration":up_config}))),
@@ -676,7 +673,7 @@ fn layer_selection(
                 {panel_button("layer-promote","Move out of group","back",enabled&&can_promote,false,move||layer(json!({"type":"set_order","order":promoted,"configuration":promote_config})))}
             }
         }
-        Expander{name:"layer-page-membership",header:"Add page content to this layer",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"layer-page-membership",AutomationProperties.name:Some("Add page content to this layer".into()),header:expander_heading("Add page content to this layer","pages"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {caption("Apply this layer to a whole page. Any existing layer conditions inside that page continue to apply.")}
                 {action_grid([
@@ -852,7 +849,7 @@ pub fn accessibility_panel(state: &UiSnapshot) -> Element {
         Border{is_visible:loaded,
             StackPanel{spacing:12.0,
                 {caption(if flag(report,"tagged"){format!("{} tags · {errors} structure issues · {} review findings",nodes.len(),issues.len().saturating_sub(errors))}else{"This document has not been marked as tagged.".into()})}
-                Expander{name:"tag-language",header:"Document language",is_expanded:report["language"].as_str().is_none(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"tag-language",AutomationProperties.name:Some("Document language".into()),header:expander_heading("Document language","text"),is_expanded:report["language"].as_str().is_none(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),{input(draft,"Language code","tagDocumentLanguage",report["language"].as_str().unwrap_or_default())}{caption("Use a language code such as en-US, pl-PL or de-DE.")}
                         {panel_button("tag-set-language","Set document language","accept",enabled,false,move||tag(json!({"type":"set_language","language":language_value})))}
                     }
@@ -861,14 +858,14 @@ pub fn accessibility_panel(state: &UiSnapshot) -> Element {
                 {caption(format!("{count} tags in reading order"))}
                 Border{is_visible:!rows.is_empty(),{rsx!{Inventory{name:"document-tags",selection_key:"tagId",rows:rows,selected:selected_id,height:250.0}}}}
                 {selected_panel}
-                Expander{name:"tag-create-container",header:"Create a reading-order container",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"tag-create-container",AutomationProperties.name:Some("Create a reading-order container".into()),header:expander_heading("Create a reading-order container","group"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {input(draft,"Container role","tagRootRole",if nodes.is_empty(){"Document"}else{"Sect"})}
                         {caption("Create a top-level Document, Part or Sect container, then move existing tags into it. Tagging page content remains a separate action.")}
                         {panel_button("tag-add-root","Add top-level tag","add",enabled&&!root_role.trim().is_empty(),false,move||tag(json!({"type":"create_node","parent":null,"index":root_index,"role":root_role,"page":null})))}
                     }
                 }
-                Expander{name:"tag-automatic",header:"Tag untagged pages",is_expanded:nodes.is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"tag-automatic",AutomationProperties.name:Some("Tag untagged pages".into()),header:expander_heading("Tag untagged pages","accessibility"),is_expanded:nodes.is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {caption("Create editable tags for native text, painted graphics and annotations in content order. Existing artifacts stay artifacts. Review headings, tables, reading order and figure descriptions afterwards.")}
                         {action_grid([
@@ -877,7 +874,7 @@ pub fn accessibility_panel(state: &UiSnapshot) -> Element {
                         ],2)}
                     }
                 }
-                Expander{name:"tag-findings",header:format!("Structure review ({})",issues.len()),is_expanded:errors>0,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"tag-findings",AutomationProperties.name:Some("Structure review".into()),header:expander_heading(format!("Structure review ({})",issues.len()),"accessibility"),is_expanded:errors>0,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {caption("Select a finding to inspect its tag. These checks cover structure associations and common omissions; they do not certify PDF/UA or WCAG compliance.")}
                         Border{is_visible:!issue_rows.is_empty(),{rsx!{Inventory{name:"document-tag-findings",selection_key:"tagId",rows:issue_rows,selected:String::new(),height:190.0}}}}
@@ -962,7 +959,7 @@ fn tag_selection(
             panel_button("tag-move-down","Later in reading order","down",enabled&&index+1<siblings.len(),false,move||tag(json!({"type":"reorder_children","parent":down_parent,"children":down}))),
         ],2)}
         {panel_button("tag-show-page","Show associated page","page-single",navigate_page.is_some()&&!state.busy,false,move||{if let Some(id)=&navigate_page{crate::toolbars::navigate_to_page(id);}})}
-        Expander{name:"tag-details",header:"Tag details and hierarchy",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"tag-details",AutomationProperties.name:Some("Tag details and hierarchy".into()),header:expander_heading("Tag details and hierarchy","tag"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {field_grid([input(draft,"Title",format!("tagTitle:{id}"),node["title"].as_str().unwrap_or_default()),input(draft,"Language",format!("tagLanguage:{id}"),node["language"].as_str().unwrap_or_default())],2)}
                 {multiline(draft,"Replacement text for assistive technology",format!("tagActualText:{id}"),node["actual_text"].as_str().unwrap_or_default())}

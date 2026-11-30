@@ -14,13 +14,19 @@ Tap or click the **document title** to open Document actions. Its **Open & add**
 
 ### Appearance and workspace preferences
 
-Open **Settings** for **System**, **Light**, or **Dark** appearance. System follows the device's current appearance and changes with it. The workspace colors change while document paper and image pixels retain their own colors. Settings also contains the scan experience: **Guided** keeps additional correction controls collapsed; **Advanced** expands the scan cleanup and light/color groups. These preferences are remembered on this device and do not change document history.
+Open **Settings** for **System**, **Light**, or **Dark** appearance. System follows the device's current appearance and changes with it. The workspace colors change while document paper and image pixels retain their own colors. Settings also contains the scan experience: **Essential** keeps additional correction controls collapsed; **Detailed** expands the scan cleanup and light/color groups. These preferences are remembered on this device and do not change document history.
 
 ### Focus and keyboard dismissal
 
 Choose **Focus on document** to hide supporting chrome. **Exit focus mode** restores the previously open panel. The navigation button returns after focus closes.
 
 Escape first belongs to the focused control: for example, it closes an open dropdown before affecting the workspace, and text fields retain their editing behavior. Outside text editing, it closes one level at a time—navigation, a visible supporting panel, or focus mode—then cancels a camera/crop/shape operation or clears an annotation selection when no workspace layer remains. A hidden panel does not intercept cancellation.
+
+## Guided tasks and help
+
+Choose **Guided tasks** on Home or in All tools to find a task. Each tool drawer also has a guide button beside its title. A guide prepares the tool, waits for your actual action to finish, and asks you to review the result. Next never performs the edit for you. Exit guide leaves your document and entered values in place.
+
+Use the header **Help & guides** button for searchable explanations and related actions. **F1** explains the focused control; **Shift+F1** lets you choose a control to explain without activating it. Help can highlight its control, reveal the relevant tool, or start a guide. Escape closes help and returns focus.
 
 ## Create a document
 

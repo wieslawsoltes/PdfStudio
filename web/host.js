@@ -1,5 +1,6 @@
 import { StudioController } from './lib/controller.js';
 import { installCommands } from './lib/commands.js';
+import { createGuidanceBridge } from './lib/guidance.js';
 import { storageApi } from './lib/storage-actions.js';
 import { PdfSignatureService } from './lib/pdf-signatures.js';
 import { projectApi } from './lib/project-library.js';
@@ -39,7 +40,7 @@ export async function setupHost(runtime, { appearance } = {}) {
     signingEvidence = picker('.der,.ocsp,.crl,.cer,.crt,.pem', true),
     xfaDatasets = picker('.xml,.xdp,application/xml,text/xml', false),
     formData = picker('.fdf,.xfdf,application/vnd.fdf,application/vnd.adobe.xfdf', false);
-  const dispatch = installCommands(studio, {
+  const pickers = {
     files,
     project,
     comments,
@@ -53,7 +54,9 @@ export async function setupHost(runtime, { appearance } = {}) {
     signingEvidence,
     xfaDatasets,
     formData,
-  });
+  };
+  const guidance = createGuidanceBridge(studio, runtime, pickers);
+  const dispatch = guidance.wrap(installCommands(studio, pickers));
   for (const [pickerControl, requestKey, method, label] of [
     [attachment, 'attachmentRequest', 'attachFile', 'Adding attachment…'],
     [outputProfile, 'outputProfileRequest', 'outputProfile', 'Embedding color profile…'],
@@ -61,21 +64,20 @@ export async function setupHost(runtime, { appearance } = {}) {
     [xfaDatasets, 'xfaDatasetsRequest', 'importXfa', 'Importing form data…'],
     [formData, 'formDataRequest', 'importFormData', 'Importing field values…'],
   ])
-    pickerControl.addEventListener('change', () => {
+    guidance.listen(pickerControl, () => {
       const file = pickerControl.files[0],
         request = studio[requestKey];
       pickerControl.value = '';
       studio[requestKey] = null;
       if (file && request)
-        void studio.run(label, () => studio.documentTools[method](file, request));
+        return studio.run(label, () => studio.documentTools[method](file, request));
     });
-  certificate.addEventListener('change', () => {
+  guidance.listen(certificate, () => {
     const file = certificate.files[0];
     certificate.value = '';
     if (file) {
       if (file.size > 16 * 1024 * 1024) {
-        studio.error = 'Signing identity files are limited to 16 MB.';
-        studio.publish();
+        studio.fail(new Error('Signing identity files are limited to 16 MB.'));
         return;
       }
       studio.documentTools.pendingIdentity = file;
@@ -86,18 +88,18 @@ export async function setupHost(runtime, { appearance } = {}) {
     [trustCertificate, 'importTrust', 'Loading trusted certificates…'],
     [signingEvidence, 'importEvidence', 'Loading validation evidence…'],
   ])
-    input.addEventListener('change', () => {
+    guidance.listen(input, () => {
       const files = [...input.files];
       input.value = '';
-      if (files.length) void studio.run(label, () => studio.documentTools[method](files));
+      if (files.length) return studio.run(label, () => studio.documentTools[method](files));
     });
-  pdfImage.addEventListener('change', () => {
+  guidance.listen(pdfImage, () => {
     const file = pdfImage.files[0],
       request = studio.pdfImageRequest;
     pdfImage.value = '';
     studio.pdfImageRequest = null;
     if (file && request)
-      void studio.run('Editing PDF image…', async () => {
+      return studio.run('Editing PDF image…', async () => {
         if (
           studio.document.id !== request.documentId ||
           studio.page?.id !== request.pageId ||
@@ -109,26 +111,27 @@ export async function setupHost(runtime, { appearance } = {}) {
         await studio.pdfEditing.image(file, request.replace, request);
       });
   });
-  pdfFont.addEventListener('change', () => {
+  guidance.listen(pdfFont, () => {
     const file = pdfFont.files[0],
       request = studio.pdfFontRequest;
     pdfFont.value = '';
     studio.pdfFontRequest = null;
     if (file && request)
-      void studio.run('Loading PDF font…', () => studio.pdfEditing.setFont(file, request));
+      return studio.run('Loading PDF font…', () => studio.pdfEditing.setFont(file, request));
   });
-  comments.addEventListener('change', () => {
+  guidance.listen(comments, () => {
     const picked = comments.files[0];
     comments.value = '';
-    if (picked) void studio.run('Importing review comments…', () => studio.importComments(picked));
+    if (picked)
+      return studio.run('Importing review comments…', () => studio.importComments(picked));
   });
-  files.addEventListener('change', () => {
+  guidance.listen(files, () => {
     const picked = [...files.files];
     const newProject = studio.projectImportRequested;
     studio.projectImportRequested = false;
     files.value = '';
     if (picked.length)
-      void studio.run('Importing files…', async () => {
+      return studio.run('Importing files…', async () => {
         if (newProject && !picked.some((file) => /\.(pdfstudio|xfdf)$/i.test(file.name))) {
           const title =
             picked.length === 1
@@ -143,10 +146,10 @@ export async function setupHost(runtime, { appearance } = {}) {
   files.addEventListener('cancel', () => {
     studio.projectImportRequested = false;
   });
-  project.addEventListener('change', () => {
+  guidance.listen(project, () => {
     const picked = project.files[0];
     project.value = '';
-    if (picked) void studio.run('Opening project…', () => studio.openProject(picked));
+    if (picked) return studio.run('Opening project…', () => studio.openProject(picked));
   });
   window.addEventListener('dragover', (event) => {
     event.preventDefault();
@@ -179,6 +182,13 @@ export async function setupHost(runtime, { appearance } = {}) {
     // Native controls handle keys synchronously. In particular, NavigationView
     // may already have closed its drawer; do not also dismiss the task pane.
     if (event.defaultPrevented) return;
+    if (event.key === 'F1') {
+      event.preventDefault();
+      runtime.studioGuidanceCommand?.(
+        JSON.stringify({ type: event.shiftKey ? 'help-inspect' : 'help-context' }),
+      );
+      return;
+    }
     const modifier = event.ctrlKey || event.metaKey;
     const editing = event.target?.closest?.('input,textarea,[contenteditable="true"]');
     if (!editing && studio.tool === 'pdf-object') {

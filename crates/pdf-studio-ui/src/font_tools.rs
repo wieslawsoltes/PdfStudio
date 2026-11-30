@@ -61,14 +61,14 @@ pub(crate) fn import_panel(editing: &Value, enabled: bool) -> Element {
         .to_owned();
     let reason = face["reason"].as_str().unwrap_or_default().to_owned();
     let error = pending["error"].as_str().unwrap_or_default().to_owned();
-    rsx! {Expander{name:"pdf-font-import-review",header:"Import font",is_expanded:true,
+    rsx! {Expander{name:"pdf-font-import-review",AutomationProperties.name:Some("Import font".into()),header:expander_heading("Import font","text"),is_expanded:true,
         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),
             {icon_heading(summary,"text")}
             {caption(pending["fileName"].as_str().unwrap_or("Font file"))}
             {caption("Choose the actual face to use. Import adds it to this editing session; PDF content changes when you apply the text edit.")}
             {combo_box().name("pdf-font-import-face").automation_properties_name(Some("Font collection face".into()))
-                .horizontal_alignment(HorizontalAlignment::Stretch).min_height(44.0).is_enabled(enabled&&!busy).selected_index(selected as i32)
+                .horizontal_alignment(HorizontalAlignment::Stretch).min_width(0.0).min_height(44.0).is_enabled(enabled&&!busy).selected_index(selected as i32)
                 .on_changed(SelectingItemsControl::selected_index_property(),move |index| {
                     if let Some(face) = faces.get(*index as usize) {
                         if let Some(index) = face["index"].as_u64() {

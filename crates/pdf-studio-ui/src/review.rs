@@ -68,35 +68,34 @@ fn color_field(
     fill: bool,
 ) -> Element {
     let key = format!("{name}-{}", id.as_deref().unwrap_or("draft"));
-    stack_panel()
-        .spacing(5.0)
-        .children([
-            caption(label),
-            text_box()
-                .name(name)
-                .key(key)
-                .automation_properties_name(Some(label.into()))
-                .min_height(44.0)
-                .text(value)
-                .placeholder_text(if fill { "#RRGGBB or none" } else { "#RRGGBB" })
-                .on_changed(TextBox::text_property(), move |value| {
-                    let value = value.as_deref().unwrap_or_default().trim();
-                    let valid = value.len() == 7
-                        && value.starts_with('#')
-                        && value[1..].bytes().all(|b| b.is_ascii_hexdigit());
-                    if valid {
-                        update(
-                            id.clone(),
-                            if fill { "fill" } else { "color" },
-                            json!(value),
-                        );
-                    } else if fill && value.eq_ignore_ascii_case("none") {
-                        update(id.clone(), "fill", Value::Null);
-                    }
-                })
-                .into_element(),
-        ])
-        .into_element()
+    labeled_control(
+        label,
+        text_box()
+            .name(name)
+            .key(key)
+            .automation_properties_name(Some(label.into()))
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .min_height(44.0)
+            .text(value)
+            .placeholder_text(if fill { "#RRGGBB or none" } else { "#RRGGBB" })
+            .on_changed(TextBox::text_property(), move |value| {
+                let value = value.as_deref().unwrap_or_default().trim();
+                let valid = value.len() == 7
+                    && value.starts_with('#')
+                    && value[1..].bytes().all(|b| b.is_ascii_hexdigit());
+                if valid {
+                    update(
+                        id.clone(),
+                        if fill { "fill" } else { "color" },
+                        json!(value),
+                    );
+                } else if fill && value.eq_ignore_ascii_case("none") {
+                    update(id.clone(), "fill", Value::Null);
+                }
+            })
+            .into_element(),
+    )
 }
 
 /// A categorized catalog shared by the properties panel and the All tools view.
@@ -185,7 +184,7 @@ fn tool_picker(state: &UiSnapshot, enabled: bool) -> Element {
                 }
             }).children(choices).into_element()}
         {action_grid(quick,2)}
-        Expander{name:"annotation-tool-catalog",header:"All drawing and markup tools",
+        Expander{name:"annotation-tool-catalog",AutomationProperties.name:Some("All drawing and markup tools".into()),header:expander_heading("All drawing and markup tools","annotate"),
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:12.0,margin:(0.0,12.0),{tool_catalog(state)}}
         }
@@ -294,7 +293,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                     .on_changed(ToggleButton::is_checked_property(),move |value|update(Some(hidden_id.clone()),"hidden",json!(value.unwrap_or(false))))
                     .child("Hide annotation").into_element()}
                 {caption("Drag inside the selection to move. Drag a handle to resize. Delete removes it; arrow keys nudge it.")}
-                Expander{name:"annotation-arrangement",header:"Clipboard & arrangement",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"annotation-arrangement",AutomationProperties.name:Some("Clipboard & arrangement".into()),header:expander_heading("Clipboard & arrangement","paste"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:8.0,margin:(0.0,10.0),
                         {action_grid([
                             panel_button("annotation-copy","Copy","copy",can_edit,false,move ||dispatch(json!({"type":"annotation-copy","id":copy}))),
@@ -368,7 +367,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {value_slider("Opacity (%)","annotation-opacity",picked.map_or(state.annotation_opacity,|a|a.opacity)*100.0,5.0,100.0,
                     move |value|update(opacity_id.clone(),"opacity",json!(value/100.0)))}
                 {line_endings}
-                Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"annotation-comment-group",header:"Comment details",is_expanded:note_tool,
+                Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"annotation-comment-group",AutomationProperties.name:Some("Comment details".into()),header:expander_heading("Comment details","comments"),is_expanded:note_tool,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {field("Author","annotation-author",picked.map_or(state.annotation_author.clone(),|a|a.author.clone()),move |value|update(author_id.clone(),"author",json!(value)))}
                         {caption("Comment")}
@@ -383,7 +382,7 @@ pub fn tools_panel(state: &UiSnapshot) -> Element {
                 {caption("Redactions remove covered content in exported PDFs and images. Editable projects retain source originals.")}
             }
             {rule()}
-            Expander{name:"annotation-page-actions",header:"Page annotation actions",is_visible:!state.annotations.is_empty(),
+            Expander{name:"annotation-page-actions",AutomationProperties.name:Some("Page annotation actions".into()),header:expander_heading("Page annotation actions","annotate"),is_visible:!state.annotations.is_empty(),
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:12.0,margin:(0.0,12.0),
                     {caption("These actions apply to every annotation on the current page.")}
@@ -633,7 +632,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
         let replies=a.replies.iter().map(|r|rsx! {ReplyCard{key:format!("{}:{}",a.id,r.id),
             annotation_id:a.id.clone(),reply:r.clone(),busy:state.busy,error:state.error.clone()
         }}).collect::<Vec<_>>();
-        rsx! {StackPanel{spacing:12.0,
+        rsx! {StackPanel{name:"comment-thread",spacing:12.0,
             {panel_button("comment-back","Back to comments","back",true,false,||dispatch(json!({"type":"annotation-select","id":null})))}
             TextBlock{text:format!("{} · {}",label(&a.kind),if a.author.is_empty(){"You"}else{&a.author}),font_size:16.0,text_wrapping:TextWrapping::Wrap}
             {caption(format!("Page {} · {}",a.page_index+1,if a.resolved{"Resolved"}else{"Open"}))}
@@ -669,7 +668,7 @@ pub fn comments_panel(state: &UiSnapshot, inputs: CommentInputs) -> Element {
             {rows}
         }}
     };
-    rsx! {StackPanel{spacing:12.0,
+    rsx! {StackPanel{name:"comments-panel",spacing:12.0,
         {body}
         {rule()}
         {icon_heading("Review files","comments")}

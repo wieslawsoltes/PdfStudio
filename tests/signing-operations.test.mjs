@@ -48,6 +48,129 @@ function chooseEnvelope(tools, id = 'Envelopes_GetEnvelope') {
   tools.parameter('path', 'envelopeId', 'envelope/1');
 }
 
+function pickerHost(t) {
+  const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const inputs = [];
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      body: { append() {} },
+      createElement(name) {
+        assert.equal(name, 'input');
+        const input = {
+          files: [],
+          clicks: 0,
+          removed: false,
+          click() {
+            this.clicks++;
+          },
+          remove() {
+            this.removed = true;
+          },
+          choose(files) {
+            this.files = files;
+            this.onchange?.();
+          },
+          cancel() {
+            this.oncancel?.();
+          },
+        };
+        inputs.push(input);
+        return input;
+      },
+    },
+  });
+  t.after(() => {
+    if (savedDocument) Object.defineProperty(globalThis, 'document', savedDocument);
+    else delete globalThis.document;
+  });
+  return inputs;
+}
+
+test('upload picker completes only after selected bytes have been read and staged', async (t) => {
+  const inputs = pickerHost(t),
+    { tools, calls } = harness();
+  tools.select('Documents_PutDocument');
+  let resolveRead,
+    completed = false;
+  const bytes = new Promise((resolve) => {
+    resolveRead = resolve;
+  });
+  const completion = tools.pickFile().then((id) => {
+    completed = true;
+    return id;
+  });
+  assert.equal(inputs[0].clicks, 1, 'picker opens in the initiating call');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed, false);
+  inputs[0].choose([
+    { size: 3, name: 'upload.bin', type: 'application/octet-stream', arrayBuffer: () => bytes },
+  ]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed, false, 'selection alone is not staging completion');
+  assert.equal(inputs[0].removed, true);
+  resolveRead(new Uint8Array([1, 2, 3]).buffer);
+  const id = await completion;
+  assert.equal(tools.snapshot().files[0].id, id);
+  assert.equal(tools.snapshot().files[0].sha256.length, 64);
+  assert.equal(calls.length, 0, 'staging must not execute a provider operation');
+});
+
+test('upload picker cancellation, replacement and request changes settle without staging a file', async (t) => {
+  const inputs = pickerHost(t),
+    { tools, client, calls } = harness();
+  tools.select('Documents_PutDocument');
+  for (const close of [
+    () => inputs.at(-1).cancel(),
+    () => inputs.at(-1).choose([]),
+    () => tools.parameter('path', 'documentId', 'changed'),
+    () => {
+      client.state.environment = 'production';
+      tools.snapshot();
+    },
+  ]) {
+    const completion = tools.pickFile();
+    const rejected = assert.rejects(completion, { name: 'AbortError' });
+    close();
+    await rejected;
+    assert.equal(inputs.at(-1).removed, true);
+    assert.equal(tools.snapshot().files.length, 0);
+    assert.equal(tools.error, '');
+  }
+  const first = tools.pickFile();
+  const firstCancelled = assert.rejects(first, { name: 'AbortError' });
+  const second = tools.pickFile();
+  const secondCancelled = assert.rejects(second, { name: 'AbortError' });
+  await firstCancelled;
+  assert.equal(inputs.at(-2).removed, true);
+  inputs.at(-1).cancel();
+  await secondCancelled;
+  assert.equal(calls.length, 0);
+});
+
+test('upload picker rejects failed staging and releases its temporary input', async (t) => {
+  const inputs = pickerHost(t),
+    { tools, calls } = harness();
+  tools.select('Documents_PutDocument');
+  const completion = tools.pickFile();
+  const rejected = assert.rejects(completion, /nonempty file up to 32 MB/);
+  inputs[0].choose([
+    {
+      size: SIGNING_OPERATION_LIMITS.fileBytes + 1,
+      arrayBuffer() {
+        assert.fail('Oversized file must not be read.');
+      },
+    },
+  ]);
+  await rejected;
+  assert.match(tools.error, /32 MB/);
+  assert.equal(inputs[0].removed, true);
+  assert.equal(inputs[0].onchange, null);
+  assert.equal(inputs[0].oncancel, null);
+  assert.equal(tools.snapshot().files.length, 0);
+  assert.equal(calls.length, 0);
+});
+
 test('every pinned operation is reachable through a bounded catalog and declared fields', () => {
   const { tools, calls } = harness();
   const seen = new Set();

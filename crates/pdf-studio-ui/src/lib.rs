@@ -9,6 +9,8 @@ mod document_tools;
 mod edit;
 mod files;
 mod font_tools;
+mod guidance;
+mod guidance_catalog;
 mod home;
 mod icons;
 mod inspector;
@@ -113,7 +115,13 @@ pub fn install_command_handler(handler: impl Fn(Value) + 'static) {
     COMMANDS.with(|slot| *slot.borrow_mut() = Some(Rc::new(handler)));
 }
 
-pub(crate) fn dispatch(command: Value) {
+pub(crate) fn dispatch(mut command: Value) {
+    if guidance::command(&command) {
+        return;
+    }
+    if let Some(ticket) = guidance::ticket(&command) {
+        command["guidance"] = Value::String(ticket);
+    }
     // Release both borrows before invoking callbacks: a synchronous host update
     // can rerender the view and replace these handlers on the same stack.
     let intent = UI_INTENT.with(|slot| slot.borrow().clone());
@@ -138,6 +146,23 @@ pub fn snapshot() -> UiSnapshot {
     SNAPSHOT.with(|state| state.borrow().clone())
 }
 
+/// Native guidance commands share the exact UI dispatch path used by controls.
+pub fn guidance_dispatch(command: Value) {
+    dispatch(command);
+}
+pub fn guidance_command(command: &Value) -> bool {
+    guidance::command(command)
+}
+pub fn guidance_ticket(command: &Value) -> Option<String> {
+    guidance::ticket(command)
+}
+pub fn guidance_receipt(receipt: &Value) -> bool {
+    guidance::receipt(receipt)
+}
+pub fn guidance_state() -> Value {
+    guidance::diagnostics()
+}
+
 /// The actual displayed image rectangle in the supplied visual root's CSS
 /// coordinate system, including fit, zoom and pan. Hidden/empty canvases return
 /// None; callers never need to infer the processed aspect from source metadata.
@@ -155,6 +180,7 @@ pub fn image_bounds(root: &Visual) -> Option<Rect> {
 
 /// Applies one complete host snapshot. Image buffers are sent separately to avoid base64 copies.
 pub fn set_state(state: UiSnapshot) {
+    guidance::observe(&state);
     let page_ids: HashSet<_> = state.pages.iter().map(|page| page.id.clone()).collect();
     let previous_revision = SNAPSHOT.with(|slot| slot.borrow().preview_revision);
     let revision_changed = previous_revision != state.preview_revision;
@@ -224,6 +250,9 @@ pub fn set_viewport(width: f64, height: f64) {
 /// Dismiss one native presentation layer before the host cancels a document
 /// operation. A false result lets Escape reach crop/camera/selection handling.
 pub fn dismiss() -> bool {
+    if guidance::dismiss() {
+        return true;
+    }
     let handler = UI_DISMISS.with(|slot| slot.borrow().clone());
     handler.is_some_and(|handler| handler())
 }

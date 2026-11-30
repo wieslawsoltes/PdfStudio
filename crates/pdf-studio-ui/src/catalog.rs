@@ -344,6 +344,12 @@ fn CatalogContents(state: UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Ele
         .collect::<Vec<_>>();
     let count = tools.len();
     rsx! {StackPanel{name:"tools-contents",spacing:if width<600.0{16.0}else{design::SECTION_GAP},
+        {action_grid([
+            panel_button("tools-guides","Guided tasks","guide",true,false,
+                ||dispatch(json!({"type":"guide-library"}))),
+            panel_button("tools-help","Help & guides","help",true,false,
+                ||dispatch(json!({"type":"help-library"}))),
+        ],2)}
         {text_box().name("tools-search").key("tools-search")
             .automation_properties_name(Some("Search tools".into()))
             .placeholder_text("Search tools")

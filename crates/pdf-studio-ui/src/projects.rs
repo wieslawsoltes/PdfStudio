@@ -39,7 +39,7 @@ fn controls(state: &UiSnapshot, inputs: ProjectInputs) -> Element {
         })}
         Grid{column_definitions:"*,44",column_spacing:8.0,
             {text_box().name("project-query").automation_properties_name(Some("Search projects".into()))
-                .placeholder_text("Search projects").text(inputs.search.get()).min_height(design::CONTROL_MIN)
+                .placeholder_text("Search projects").text(inputs.search.get()).min_width(0.0).min_height(design::CONTROL_MIN)
                 .on_changed(TextBox::text_property(),move |value|inputs.search.set_if_changed(value.clone().unwrap_or_default())).into_element()}
             Border{Grid.column:1,
                 {compact_button("project-search","Search projects","search",enabled,false,
@@ -169,7 +169,7 @@ fn details(state: &UiSnapshot, inputs: ProjectInputs) -> Element {
                 text_trimming:<dyn TextTrimming>::character_ellipsis()}
             {caption(format!("{} {}",item.page_count,if item.page_count==1{"page"}else{"pages"}))}
             {actions}
-            Expander{name:"project-rename-options",header:"Rename project",is_expanded:false,is_visible:!trashed,
+            Expander{name:"project-rename-options",AutomationProperties.name:Some("Rename project".into()),header:expander_heading("Rename project","rename"),is_expanded:false,is_visible:!trashed,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:10.0,margin:(0.0,12.0),
                     {field("Project name","project-rename-name",inputs.rename.get(),move |value|inputs.rename.set_if_changed(value.to_string()))}
@@ -257,7 +257,7 @@ fn storage_details(state: &UiSnapshot) -> Element {
         (Some(usage), None) => format!("{:.1} MB used by this site", usage as f64 / 1_048_576.0),
         _ => "Projects and original files are stored on this device.".into(),
     };
-    rsx! {Expander{name:"project-storage-details",header:"Browser storage",is_expanded:false,
+    rsx! {Expander{name:"project-storage-details",AutomationProperties.name:Some("Browser storage".into()),header:expander_heading("Browser storage","files"),is_expanded:false,
         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,12.0),
             {caption(amount)}

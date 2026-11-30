@@ -38,15 +38,23 @@ fn input(draft: &Value, label: &'static str, key: &'static str) -> Element {
 }
 
 fn multiline(draft: &Value, label: &'static str, key: &'static str) -> Element {
-    rsx! {StackPanel{spacing:5.0,
-        {caption(label)}
-        {text_box().name(format!("pdf-{key}"))
+    labeled_control(
+        label,
+        text_box()
+            .name(format!("pdf-{key}"))
             .automation_properties_name(Some(label.into()))
-            .text(string(draft,key)).accepts_return(true)
-            .text_wrapping(TextWrapping::Wrap).min_height(88.0).max_height(160.0)
-            .on_changed(TextBox::text_property(),move |value|option(key,value.as_deref().unwrap_or_default()))
-            .into_element()}
-    }}
+            .text(string(draft, key))
+            .accepts_return(true)
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .text_wrapping(TextWrapping::Wrap)
+            .min_height(88.0)
+            .max_height(160.0)
+            .on_changed(TextBox::text_property(), move |value| {
+                option(key, value.as_deref().unwrap_or_default())
+            })
+            .into_element(),
+    )
 }
 
 fn position(draft: &Value) -> Element {
@@ -89,7 +97,7 @@ fn inspection_header(state: &UiSnapshot, name: &'static str) -> Element {
                 "Restore the original page’s scan settings to edit its PDF content. Use undo to return to the previous appearance."
             }),12.0)}
         }
-        Expander{name:format!("{name}-warnings"),header:"Document notices",is_visible:!warnings.is_empty(),
+        Expander{name:format!("{name}-warnings"),AutomationProperties.name:Some("Document notices".into()),header:expander_heading("Document notices","info"),is_visible:!warnings.is_empty(),
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:8.0,margin:(0.0,10.0),{warnings}}
         }
@@ -164,7 +172,7 @@ fn text_runs(state: &UiSnapshot, enabled: bool) -> Element {
 
 fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
     if state.tool == "pdf-object" {
-        return rsx! {Expander{name:"pdf-images-section",header:"Add image",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        return rsx! {Expander{name:"pdf-images-section",AutomationProperties.name:Some("Add image".into()),header:expander_heading("Add image","image"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {caption("Choose an image to place in the center of this page. Its proportions are preserved; drag it or use Position & size to adjust its placement.")}
                 {panel_button("pdf-add-image","Choose image to add…","image",enabled,true,||command("pdf-add-image"))}
@@ -205,7 +213,7 @@ fn image_tools(state: &UiSnapshot, enabled: bool) -> Element {
     let can_replace = enabled
         && selected.is_some_and(|image| image["editable"].as_bool().unwrap_or(true))
         && reason.is_empty();
-    rsx! {Expander{name:"pdf-images-section",header:"Images",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+    rsx! {Expander{name:"pdf-images-section",AutomationProperties.name:Some("Images".into()),header:expander_heading("Images","image"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),
             {caption(if images.is_empty(){"No embedded images were found on this page.".to_string()}else{format!("{} embedded {} on this page",images.len(),if images.len()==1{"image"}else{"images"})})}
             Border{is_visible:!images.is_empty(),
@@ -268,11 +276,11 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
         Border{is_visible:loaded,
             StackPanel{spacing:14.0,
                 {crate::pdf_objects::panel(state)}
-                Expander{name:"pdf-text-segments-section",header:"Text segments",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-text-segments-section",AutomationProperties.name:Some("Text segments".into()),header:expander_heading("Text segments","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),{text_runs(state,enabled)}}
                 }
                 {rule()}
-                Expander{name:"pdf-add-text-section",header:"Add text",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-add-text-section",AutomationProperties.name:Some("Add text".into()),header:expander_heading("Add text","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {multiline(draft,"New text","text")}
                         {position(draft)}
@@ -281,7 +289,7 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                     }
                 }
                 {image_tools(state,enabled)}
-                Expander{name:"pdf-page-box-section",header:"Page boundaries",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-page-box-section",AutomationProperties.name:Some("Page boundaries".into()),header:expander_heading("Page boundaries","crop"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {caption("Set insets from the original page box in PDF units. Cropping changes the visible page boundary.")}
                         {field_grid([
@@ -294,7 +302,7 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                         ],2)}
                     }
                 }
-                Expander{name:"pdf-metadata-section",header:"Document properties",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-metadata-section",AutomationProperties.name:Some("Document properties".into()),header:expander_heading("Document properties","info"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {input(draft,"PDF title","metadataTitle")}
                         {input(draft,"Author","metadataAuthor")}
@@ -302,7 +310,7 @@ pub fn edit_panel(state: &UiSnapshot) -> Element {
                         {panel_button("pdf-metadata","Apply properties","document",enabled,true,||command("pdf-metadata"))}
                     }
                 }
-                Expander{name:"pdf-bookmarks-section",header:"Bookmarks",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-bookmarks-section",AutomationProperties.name:Some("Bookmarks".into()),header:expander_heading("Bookmarks","bookmark"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {bookmarks}
                         {input(draft,"Bookmark title","bookmarkTitle")}
@@ -510,7 +518,7 @@ pub fn forms_panel(state: &UiSnapshot) -> Element {
                 }
                 {selected_editor}
                 {rule()}
-                Expander{name:"pdf-create-field-section",header:"Create a form field",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-create-field-section",AutomationProperties.name:Some("Create a form field".into()),header:expander_heading("Create a form field","forms"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
                         {input(draft,"Unique field name","fieldName")}
                         {select_field("Field type","pdf-fieldKind",&[("text","Text field"),("multiline","Multiline text"),("checkbox","Checkbox"),("dropdown","Dropdown"),("listbox","List box"),("multiselect","Multiple choice list"),("radio","Radio button group"),("signature","Signature field")],draft["fieldKind"].as_str().unwrap_or("text"),|value|option("fieldKind",value))}

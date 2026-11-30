@@ -73,7 +73,7 @@ already-active tool also returns to the canvas. Tool choices do not add document
 On phones, the four bottom shortcuts are **Tools**, **Pages**, **Comments** and **View**. Tools
 opens the same task catalogue used elsewhere, including Edit PDF, Forms, E-sign, Scan, Annotate
 and OCR. Page selection closes the Pages sheet. View opens page layout, zoom and navigation.
-Application appearance and Guided/Advanced scan detail belong to Settings, independent of the
+Application appearance and Essential/Detailed scan detail belong to Settings, independent of the
 current document and its history.
 
 The Pages drawer reserves its body for a virtualized thumbnail list. A fixed compact header

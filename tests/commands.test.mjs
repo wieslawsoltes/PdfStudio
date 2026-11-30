@@ -149,6 +149,67 @@ test('coalescing ends at undo and page selection boundaries', () => {
   assert.equal(studio.page.adjustments.brightness, 0);
 });
 
+test('a successful rotation retry replaces its stale failure status in the same publication', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { studio, dispatch } = editor();
+  studio.fail = StudioController.prototype.fail;
+  const publications = [];
+  studio.publish = () => publications.push({ error: studio.error, status: studio.status });
+  dispatch({ type: 'rotate', degrees: 45 });
+  const failure = studio.error;
+  assert.match(failure, /multiple of 90/);
+  assert.equal(studio.status, failure);
+  assert.equal(studio.page.rotation, 0);
+  assert.equal(studio.history.undoStack.length, 0);
+  dispatch({ type: 'rotate', degrees: 360 });
+  assert.equal(studio.error, failure, 'a no-op is not evidence that the failed edit succeeded');
+  assert.equal(studio.status, failure);
+  assert.equal(publications.length, 1);
+  dispatch({ type: 'rotate', degrees: 90 });
+  assert.equal(studio.page.rotation, 90);
+  assert.equal(studio.error, null);
+  assert.equal(studio.status, 'Rotate pages');
+  assert.deepEqual(publications.at(-1), { error: null, status: 'Rotate pages' });
+  assert.equal(publications.length, 2, 'successful retry publishes once');
+  assert.equal(studio.history.undoStack.length, 1);
+});
+
+test('successful edits preserve progress and notices that are not the previous error', () => {
+  for (const error of [null, 'An earlier error']) {
+    const { studio, dispatch } = editor();
+    studio.error = error;
+    studio.status = 'Preparing the remaining pages…';
+    dispatch({ type: 'rotate', degrees: 90 });
+    assert.equal(studio.error, null);
+    assert.equal(studio.status, 'Preparing the remaining pages…');
+  }
+});
+
+test('completed work replaces an unchanged progress label without overwriting action messages', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { studio } = editor();
+  studio.fail = StudioController.prototype.fail;
+  const publications = [];
+  studio.publish = () => publications.push({ busy: studio.busy, status: studio.status });
+  assert.equal(await studio.run('Adding page…', () => 'result'), 'result');
+  assert.deepEqual(publications, [
+    { busy: true, status: 'Adding page…' },
+    { busy: false, status: 'Ready' },
+  ]);
+  await studio.run('Adding page…', () => {
+    studio.status = 'Page added to the document';
+  });
+  assert.equal(studio.status, 'Page added to the document');
+  await studio.run('Adding page…', () => {
+    throw new Error('Could not add page');
+  });
+  assert.equal(studio.status, 'Could not add page');
+  await studio.run('Adding page…', () => {
+    throw new DOMException('Cancelled', 'AbortError');
+  });
+  assert.equal(studio.status, 'Operation cancelled');
+});
+
 test('new document is undoable with original title, identities and source references intact', () => {
   const { studio, dispatch } = editor(2);
   dispatch({ type: 'rename-document', value: 'Original project' });

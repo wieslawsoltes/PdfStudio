@@ -8,8 +8,8 @@ use crate::workspace::{
     NavigationPresentation, Pane, Workspace as WorkspaceState,
 };
 use crate::{
-    catalog, document_tools, edit, files, home, icons, inspector, pages, review, settings, signing,
-    structure_tools, text_tools, toolbars, widgets::*,
+    catalog, document_tools, edit, files, guidance, home, icons, inspector, pages, review,
+    settings, signing, structure_tools, text_tools, toolbars, widgets::*,
 };
 use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
@@ -96,10 +96,17 @@ pub fn Workspace() -> Element {
     let temporary = layout.temporary_panes();
     let pane = intent.presented_pane(destination, state.camera_open, operation, layout);
     let pane_visible = pane.is_some();
-    let layout = layout
+    let mut layout = layout
         .with_panel(pane_visible)
         .with_navigation_overlay(navigation_overlay)
         .expanded(intent.expanded_panel);
+    // A guide already provides a title, help and an always-visible exit. On a
+    // short viewport, reclaim the ordinary header for the actual tool instead
+    // of reducing nested action scrollers to zero height.
+    if guidance::active() && layout.short_height {
+        layout.header_height = 0.0;
+        layout.taskbar_height = 0.0;
+    }
     // A wide pinned pane and a phone overlay have different intent. Resizing
     // to the pinned presentation consumes any transient opening, so returning
     // to a phone never restores an old overlay over the document.
@@ -252,6 +259,41 @@ pub fn Workspace() -> Element {
             delete_id: use_signal(|| None),
         },
     };
+
+    guidance::set_context(if destination == Destination::Document {
+        intent.pane.unwrap_or(intent.task).key()
+    } else {
+        destination.key()
+    });
+    guidance::install_route(move |id| {
+        let Some((feature, _)) = crate::guidance_catalog::resolve(id) else {
+            return;
+        };
+        let latest = crate::snapshot();
+        if latest.pages.is_empty() && feature.requires != "none" {
+            workspace.update(|w| w.navigate(Destination::Home));
+            return;
+        }
+        workspace.update(|w| {
+            w.focus = false;
+            match feature.destination.as_str() {
+                "home" => w.navigate(Destination::Home),
+                "files" => w.navigate(Destination::Files),
+                "settings" => w.navigate(Destination::Settings),
+                "document" => w.open(Pane::Document),
+                key => {
+                    if let Some(pane) = Pane::from_key(key) {
+                        w.open(pane);
+                    }
+                }
+            }
+        });
+        if feature.destination == "files" {
+            file_inputs
+                .show_projects
+                .set_if_changed(feature.id == "projects");
+        }
+    });
 
     // Presentation follows commands even if the underlying document value does
     // not change (for example, choosing the already-selected drawing tool).
@@ -530,18 +572,27 @@ pub fn Workspace() -> Element {
         .height(if layout.docked {f64::NAN} else if intent.expanded_panel {layout.body_height()} else {layout.sheet_height()})
         .vertical_alignment(if layout.docked {VerticalAlignment::Stretch} else {VerticalAlignment::Bottom})
         .horizontal_alignment(if layout.docked {HorizontalAlignment::Stretch} else {HorizontalAlignment::Right})
-        .padding(crate::design::COMPACT_GUTTER).border_thickness(1.0).corner_radius(if temporary {12.0} else {0.0})
+        .padding((crate::design::COMPACT_GUTTER, if layout.short_height {8.0} else {crate::design::COMPACT_GUTTER}))
+        .border_thickness(1.0).corner_radius(if temporary {12.0} else {0.0})
         .dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush")
         .dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush")
         .child(rsx! {Grid{row_definitions:"44,*",
-            Grid{column_definitions:"*,44,44",
+            Grid{column_definitions:"*,44,44,44,44",
                 TextBlock{text:selected_panel.title(),font_size:crate::design::SECTION_TITLE_SIZE,font_weight:FontWeight::SemiBold,
                     text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
                 Border{Grid.column:1,
+                    {compact_button("pane-guide","Guide me through this tool","guide",true,false,
+                        move || guidance::start(crate::guidance_catalog::for_destination(selected_panel.key())))}
+                }
+                Border{Grid.column:2,
+                    {compact_button("pane-help","Help for this tool","help",true,false,
+                        move || guidance::help(crate::guidance_catalog::for_destination(selected_panel.key())))}
+                }
+                Border{Grid.column:3,
                     {compact_button("expand-inspector",if intent.expanded_panel{"Restore drawer size"}else{"Expand drawer"},"fit",true,intent.expanded_panel,
                         move || workspace.update(|w|w.expanded_panel=!w.expanded_panel))}
                 }
-                Border{Grid.column:2,
+                Border{Grid.column:4,
                     {button().name("close-inspector").node_ref(close_ref)
                         .automation_properties_name(Some("Close panel".into())).width(44.0).height(44.0)
                         .on_click(move |_|workspace.update(|w|w.pane=None))
@@ -674,6 +725,7 @@ pub fn Workspace() -> Element {
     });
 
     rsx! {Border{
+        with:|root|guidance::install_input(root),
         on_key_down:|event| {
             if event.key==Key::Escape && !event.handled()
                 && !event.source().is_some_and(|source|source.cast::<TextBox>().is_some())
@@ -682,11 +734,13 @@ pub fn Workspace() -> Element {
             }
         },
         dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush"),
-        Grid{row_definitions:format!("{},*,{},{}",layout.header_height,layout.taskbar_height,layout.status_height),
+        Grid{row_definitions:format!("{},Auto,*,Auto,{},{}",layout.header_height,layout.taskbar_height,layout.status_height),
             Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace,destination)}}
-            Border{Grid.row:1,{navigation}}
-            Border{Grid.row:2,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}
-            Border{Grid.row:3,is_visible:layout.status_height>0.0,padding:(10.0,2.0),border_thickness:(0.0,1.0,0.0,0.0),
+            Border{Grid.row:1,is_visible:guidance::active(),{guidance::guide_top(width,height)}}
+            Border{Grid.row:2,{navigation}}
+            Border{Grid.row:3,is_visible:guidance::active(),{guidance::guide_bottom(width)}}
+            Border{Grid.row:4,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}
+            Border{Grid.row:5,is_visible:layout.status_height>0.0,padding:(10.0,2.0),border_thickness:(0.0,1.0,0.0,0.0),
                 dynamic_resource(Border::border_brush_property(),"CardStrokeColorDefaultBrush"),
                 Grid{column_definitions:"*,Auto",
                     TextBlock{name:"workspace-status",text:status,font_size:crate::design::CAPTION_SIZE,vertical_alignment:VerticalAlignment::Center,text_trimming:<dyn TextTrimming>::character_ellipsis()}
@@ -694,6 +748,7 @@ pub fn Workspace() -> Element {
                 }
             }
             ProgressBar{Grid.row:0,is_visible:state.busy,height:3.0,vertical_alignment:VerticalAlignment::Bottom,minimum:0.0,maximum:100.0,value:state.progress,is_indeterminate:state.progress<=0.0}
+            Border{Grid.row_span:6,is_visible:guidance::overlay_visible(),{guidance::overlay(width,height)}}
         }
     }}
 }

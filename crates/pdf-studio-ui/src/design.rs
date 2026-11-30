@@ -8,6 +8,10 @@ pub const COMPACT_GUTTER: f64 = 16.0;
 pub const SECTION_GAP: f64 = 24.0;
 pub const ITEM_GAP: f64 = 12.0;
 pub const ACTION_GAP: f64 = 8.0;
+/// A label belongs to its control; distinct fields use ITEM_GAP instead.
+pub const FIELD_GAP: f64 = 4.0;
+/// Shared inset between an expander's native header and its application content.
+pub const GROUP_INSET: f64 = 12.0;
 pub const ACTION_ICON_SIZE: f64 = 18.0;
 pub const CONTROL_MIN: f64 = 44.0;
 pub const PAGE_MAX_WIDTH: f64 = 1120.0;

@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+ferroui-wizard = { path = "../ferroui-wizard", features = ["ui"] }
+ferroui-context-help = { path = "../ferroui-context-help", features = ["ui"] }
 pdf-studio-storage = { path = "../pdf-studio-storage" }
 ferroui-base.workspace = true
 ferroui-controls.workspace = true

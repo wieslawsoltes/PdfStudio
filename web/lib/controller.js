@@ -193,6 +193,7 @@ export class StudioController {
       ? pipelinePlan(page, page.width, page.height).logicalSize
       : [1000, 1000];
     return {
+      documentId: this.document.id,
       title: this.document.title,
       projectLibrary: this.projectLibrary?.snapshot(),
       status: this.status,
@@ -384,6 +385,9 @@ export class StudioController {
       this.history.undoStack.splice(-1, 1);
     this.lastEdit = { label, context, time: Date.now() };
     this.ensureSelection();
+    // fail() mirrors its message into status. Clear that stale failure only
+    // after a real commit, preserving a newer operation's progress or notice.
+    if (this.error && this.status === this.error) this.status = label;
     this.error = null;
     this.scheduleSave();
     if (publish) this.publish();
@@ -569,7 +573,12 @@ export class StudioController {
     if (this.pagePreviewDocument === this.document && demand?.revision === this.pagePreviewRevision)
       return this.thumbnailPreviews?.request(demand);
   }
-  fail(error) {
+  fail(error, guidanceOperation = this.guidanceOperation) {
+    if (guidanceOperation) {
+      if (error?.name === 'AbortError' || error?.kind === 'cancelled')
+        guidanceOperation.cancelled = true;
+      else guidanceOperation.error = error?.message || String(error);
+    }
     this.error = error?.message || String(error);
     this.status = this.error;
     this.publish();
@@ -577,17 +586,29 @@ export class StudioController {
   }
   async run(label, action, { rethrow = false } = {}) {
     if (this.busy) {
+      if (this.guidanceOperation)
+        this.guidanceOperation.error = 'Wait for the current document operation to finish.';
       if (rethrow) throw new Error('Wait for the current document operation to finish.');
       return;
     }
+    const guidanceOperation = this.guidanceOperation;
     this.busy = true;
     this.error = null;
     this.status = label;
     this.progress = 0;
     this.publish();
     try {
-      return await action();
+      const result = await action();
+      // Some actions publish their own completion message; retain it. If only
+      // the starting label remains, do not leave idle UI claiming work continues.
+      if (!this.error && this.status === label) this.status = 'Ready';
+      return result;
     } catch (error) {
+      if (guidanceOperation) {
+        if (error?.name === 'AbortError' || error?.kind === 'cancelled')
+          guidanceOperation.cancelled = true;
+        else guidanceOperation.error = error?.message || String(error);
+      }
       if (error?.name !== 'AbortError' && error?.kind !== 'cancelled') this.fail(error);
       else this.status = 'Operation cancelled';
       if (rethrow) throw error;

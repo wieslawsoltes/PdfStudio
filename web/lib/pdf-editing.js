@@ -1056,7 +1056,11 @@ export function dispatchPdfEditing(studio, command) {
       'pdf-object-run-delete',
       'pdf-object-run-apply',
     ].includes(command.type)
-  )
-    return studio.pdfEditing.action(command.type, command).catch((error) => studio.fail(error));
+  ) {
+    const guidanceOperation = studio.guidanceOperation ?? null;
+    return studio.pdfEditing
+      .action(command.type, command)
+      .catch((error) => studio.fail(error, guidanceOperation));
+  }
   return studio.run('Editing PDF…', () => studio.pdfEditing.action(command.type, command));
 }

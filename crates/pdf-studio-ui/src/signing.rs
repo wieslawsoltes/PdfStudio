@@ -43,13 +43,23 @@ fn input(draft: &Value, label: &'static str, key: &'static str) -> Element {
 }
 
 fn multiline(draft: &Value, label: &'static str, key: &'static str) -> Element {
-    rsx! {StackPanel{spacing:5.0,
-        {caption(label)}
-        {text_box().name(format!("signing-{key}")).automation_properties_name(Some(label.into()))
-            .text(string(draft,key)).accepts_return(true).text_wrapping(TextWrapping::Wrap)
-            .min_height(80.0).max_height(144.0)
-            .on_changed(TextBox::text_property(),move |value|option(key,value.as_deref().unwrap_or_default())).into_element()}
-    }}
+    labeled_control(
+        label,
+        text_box()
+            .name(format!("signing-{key}"))
+            .automation_properties_name(Some(label.into()))
+            .text(string(draft, key))
+            .accepts_return(true)
+            .text_wrapping(TextWrapping::Wrap)
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .min_height(80.0)
+            .max_height(144.0)
+            .on_changed(TextBox::text_property(), move |value| {
+                option(key, value.as_deref().unwrap_or_default())
+            })
+            .into_element(),
+    )
 }
 
 fn status_label(status: &str) -> &str {
@@ -161,7 +171,7 @@ fn connection(signing: &Value, available: bool) -> Element {
                     }).children(account_choices).into_element()}}
             }
         }
-        Expander{name:"signing-connection-settings",header:"Connection settings",is_expanded:!configured,
+        Expander{name:"signing-connection-settings",AutomationProperties.name:Some("Connection settings".into()),header:expander_heading("Connection settings","settings"),is_expanded:!configured,
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available&&!connecting,
                 {caption("Enter your DocuSign application's public integration key. Account authorization opens with DocuSign.")}
@@ -234,7 +244,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
     }).collect::<Vec<_>>();
     rsx! {StackPanel{spacing:16.0,
         {section_header("Request signatures","Prepare your document and recipients, review the signing fields, then send through DocuSign.")}
-        Expander{name:"signing-account-section",header:if connected{"DocuSign account · Connected"}else{"Connect your DocuSign account"},is_expanded:!connected,
+        Expander{name:"signing-account-section",AutomationProperties.name:Some("DocuSign account".into()),header:expander_heading(if connected{"DocuSign account · Connected"}else{"Connect your DocuSign account"},"connect"),is_expanded:!connected,
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:12.0,margin:(0.0,12.0),{connection(&signing,available)}}
         }
@@ -242,7 +252,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
         Border{is_visible:connected,
             StackPanel{spacing:14.0,
                 {rule()}
-                Expander{name:"signing-create-section",header:"1. Prepare an agreement",is_expanded:envelopes.is_empty(),
+                Expander{name:"signing-create-section",AutomationProperties.name:Some("1. Prepare an agreement".into()),header:expander_heading("1. Prepare an agreement","sign"),is_expanded:envelopes.is_empty(),
                     horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
                         {caption("Attach the current PDF, choose recipients and their signing order, then create a draft for review.")}
@@ -282,7 +292,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                                 {panel_button("signing-prepare","Prepare signing fields","forms",available&&is_draft,false,||command("signing-prepare"))}
                             }
                         }
-                        Expander{name:"signing-recipients-section",header:"Envelope recipients",is_expanded:true,
+                        Expander{name:"signing-recipients-section",AutomationProperties.name:Some("Envelope recipients".into()),header:expander_heading("Envelope recipients","sign"),is_expanded:true,
                             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                             StackPanel{spacing:12.0,margin:(0.0,10.0),
                                 {recipient_rows}
@@ -320,7 +330,7 @@ fn SigningPanel(signing: Value, busy: bool, has_pages: bool) -> Element {
                             panel_button("signing-download","Download PDF","export",available&&envelope.is_some(),false,||command("signing-download")),
                             if completed{panel_button("signing-certificate","Completion certificate","certificate",available,false,||command("signing-certificate"))}else{Element::Empty}
                         ],2)}
-                        Expander{name:"signing-manage-section",header:"Manage delivery",is_visible:active,
+                        Expander{name:"signing-manage-section",AutomationProperties.name:Some("Manage delivery".into()),header:expander_heading("Manage delivery","send"),is_visible:active,
                             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
                                 {action_grid([

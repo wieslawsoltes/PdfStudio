@@ -160,6 +160,7 @@ export class SigningOperations {
   #revision = 0;
   #sequence = 0;
   #accountKey = '';
+  #pickerCancel = null;
   constructor({ client, onChange = () => {}, downloadImpl = download } = {}) {
     if (!client?.snapshot)
       throw new Error('SigningOperations requires a connected-service client interface.');
@@ -188,6 +189,7 @@ export class SigningOperations {
     this.#accountKey = selectedAccount(client).key;
   }
   reset() {
+    this.#pickerCancel?.();
     this.#controller?.abort();
     this.#controller = null;
     this.busy = false;
@@ -208,6 +210,7 @@ export class SigningOperations {
     return current;
   }
   #changed() {
+    this.#pickerCancel?.();
     this.#prepared = null;
     ++this.#revision;
     this.error = '';
@@ -381,33 +384,73 @@ export class SigningOperations {
     if (!this.#files.delete(id)) throw new Error('This staged upload no longer exists.');
     this.#changed();
   }
-  pickFile() {
-    this.#editable();
-    if (!globalThis.document?.createElement)
-      throw new Error('File selection is unavailable in this host.');
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.hidden = true;
-    const cleanup = () => {
-      input.remove?.();
-      input.onchange = null;
-      input.oncancel = null;
-    };
-    document.body?.append(input);
-    input.oncancel = cleanup;
-    const revision = this.#revision,
-      id = this.draft.operationId;
-    input.onchange = () => {
-      const file = input.files?.[0];
-      cleanup();
-      if (revision !== this.#revision || id !== this.draft.operationId) return;
-      if (file)
-        this.attach(file).catch((error) => {
-          this.error = String(error.message || error);
-          this.onChange();
-        });
-    };
-    input.click();
+  async pickFile() {
+    try {
+      this.#editable();
+      if (!globalThis.document?.createElement)
+        throw new Error('File selection is unavailable in this host.');
+      this.#pickerCancel?.();
+      const binding = this.#syncAccount().key,
+        revision = this.#revision,
+        id = this.draft.operationId,
+        input = document.createElement('input');
+      input.type = 'file';
+      input.hidden = true;
+      // Opening the chooser is synchronous to retain browser user activation;
+      // the returned promise settles only after selection and attach complete.
+      return await new Promise((resolve, reject) => {
+        let finished = false,
+          cleaned = false;
+        const cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          input.onchange = null;
+          input.oncancel = null;
+          if (this.#pickerCancel === cancel) this.#pickerCancel = null;
+          input.remove?.();
+        };
+        const finish = (error, result) => {
+          if (finished) return;
+          finished = true;
+          cleanup();
+          if (error) reject(error);
+          else resolve(result);
+        };
+        const cancel = () => finish(new DOMException('File selection cancelled.', 'AbortError'));
+        this.#pickerCancel = cancel;
+        input.oncancel = cancel;
+        input.onchange = () => {
+          if (cleaned) return;
+          const file = input.files?.[0];
+          cleanup();
+          if (
+            !file ||
+            binding !== this.#syncAccount().key ||
+            revision !== this.#revision ||
+            id !== this.draft.operationId
+          ) {
+            cancel();
+            return;
+          }
+          this.attach(file).then(
+            (result) => finish(null, result),
+            (error) => finish(error),
+          );
+        };
+        try {
+          document.body?.append(input);
+          input.click();
+        } catch (error) {
+          finish(error);
+        }
+      });
+    } catch (error) {
+      if (error?.name !== 'AbortError' && error?.kind !== 'cancelled') {
+        this.error = String(error?.message || error);
+        this.onChange();
+      }
+      throw error;
+    }
   }
   #body(item) {
     const { bodyMode, bodyText, contentType } = this.draft;

@@ -119,7 +119,7 @@ fn field_editor(recipient_id: &str, value: &Value) -> Element {
                 field_input(recipient_id,value,"X position","x"),
                 field_input(recipient_id,value,"Y position","y")
             ],2)}
-            Expander{header:"Field size",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            Expander{name:"signing-compose-field-size",AutomationProperties.name:Some("Field size".into()),header:expander_heading("Field size","crop"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:8.0,margin:(0.0,8.0),
                     {field_grid([
                         field_input(recipient_id,value,"Width (optional)","width"),
@@ -180,7 +180,7 @@ fn fields(composer: &Value, recipient: &Value, available: bool, has_pages: bool)
                 .into_element()
         })
         .collect::<Vec<_>>();
-    rsx! {Expander{name:"signing-compose-fields",header:format!("Signing fields ({})",fields.len()),
+    rsx! {Expander{name:"signing-compose-fields",AutomationProperties.name:Some("Signing fields".into()),header:expander_heading(format!("Signing fields ({})",fields.len()),"forms"),
         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
             {caption("Add fields here or place them visually in DocuSign after creating the draft. Review final placement before sending.")}

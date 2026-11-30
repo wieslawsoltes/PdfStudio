@@ -96,7 +96,7 @@ Each editing workflow puts its immediate action before optional controls:
   restores the retained list and scroll position.
 - **Scan / OCR:** the main preparation or recognition action is followed by language,
   crop/paper/color details and optional advanced adjustments. Settings controls the default
-  Guided/Advanced expansion policy.
+  Essential/Detailed expansion policy.
 - **E-sign:** account setup is expanded while disconnected and collapses once connected.
   Agreement preparation, field review and sending keep their existing explicit stages.
 - **Save & export:** PDF output and editable-project output are presented together near the

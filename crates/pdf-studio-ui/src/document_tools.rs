@@ -52,21 +52,20 @@ fn check(draft: &Value, label: &'static str, key: &'static str) -> Element {
         .child(caption(label))
         .into_element()
 }
-fn section(title: &'static str, content: Element) -> Element {
-    expander()
-        .name(format!(
+fn section(title: &'static str, icon: &str, content: Element) -> Element {
+    inspector_group(
+        format!(
             "doc-section-{}",
             title
                 .to_ascii_lowercase()
                 .chars()
                 .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
                 .collect::<String>()
-        ))
-        .header(title)
-        .horizontal_alignment(HorizontalAlignment::Stretch)
-        .horizontal_content_alignment(HorizontalAlignment::Stretch)
-        .child(border().margin((0.0, 10.0)).child(content))
-        .into_element()
+        ),
+        title,
+        icon,
+        content,
+    )
 }
 fn action(name: &'static str, label: &'static str, icon: &str, enabled: bool) -> Element {
     panel_button(name, label, icon, enabled, false, move || command(name))
@@ -130,7 +129,7 @@ pub fn production_panel(state: &UiSnapshot) -> Element {
             action("doc-preflight-export","Save report","export",!report.is_null()&&!state.busy),
         ])}
         Border{is_visible:!report.is_null(),
-            StackPanel{spacing:10.0,
+            StackPanel{name:"doc-preflight-results",spacing:10.0,
                 {heading(format!("{} findings · {} pages checked",findings.len(),report["pages_checked"].as_u64().unwrap_or(0)))}
                 {caption(text(report,"scope"))}
                 {rows}
@@ -140,7 +139,7 @@ pub fn production_panel(state: &UiSnapshot) -> Element {
                 ])}else{Element::Empty}}
             }
         }
-        {section("Page boxes & numbering",rsx!{StackPanel{spacing:10.0,
+        {section("Page boxes & numbering","pages",rsx!{StackPanel{spacing:10.0,
             {page_controls(draft)}
             {field_grid([
                 select(draft,"Box","boxKind",&[("trim","Trim"),("bleed","Bleed"),("crop","Crop"),("art","Art")]),
@@ -153,19 +152,19 @@ pub fn production_panel(state: &UiSnapshot) -> Element {
             {caption("Starts a numbering range at the first selected page. Existing ranges elsewhere are preserved.")}
             {action("doc-page-labels","Apply page numbering","pages",editable)}
         }})}
-        {section("Color output intent",rsx!{StackPanel{spacing:10.0,
+        {section("Color output intent","appearance",rsx!{StackPanel{spacing:10.0,
             {caption("Embed the ICC profile supplied by your output provider. The profile describes output intent; this action does not convert existing colors.")}
             {output_intents}
             {action("doc-output-profile","Choose ICC profile","import",editable)}
         }})}
-        {section("Print & viewer preferences",rsx!{StackPanel{spacing:10.0,
+        {section("Print & viewer preferences","settings",rsx!{StackPanel{spacing:10.0,
             {check(draft,"Display document title","displayTitle")}
             {check(draft,"Allow viewer print scaling","printScaling")}
             {select(draft,"Reading direction","readingDirection",&[("L2R","Left to right"),("R2L","Right to left")])}
             {select(draft,"Duplex","duplex",&[("Simplex","One side"),("DuplexFlipLongEdge","Two sides · long edge"),("DuplexFlipShortEdge","Two sides · short edge")])}
             {action("doc-viewer-preferences","Save preferences","save",editable)}
         }})}
-        {section("XMP metadata",rsx!{StackPanel{spacing:10.0,
+        {section("XMP metadata","info",rsx!{StackPanel{spacing:10.0,
             {caption("Edit the XMP XML packet. DTDs and external entities are rejected.")}
             {text_box().name("doc-xmp").automation_properties_name(Some("XMP metadata XML".into()))
                 .text(text(draft,"xmp")).accepts_return(true).text_wrapping(TextWrapping::Wrap)
@@ -174,7 +173,7 @@ pub fn production_panel(state: &UiSnapshot) -> Element {
                 .into_element()}
             {action("doc-xmp-apply","Apply XMP","save",editable)}
         }})}
-        {section("Remove document data",rsx!{StackPanel{spacing:8.0,
+        {section("Remove document data","delete",rsx!{StackPanel{spacing:8.0,
             {caption("Choose exactly what to remove from the current PDF revision. Undo and saved project history still retain earlier versions.")}
             {check(draft,"JavaScript and additional actions","sanitizeJavascript")}
             {check(draft,"External links, launch and submission actions","sanitizeExternal")}
@@ -185,7 +184,7 @@ pub fn production_panel(state: &UiSnapshot) -> Element {
             {check(draft,"Private editing and piece information","sanitizePrivate")}
             {action("doc-sanitize","Remove selected data","delete",editable)}
         }})}
-        {section("Optimize PDF",rsx!{StackPanel{spacing:10.0,
+        {section("Optimize PDF","adjust",rsx!{StackPanel{spacing:10.0,
             {caption("Compress unfiltered streams and remove unreachable objects. Existing image resolution and encoded image quality are preserved.")}
             {action("doc-optimize","Optimize document","settings",editable)}
         }})}
@@ -217,7 +216,7 @@ pub fn attachments_panel(state: &UiSnapshot) -> Element {
     }).collect::<Vec<_>>();
     let selected = text(draft, "attachmentId");
     let name = text(draft, "attachmentName");
-    rsx! {StackPanel{spacing:14.0,
+    rsx! {StackPanel{name:"doc-attachments-list",spacing:14.0,
         {header(state,"Manage files embedded in the original PDF.")}
         {action("doc-attachment-add","Add attachment","add",enabled)}
         {caption(format!("{} embedded files",attachments.len()))}
@@ -237,14 +236,14 @@ pub fn attachments_panel(state: &UiSnapshot) -> Element {
 
 fn password(state: &UiSnapshot, label: &'static str, key: &'static str) -> Element {
     let epoch = state.document_tools["secretEpoch"].as_u64().unwrap_or(0);
-    stack_panel().spacing(5.0).children([
-        caption(label),
+    labeled_control(label,
         text_box().key(format!("secret-{key}-{epoch}")).name(format!("doc-password-{key}"))
             .automation_properties_name(Some(label.into())).password_char('•').text("")
-            .min_height(44.0).max_length(127).is_enabled(!state.busy)
+            .min_width(0.0).min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
+            .max_length(127).is_enabled(!state.busy)
             .on_changed(TextBox::text_property(),move |value| dispatch(json!({"type":"doc-secret","key":key,"value":value.as_deref().unwrap_or_default()})))
             .into_element(),
-    ]).into_element()
+    )
 }
 
 pub fn protection_panel(state: &UiSnapshot) -> Element {
@@ -276,7 +275,7 @@ pub fn protection_panel(state: &UiSnapshot) -> Element {
         {caption("Save the current project as an AES-256 protected PDF. An open password restricts who can read it; a separate owner password controls editing permissions in supporting readers.")}
         {password(state,"Open password (optional)","open")}
         {password(state,"Owner / permissions password","owner")}
-        {section("Document permissions",rsx!{StackPanel{spacing:4.0,
+        {section("Document permissions","shield",rsx!{StackPanel{spacing:4.0,
             {check(draft,"Print","print")}
             {check(draft,"Print in high quality","highQualityPrint")}
             {check(draft,"Copy content","copy")}
@@ -308,7 +307,7 @@ pub fn compare_panel(state: &UiSnapshot) -> Element {
         surface(rsx!{StackPanel{spacing:8.0,
             {heading(label)}
             {if let Some(old)=old {panel_button(format!("doc-diff-page-{index}"),format!("Show source page {}",old+1),"pages",!state.busy,false,move ||dispatch(json!({"type":"doc-compare-select","page":old})))}else{Element::Empty}}
-            {section("Text before & after",rsx!{StackPanel{spacing:8.0,
+            {section("Text before & after","compare",rsx!{StackPanel{spacing:8.0,
                 {heading("Current PDF")}
                 {caption(text(item,"before_text").chars().take(4000).collect::<String>())}
                 {rule()}
@@ -325,7 +324,7 @@ pub fn compare_panel(state: &UiSnapshot) -> Element {
             action("doc-compare-export","Save comparison report","export",!report.is_null()&&!state.busy),
         ])}
         Border{is_visible:!report.is_null(),
-            StackPanel{spacing:10.0,
+            StackPanel{name:"doc-compare-results",spacing:10.0,
                 {heading(text(report,"name"))}
                 {caption(format!("{} unchanged pages · {} page changes",report["unchanged_pages"].as_u64().unwrap_or(0),changes.len()))}
                 {caption(text(report,"scope"))}
@@ -364,7 +363,7 @@ pub fn conversion_panel(state: &UiSnapshot) -> Element {
                 panel_button(format!("doc-office-table-{index}"),if checked{"Table selected"}else{"Use as table"},"forms",enabled,checked,move ||dispatch(json!({"type":"doc-office-table-toggle","page":page,"id":toggle_id}))),
                 panel_button(format!("doc-office-table-page-{index}"),"Review page","pages",enabled,false,move ||dispatch(json!({"type":"doc-compare-select","page":page}))),
             ])}
-            {section("Detection evidence",rsx!{StackPanel{spacing:6.0,
+            {section("Detection evidence","search",rsx!{StackPanel{spacing:6.0,
                 {items(&table["evidence"]).iter().filter_map(Value::as_str).map(caption).collect::<Vec<_>>()}
                 {items(&table["limitations"]).iter().filter_map(Value::as_str).map(caption).collect::<Vec<_>>()}
             }})}
@@ -385,7 +384,7 @@ pub fn conversion_panel(state: &UiSnapshot) -> Element {
             action("doc-office-preview","Analyze pages","search",enabled),
             action("doc-office-export","Export document","export",enabled&&(text(draft,"officeFormat")!="xlsx"||!selected.is_empty())),
         ])}
-        Border{is_visible:!preview.is_null(),StackPanel{spacing:10.0,
+        Border{is_visible:!preview.is_null(),StackPanel{name:"doc-office-tables",spacing:10.0,
             {heading(format!("{} text objects · {} proposed tables",preview["text_objects"].as_u64().unwrap_or(0),tables.len()))}
             {caption(format!("{} paint occurrences will be reported as omitted. Select a proposed table only after checking its cells against the PDF.",preview["omitted_objects"].as_u64().unwrap_or(0)))}
             {rows}
@@ -409,11 +408,23 @@ pub fn conversion_panel(state: &UiSnapshot) -> Element {
 }
 
 fn multiline(draft: &Value, label: &'static str, key: &'static str) -> Element {
-    rsx! {StackPanel{spacing:5.0,{caption(label)}
-        {text_box().name(format!("doc-{key}")).automation_properties_name(Some(label.into()))
-            .text(text(draft,key)).accepts_return(true).text_wrapping(TextWrapping::Wrap).min_height(90.0).max_height(200.0)
-            .on_changed(TextBox::text_property(),move |value|option(key,json!(value.as_deref().unwrap_or_default()))).into_element()}
-    }}
+    labeled_control(
+        label,
+        text_box()
+            .name(format!("doc-{key}"))
+            .automation_properties_name(Some(label.into()))
+            .text(text(draft, key))
+            .accepts_return(true)
+            .text_wrapping(TextWrapping::Wrap)
+            .min_height(90.0)
+            .max_height(200.0)
+            .min_width(0.0)
+            .horizontal_alignment(HorizontalAlignment::Stretch)
+            .on_changed(TextBox::text_property(), move |value| {
+                option(key, json!(value.as_deref().unwrap_or_default()))
+            })
+            .into_element(),
+    )
 }
 pub fn forms_advanced_panel(state: &UiSnapshot) -> Element {
     let tools = &state.document_tools;
@@ -454,7 +465,7 @@ pub fn forms_advanced_panel(state: &UiSnapshot) -> Element {
         Border{is_visible:selected.is_some(),StackPanel{spacing:10.0,
             {if !ready {panel_button("doc-form-select","Edit field properties","settings",enabled,false,move||dispatch(json!({"type":"doc-form-select","name":selected_name})))}else{Element::Empty}}
             Border{is_visible:ready,
-                {section("Field properties",rsx!{StackPanel{spacing:10.0,is_enabled:enabled,
+                {section("Field properties","forms",rsx!{StackPanel{spacing:10.0,is_enabled:enabled,
                     {input(draft,"Field name","formRename")}
                     {panel_action_rows([action("doc-form-rename","Rename field","rename",enabled),action("doc-form-delete","Delete field","delete",enabled)])}
                     {action("doc-form-clear-values","Clear stored values & default","delete",enabled)}
@@ -480,7 +491,7 @@ pub fn forms_advanced_panel(state: &UiSnapshot) -> Element {
                 }})}
             }
             Border{is_visible:ready&&is_text,
-                {section("Field calculation",rsx!{StackPanel{spacing:10.0,is_enabled:enabled,
+                {section("Field calculation","settings",rsx!{StackPanel{spacing:10.0,is_enabled:enabled,
                     {caption(format!("Store the result in {current}. Calculations update after form values are applied."))}
                     {select(draft,"Calculation","formCalculationKind",&[("sum","Sum"),("product","Product"),("minimum","Minimum"),("maximum","Maximum"),("average","Average"),("expression","Arithmetic expression")])}
                     {if text(draft,"formCalculationKind")=="expression" {rsx!{StackPanel{spacing:6.0,
@@ -494,7 +505,7 @@ pub fn forms_advanced_panel(state: &UiSnapshot) -> Element {
                 }})}
             }
         }}
-        {section("Form data & reset",rsx!{StackPanel{spacing:10.0,
+        {section("Form data & reset","forms",rsx!{StackPanel{spacing:10.0,
             {select(draft,"Export / reset scope","formDataScope",&[("all","All fields"),("selected","Selected field")])}
             {select(draft,"Data format","formDataFormat",&[("xfdf","XFDF · XML form values"),("fdf","FDF · PDF form values")])}
             {caption("The scope applies to export and reset. Import updates all matching fields in the selected data file. Passwords, signature values and fields marked NoExport are omitted from exports.")}
@@ -511,7 +522,7 @@ pub fn forms_advanced_panel(state: &UiSnapshot) -> Element {
             {action("doc-form-recalculate","Recalculate all fields","refresh",enabled)}
         }}
         Border{is_visible:flag(xfa,"present"),
-            {section("XFA data & native fallback",rsx!{StackPanel{spacing:10.0,
+            {section("XFA data & native fallback","forms",rsx!{StackPanel{spacing:10.0,
                 {caption(if flag(xfa,"dynamic"){"This PDF contains a dynamic XFA template."}else{"This PDF contains XFA packets."})}
                 {items(&xfa["limitations"]).iter().filter_map(Value::as_str).map(caption).collect::<Vec<_>>()}
                 {caption("Original XML packets remain exportable. Conversion uses existing AcroForm widgets and page appearances; it does not render a new dynamic XFA layout.")}

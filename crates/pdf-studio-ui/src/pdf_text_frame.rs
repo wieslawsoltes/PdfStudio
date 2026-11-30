@@ -5,7 +5,7 @@ use super::{
     caption, command, dispatch, field_grid, input, items, option, panel_action_rows, panel_button,
     string, toggle,
 };
-use crate::widgets::select_field;
+use crate::widgets::{expander_heading, select_field};
 use ferroui_base::layout::HorizontalAlignment;
 use ferroui_base::media::TextWrapping;
 use ferroui_controls::primitives::SelectingItemsControl;
@@ -102,10 +102,10 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
         .iter()
         .map(|(_, label)| combo_box_item().child(label.clone()).into_element())
         .collect::<Vec<_>>();
-    rsx! {Expander{name:"pdf-object-text-frame-section",header:"Text layout & formatting",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+    rsx! {Expander{name:"pdf-object-text-frame-section",AutomationProperties.name:Some("Text layout & formatting".into()),header:expander_heading("Text layout & formatting","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
             {caption("Update each text run after editing its formatting. Apply text frame saves all runs and wraps them to the frame’s size.")}
-            Expander{name:"pdf-object-frame-layout-section",header:"Frame & paragraph layout",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            Expander{name:"pdf-object-frame-layout-section",AutomationProperties.name:Some("Frame & paragraph layout".into()),header:expander_heading("Frame & paragraph layout","text-box"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {field_grid([input(draft,"X (pt)","objectFrameX"),input(draft,"Y (pt)","objectFrameY"),input(draft,"Frame width (pt)","objectFrameWidth"),input(draft,"Frame height (pt)","objectFrameHeight")],2)}
                     {choice(draft,"Paragraph alignment","objectFrameAlignment",&[("start","Start"),("end","End"),("left","Left"),("center","Center"),("right","Right"),("justify","Justified")])}
@@ -116,7 +116,7 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                     {choice(draft,"When text exceeds the frame","objectFrameOverflow",&[("error","Report overflow"),("clip","Clip to frame")])}
                 }
             }
-            Expander{name:"pdf-object-run-section",header:"Styled text runs",is_expanded:true,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            Expander{name:"pdf-object-run-section",AutomationProperties.name:Some("Styled text runs".into()),header:expander_heading("Styled text runs","text"),is_expanded:true,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                     {caption(format!("{} {}",runs.len(),if runs.len()==1{"text run"}else{"text runs"}))}
                     {combo_box().name("pdf-object-run-list").automation_properties_name(Some("Styled text run".into()))
@@ -157,7 +157,7 @@ pub(super) fn panel(editing: &Value, enabled: bool) -> Element {
                             {choice(draft,"Font weight","objectRunWeight",&[("100","Thin"),("200","Extra light"),("300","Light"),("400","Regular"),("500","Medium"),("600","Semibold"),("700","Bold"),("800","Extra bold"),("900","Black")])}
                             {field_grid([toggle(draft,"Italic","objectRunItalic"),toggle(draft,"Underline","objectRunUnderline"),toggle(draft,"Strikethrough","objectRunStrike")],2)}
                             {caption("Unavailable font styles retain the selected face. Choose a matching bold or italic font to apply that style.")}
-                            Expander{name:"pdf-object-run-spacing-section",header:"Spacing & language",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                            Expander{name:"pdf-object-run-spacing-section",AutomationProperties.name:Some("Spacing & language".into()),header:expander_heading("Spacing & language","text"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                                 StackPanel{spacing:10.0,margin:(0.0,10.0),
                                     {field_grid([input(draft,"Character spacing","objectRunLetterSpacing"),input(draft,"Word spacing","objectRunWordSpacing")],2)}
                                     {input(draft,"Baseline shift","objectRunBaselineShift")}

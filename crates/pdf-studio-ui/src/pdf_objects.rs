@@ -325,7 +325,7 @@ fn path_panel(editing: &Value, object: &Value, enabled: bool) -> Element {
     let mode = string(draft, "objectPathMode") == "nodes";
     let previous = all_nodes.get(first.saturating_sub(128)).copied();
     let next = all_nodes.get(last).copied();
-    rsx! {Expander{name:"pdf-object-path-section",header:"Vector nodes",is_expanded:mode,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+    rsx! {Expander{name:"pdf-object-path-section",AutomationProperties.name:Some("Vector nodes".into()),header:expander_heading("Vector nodes","nodes"),is_expanded:mode,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:enabled,
             {caption("Move anchors and Bézier handles directly on the page. Shift keeps movement straight or opposite handles aligned.")}
             {panel_action_rows([
@@ -444,7 +444,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
         ])}
         {toggle(draft,"Select multiple objects","objectMultiSelect")}
         {caption(if count==0 {format!("{} {} on this page",objects.len(),if objects.len()==1{"object"}else{"objects"})} else {format!("{count} {} selected",if count==1{"object"}else{"objects"})})}
-        Expander{name:"pdf-object-list-section",header:"Choose an object",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"pdf-object-list-section",AutomationProperties.name:Some("Choose an object".into()),header:expander_heading("Choose an object","select"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {if choices.is_empty(){caption("No page objects were found.")}else{combo_box().name("pdf-object-list")
                     .automation_properties_name(Some("Page object".into())).min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
@@ -479,7 +479,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                     panel_button("pdf-object-duplicate","Duplicate","duplicate",can_duplicate,false,||command("pdf-object-duplicate")),
                     panel_button("pdf-object-delete","Delete","delete",capable("delete"),false,||command("pdf-object-delete")),
                 ])}
-                Expander{name:"pdf-object-geometry-section",header:"Position & size",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-object-geometry-section",AutomationProperties.name:Some("Position & size".into()),header:expander_heading("Position & size","move"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:transform,
                         {field_grid([input(draft,"X (pt)","objectX"),input(draft,"Y (pt)","objectY"),input(draft,"Width (pt)","objectWidth"),input(draft,"Height (pt)","objectHeight")],2)}
                         {toggle(draft,"Keep aspect ratio","objectKeepAspect")}
@@ -495,7 +495,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                         {panel_button("pdf-object-rotate","Apply rotation","rotate",transform,false,||command("pdf-object-rotate"))}
                     }
                 }
-                Expander{name:"pdf-object-text-section",header:"Text content",is_visible:text,is_expanded:text_edit,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-object-text-section",AutomationProperties.name:Some("Text content".into()),header:expander_heading("Text content","text"),is_visible:text,is_expanded:text_edit,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:text_edit,
                         {text_box().name("pdf-objectText").automation_properties_name(Some("Object text".into())).text(string(draft,"objectText"))
                             .accepts_return(true).text_wrapping(TextWrapping::Wrap).min_height(100.0).max_height(220.0)
@@ -520,14 +520,14 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                         {panel_button("pdf-object-promote-inline-image","Make image editable","image",capable("promote_inline_image"),false,||command("pdf-object-promote-inline-image"))}
                     }
                 }
-                Expander{name:"pdf-object-crop-section",header:"Crop image",is_visible:image,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-object-crop-section",AutomationProperties.name:Some("Crop image".into()),header:expander_heading("Crop image","crop"),is_visible:image,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:crop,
                         {field_grid([input(draft,"Left inset (pt)","objectCropLeft"),input(draft,"Right inset (pt)","objectCropRight"),input(draft,"Top inset (pt)","objectCropTop"),input(draft,"Bottom inset (pt)","objectCropBottom")],2)}
                         {caption("Cropping changes the visible area while retaining the image content.")}
                         {panel_button("pdf-object-crop","Apply image crop","crop",crop,true,||command("pdf-object-crop"))}
                     }
                 }
-                Expander{name:"pdf-object-style-section",header:"Appearance",is_visible:style,is_expanded:style&&!text&&!image,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-object-style-section",AutomationProperties.name:Some("Appearance".into()),header:expander_heading("Appearance","appearance"),is_visible:style,is_expanded:style&&!text&&!image,horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {if shapes {rsx! {StackPanel{spacing:10.0,
                             {input(draft,"Fill (#RRGGBB)","objectFill")}
@@ -539,7 +539,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                         {panel_button("pdf-object-opacity","Apply opacity","appearance",style,false,||dispatch(json!({"type":"pdf-object-style","target":"opacity"})))}
                     }
                 }
-                Expander{name:"pdf-object-arrange-section",header:"Arrange & align",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                Expander{name:"pdf-object-arrange-section",AutomationProperties.name:Some("Arrange & align".into()),header:expander_heading("Arrange & align","align-left"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                     StackPanel{spacing:10.0,margin:(0.0,10.0),
                         {panel_action_rows([
                             panel_button("pdf-object-group","Group objects","group",count>1&&capable("group"),false,||command("pdf-object-group")),
@@ -572,7 +572,7 @@ pub(crate) fn panel(state: &UiSnapshot) -> Element {
                 }
             }
         }
-        Expander{name:"pdf-object-clipboard-section",header:"Clipboard & shortcuts",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"pdf-object-clipboard-section",AutomationProperties.name:Some("Clipboard & shortcuts".into()),header:expander_heading("Clipboard & shortcuts","paste"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 Border{is_visible:!string(editing,"clipboardLabel").is_empty(),{caption(string(editing,"clipboardLabel"))}}
                 {panel_action_rows([

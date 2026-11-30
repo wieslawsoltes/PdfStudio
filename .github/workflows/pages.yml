@@ -44,7 +44,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: python3 FerroUI/scripts/apps/sync-workspace.py --check .
-      - run: cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign -p pdf-studio-office
+      - run: cargo test --locked -p ferroui-wizard -p ferroui-context-help -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign -p pdf-studio-office
       - name: Verify native storage transport
         run: cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
       - name: Verify touch and editing geometry
@@ -111,6 +111,8 @@ jobs:
           cp tmp/storage-access.json dist/screenshots/
           cp tmp/object-editing.json dist/screenshots/
           cp tmp/document-tools.json dist/screenshots/
+          cp tmp/guidance-browser-report.json dist/screenshots/
+          cp tmp/guidance-*.png dist/screenshots/
           cp tmp/pdf-browser-performance.json dist/screenshots/
           cp tmp/asset-storage-performance.json dist/screenshots/
           cp tmp/pdf-browser-performance-*.png dist/screenshots/
@@ -129,6 +131,8 @@ jobs:
             tmp/storage-access.json
             tmp/object-editing.json
             tmp/document-tools.json
+            tmp/guidance-browser-report.json
+            tmp/guidance-*.png
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json
@@ -149,6 +153,8 @@ jobs:
             tmp/scroll-performance.json
             tmp/object-editing.json
             tmp/document-tools.json
+            tmp/guidance-browser-report.json
+            tmp/guidance-*.png
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json

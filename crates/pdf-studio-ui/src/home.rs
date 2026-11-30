@@ -169,6 +169,16 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Worksp
                 {caption("Open, scan or continue editing.")}
             }
             {body}
+            {surface(rsx! {StackPanel{name:"home-guidance",spacing:design::ITEM_GAP,
+                {icon_heading("A little guidance when you need it","guide")}
+                {caption("Follow a task step by step, or explain a control while you work.")}
+                {action_grid([
+                    panel_button("home-guides","Guided tasks","guide",true,false,
+                        ||dispatch(json!({"type":"guide-library"}))),
+                    panel_button("home-help","Help & guides","help",true,false,
+                        ||dispatch(json!({"type":"help-library"}))),
+                ],2)}
+            }},16.0)}
             {action_grid([
                 panel_button("home-all-tools","All tools","tools",true,false,
                     move ||workspace.update(|w|w.navigate(Destination::Tools))),

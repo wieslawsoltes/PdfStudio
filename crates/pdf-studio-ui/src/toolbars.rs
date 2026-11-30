@@ -136,7 +136,7 @@ pub fn header(
             .automation_properties_name(Some("Export PDF".into()))
             .class("accent")
             .min_height(44.0)
-            .width(if layout.phone { 44.0 } else { 124.0 })
+            .width(if layout.phone { 44.0 } else { 144.0 })
             .is_enabled(!state.pages.is_empty() && !state.busy)
             .on_click(|_| command("export"))
             .child(if layout.phone {
@@ -148,10 +148,14 @@ pub fn header(
     } else {
         Element::Empty
     };
-    rsx! {Grid{name:"document-header",height:layout.header_height,column_definitions:"44,*,Auto",margin:(6.0,0.0),
+    rsx! {Grid{name:"document-header",height:layout.header_height,column_definitions:"44,*,44,Auto",margin:(6.0,0.0),
         Border{vertical_alignment:VerticalAlignment::Center,{navigation}}
         Border{Grid.column:1,margin:(8.0,0.0),vertical_alignment:VerticalAlignment::Center,{title}}
-        Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,{export}}
+        Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,
+            {compact_button("workspace-help","Help and guided tasks (F1)","help",true,false,
+                ||dispatch(json!({"type":"help-library"})))}
+        }
+        Border{Grid.column:3,vertical_alignment:VerticalAlignment::Center,{export}}
     }}
 }
 

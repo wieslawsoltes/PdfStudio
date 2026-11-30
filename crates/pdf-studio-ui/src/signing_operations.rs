@@ -34,9 +34,11 @@ fn select(
         move |value| option(key, value),
     )
 }
-fn text_area(name: &str, value: String, read_only: bool) -> Element {
+fn text_area(name: &str, label: &'static str, value: String, read_only: bool) -> Element {
     let mut control = text_box()
         .name(name)
+        .automation_properties_name(Some(label.into()))
+        .min_width(0.0)
         .text(value)
         .accepts_return(true)
         .text_wrapping(TextWrapping::Wrap)
@@ -78,17 +80,16 @@ fn parameters(selected: &Value, draft: &Value, location: &'static str) -> Elemen
     let controls=items(&selected["parameters"]).iter().filter(|parameter|parameter["in"].as_str()==Some(location)&&parameter["name"].as_str()!=Some("accountId")).map(|parameter| {
         let name=string(parameter,"name");let label=format!("{}{}",name,if flag(parameter,"required"){" · required"}else{""});
         let value=draft[location][&name].as_str().unwrap_or_default().to_owned();
-        stack_panel().spacing(5.0).children([
-            caption(label.clone()),
+        labeled_control(label.clone(),
             text_box().name(format!("signing-ops-{location}-{name}")).automation_properties_name(Some(label))
-                .text(value).min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
+                .text(value).min_width(0.0).min_height(44.0).horizontal_alignment(HorizontalAlignment::Stretch)
                 .on_changed(TextBox::text_property(),move|value| {
                     let value=value.as_deref().unwrap_or_default();
                     if crate::snapshot().signing["operations"]["draft"][location][&name].as_str()!=Some(value) {
                         dispatch(json!({"type":"signing-ops-parameter","location":location,"name":name,"value":value}));
                     }
                 }).into_element(),
-        ]).into_element()
+        )
     }).collect::<Vec<_>>();
     if controls.is_empty() {
         return caption("No additional parameters.");
@@ -169,7 +170,7 @@ pub(super) fn panel(state: &Value, available: bool) -> Element {
     let body_mode = string(draft, "bodyMode");
     let has_selected = !selected.is_null();
     let has_preview = !preview.is_null();
-    rsx! {Expander{name:"signing-service-tools",header:"Account & service tools",is_expanded:false,
+    rsx! {Expander{name:"signing-service-tools",AutomationProperties.name:Some("Account & service tools".into()),header:expander_heading("Account & service tools","settings"),is_expanded:false,
         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
         StackPanel{spacing:12.0,margin:(0.0,12.0),
             {caption(format!("{} operations from the pinned eSignature {} catalog. Choose a task and prepare a request before executing it.",state["catalogCount"].as_u64().unwrap_or(0),string(state,"catalogVersion")))}
@@ -190,16 +191,16 @@ pub(super) fn panel(state: &Value, available: bool) -> Element {
                     {caption(if flag(selected,"writes"){ "This operation can change account data, agreements or delivery. Review its complete request before executing." }else{ "This is a read request." })}
                     {caption(format!("Connected account: {} · {}",string(state,"accountName"),string(state,"accountId")))}
                     {parameters(selected,draft,"path")}
-                    Expander{name:"signing-ops-query",header:"Query parameters",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    Expander{name:"signing-ops-query",AutomationProperties.name:Some("Query parameters".into()),header:expander_heading("Query parameters","settings"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                         StackPanel{spacing:10.0,margin:(0.0,10.0),{parameters(selected,draft,"query")}}
                     }
-                    Expander{name:"signing-ops-body",header:"Request body & files",is_expanded:body_mode!="none",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                    Expander{name:"signing-ops-body",AutomationProperties.name:Some("Request body & files".into()),header:expander_heading("Request body & files","document"),is_expanded:body_mode!="none",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                         StackPanel{spacing:10.0,margin:(0.0,10.0),
                             {select(draft,"Request body","bodyMode",&[("none","No body"),("json","JSON"),("binary","Binary file"),("multipart","Multipart form")])}
                             Border{is_visible:body_mode=="json"||body_mode=="multipart",
                                 StackPanel{spacing:6.0,
                                     {caption(if body_mode=="multipart"{"Multipart text parts: JSON object mapping field names to literal values. Attach file parts separately."}else{"Request JSON. Insert schema properties below as a starting point, then supply their values."})}
-                                    {text_area("signing-ops-bodyText",string(draft,"bodyText"),false)}
+                                    {text_area("signing-ops-bodyText","Request body",string(draft,"bodyText"),false)}
                                 }
                             }
                             Border{is_visible:body_mode=="binary",{input(draft,"Content type","contentType")}}
@@ -210,7 +211,7 @@ pub(super) fn panel(state: &Value, available: bool) -> Element {
                                     {files}{caption("Up to eight files, 32 MB total. Binary requests use one file.")}
                                 }
                             }
-                            Expander{name:"signing-ops-schema",header:"Request schema properties",is_visible:body_mode=="json"&&!string(selected,"schemaName").is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+                            Expander{name:"signing-ops-schema",AutomationProperties.name:Some("Request schema properties".into()),header:expander_heading("Request schema properties","info"),is_visible:body_mode=="json"&&!string(selected,"schemaName").is_empty(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                                 StackPanel{spacing:8.0,margin:(0.0,10.0),
                                     {caption(string(selected,"schemaName"))}{input(draft,"Find a request property","schemaSearch")}
                                     {schema_fields}{pager("schemaPage",selected["schemaPage"].as_u64().unwrap_or(0) as usize,selected["schemaTotal"].as_u64().unwrap_or(0) as usize)}
@@ -228,7 +229,7 @@ pub(super) fn panel(state: &Value, available: bool) -> Element {
                     {caption(format!("{} · {} · {}",string(preview,"environment"),string(preview,"accountName"),string(preview,"accountId")))}
                     {caption(format!("{} {}",string(preview,"method"),string(preview,"url")))}
                     {caption(format!("{} payload bytes · {}",preview["bodyBytes"].as_u64().unwrap_or(0),string(preview,"contentType")))}
-                    {text_area("signing-ops-request-preview",string(preview,"bodyPreview"),true)}
+                    {text_area("signing-ops-request-preview","Prepared request body",string(preview,"bodyPreview"),true)}
                     Border{is_visible:flag(preview,"bodyPreviewTruncated"),{caption("Preview shortened. The complete request body remains in the editor above; changing it requires a new preview.")}}
                     {panel_button("signing-ops-execute",if flag(preview,"writes"){"Execute account change"}else{"Run read request"},if flag(preview,"writes"){"edit"}else{"view"},editable&&connected,true,||{
                         let current=crate::snapshot();dispatch(json!({"type":"signing-ops-execute","id":current.signing["operations"]["preview"]["id"]}));
@@ -246,7 +247,7 @@ pub(super) fn panel(state: &Value, available: bool) -> Element {
                 StackPanel{spacing:8.0,
                     {icon_heading("Service result","document")}
                     {caption(format!("{} · {} bytes",string(result,"filename"),result["size"].as_u64().unwrap_or(0)))}
-                    {text_area("signing-ops-result",string(result,"preview"),true)}
+                    {text_area("signing-ops-result","Service response",string(result,"preview"),true)}
                     {caption("The display is bounded and redacts credential fields. Download saves the complete response. Results remain in this session until cleared or the account changes.")}
                     {panel_action_rows([
                         panel_button("signing-ops-download","Download result","export",editable,false,||command("signing-ops-download")),

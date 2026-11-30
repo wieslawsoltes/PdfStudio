@@ -466,8 +466,18 @@ export class SigningWorkspace {
 }
 
 export function dispatchSigning(studio, command) {
-  if (command.type.startsWith('signing-ops-') && command.type !== 'signing-ops-execute')
-    return studio.signing.action(command.type, command).catch((error) => studio.fail(error));
+  if (command.type.startsWith('signing-ops-') && command.type !== 'signing-ops-execute') {
+    const guidanceOperation = studio.guidanceOperation ?? null;
+    return studio.signing.action(command.type, command).catch((error) => {
+      if (error?.name === 'AbortError' || error?.kind === 'cancelled') {
+        if (guidanceOperation) guidanceOperation.cancelled = true;
+      } else if (command.type === 'signing-ops-file') {
+        // The upload editor already presents and clears its own file errors.
+        // Preserve that behavior while reporting failure to the active guide.
+        if (guidanceOperation) guidanceOperation.error = error?.message || String(error);
+      } else studio.fail(error, guidanceOperation);
+    });
+  }
   if (command.type === 'signing-option') return studio.signing.option(command.key, command.value);
   if (command.type.startsWith('signing-recipient-') || command.type.startsWith('signing-field-'))
     return studio.signing.compose(command);

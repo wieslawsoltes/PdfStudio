@@ -292,6 +292,7 @@ pub struct ScanReport {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UiSnapshot {
+    pub document_id: String,
     pub title: String,
     pub status: String,
     pub busy: bool,
@@ -346,6 +347,7 @@ pub struct UiSnapshot {
 impl Default for UiSnapshot {
     fn default() -> Self {
         Self {
+            document_id: String::new(),
             title: "Untitled document".into(),
             status: "Your documents stay on this device".into(),
             busy: false,

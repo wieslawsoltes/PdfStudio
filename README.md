@@ -12,7 +12,15 @@ One native FerroUI NavigationView connects **Home, Files, All tools, Document, a
 
 Opening a document starts on its canvas. One contextual toolbar contains selection, the active tool, undo/redo, task options, and focus. Every task drawer uses the right side on desktop; compact windows use bounded sheets. Phones have four labeled shortcuts: **Tools, Pages, Comments, and View**. Opening navigation hides an existing sheet until navigation closes, preserving its intent. Home, Files, All tools, and Settings have their own destination headers without document commands. See the [adaptive workspace](docs/adaptive-workspace.md) for exact sizing, focus, and dismissal behavior.
 
-The document-title button opens **Document actions**. **Export PDF** creates a shareable PDF; **Save project** preserves editable sources in a `.pdfstudio` file. Those names are consistent in document actions, Files, and Save & export. **Settings** owns Light/Dark/System appearance and Guided/Advanced scan detail. Control templates, focus visuals, interaction states, and colors come from the built-in WinUI theme; shared layout and typography helpers keep pages and drawers consistent. Home, Files and Pages action groups retain 8-pixel gaps when they wrap, and the status footer follows the active destination.
+The document-title button opens **Document actions**. **Export PDF** creates a shareable PDF; **Save project** preserves editable sources in a `.pdfstudio` file. Those names are consistent in document actions, Files, and Save & export. **Settings** owns Light/Dark/System appearance and Essential/Detailed scan detail. Control templates, focus visuals, interaction states, and colors come from the built-in WinUI theme; shared layout and typography helpers keep pages and drawers consistent. Home, Files and Pages action groups retain 8-pixel gaps when they wrap, and the status footer follows the active destination.
+
+## Guided tasks and contextual help
+
+Use **Guided tasks** on Home or in All tools, the guide button in a task drawer, or **Help & guides** in the header. Each guide reuses the real editing controls and follows preparation, execution and review. During the action step, Next remains unavailable until its required operation succeeds; failed or cancelled actions can be retried. Leaving a guide preserves the document and form inputs and does not cancel an already-running operation.
+
+**F1** explains the focused control. **Shift+F1** lets you choose a control to explain without activating it. Help provides a clipped spotlight, searchable task library, related actions, Show tool and Guide me. Escape closes the help layer and restores focus. The same native help and wizard controls adapt to desktop, phone and short landscape layouts.
+
+The application catalog contains **32 feature areas and 300 named action guides**, with **332 area/action help topics**. It covers PDF objects, forms, scan cleanup, document structure, production, exports, certificates, e-signing, files, projects and settings. Action guides include document operations, preparatory steps, selections and view changes; some commands appear in more than one area. The generic engines and native presentation are reusable independently of Pdf Studio: see [guidance architecture and integration](docs/guidance.md).
 
 ## Document views and contextual drawers
 
@@ -61,7 +69,7 @@ PDF import stores the original source and page metadata, then renders pages on d
 - Save a `.pdfstudio` project with original sources and editable recipes; reopen it on another device.
 - Automatic recovery through IndexedDB, with an explicit warning if local storage is unavailable or full.
 
-Closing a supporting panel returns its space to the document. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts. Escape respects the focused native control before closing one workspace layer or canceling an active operation.
+Closing a supporting panel returns its space to the document. Keyboard shortcuts include `Ctrl/Cmd+O` to import, `Ctrl/Cmd+S` to save a project, `Ctrl/Cmd+E` to export, and standard undo/redo shortcuts. Escape closes an active help layer first. Otherwise, it respects the focused native control before closing one workspace layer or canceling an active editing interaction.
 
 ## Edit existing PDFs and forms
 
@@ -113,6 +121,8 @@ Cloud sign-in uses public OAuth application registrations configured once for th
 | `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter.                                                                          |
 | `pdf-studio-office` | Bounded host-neutral editable DOCX/XLSX/PPTX package generation, table acceptance and conversion reports. |
 | `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                                         |
+| `ferroui-wizard` | Host-independent workflow engine, scoped action receipts, validated checkpoints, and optional native wizard UI. |
+| `ferroui-context-help` | Validated help catalog, search/history, clipped callout placement and optional native help overlays. |
 | `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                             |
 | `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                                          |
 

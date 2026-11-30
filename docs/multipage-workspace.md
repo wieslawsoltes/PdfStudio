@@ -3,7 +3,7 @@
 Pdf Studio keeps one retained FerroUI `DocumentCanvas` for both document viewing and
 annotation editing. The **View** button beside the page counter opens display settings;
 the same drawer contains fit, zoom, pan, original comparison and focus controls. Application
-appearance and the Guided/Advanced scan preference live in **Settings**.
+appearance and the Essential/Detailed scan preference live in **Settings**.
 
 ## Document display
 

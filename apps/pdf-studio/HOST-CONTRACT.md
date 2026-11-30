@@ -528,7 +528,7 @@ visible Finish/Cancel controls, double click, Enter and Escape.
 New-annotation drafts use `annotationText`, `annotationContents`, `annotationAuthor`,
 `annotationStamp`, `annotationColor`, `annotationFill` (`none` for transparency),
 `annotationOpacity`, `annotationWidth` (points), and `annotationSize` (points).
-`workspaceMode` persists Guided/Advanced preference. `scanReport` can include `summary`,
+`workspaceMode` persists the Essential/Detailed scan preference using the existing `guided`/`advanced` wire values. Step-by-step guides have independent presentation state; see [guidance integration](../../docs/guidance.md). `scanReport` can include `summary`,
 `warnings`, `confidence`, `skewDegrees`, `shadowRange`, and `paperBrightness`.
 
 ## Managed project library

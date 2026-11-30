@@ -137,6 +137,42 @@ pub fn set_state(json: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Presentation-only entry points; the guide never performs an editor action
+/// on Next. Operation tickets are acknowledged separately by the host bridge.
+#[wasm_bindgen(js_name = studioGuidanceCommand)]
+pub fn guidance_command(json: &str) -> Result<bool, JsValue> {
+    let value =
+        serde_json::from_str(json).map_err(|error| JsValue::from_str(&format!("{error}")))?;
+    Ok(pdf_studio_ui::guidance_command(&value))
+}
+
+#[wasm_bindgen(js_name = studioGuidanceDispatch)]
+pub fn guidance_dispatch(json: &str) -> Result<(), JsValue> {
+    let value =
+        serde_json::from_str(json).map_err(|error| JsValue::from_str(&format!("{error}")))?;
+    pdf_studio_ui::guidance_dispatch(value);
+    Ok(())
+}
+
+#[wasm_bindgen(js_name = studioGuidanceTicket)]
+pub fn guidance_ticket(json: &str) -> Result<String, JsValue> {
+    let value =
+        serde_json::from_str(json).map_err(|error| JsValue::from_str(&format!("{error}")))?;
+    Ok(pdf_studio_ui::guidance_ticket(&value).unwrap_or_default())
+}
+
+#[wasm_bindgen(js_name = studioGuidanceReceipt)]
+pub fn guidance_receipt(json: &str) -> Result<bool, JsValue> {
+    let value =
+        serde_json::from_str(json).map_err(|error| JsValue::from_str(&format!("{error}")))?;
+    Ok(pdf_studio_ui::guidance_receipt(&value))
+}
+
+#[wasm_bindgen(js_name = studioGuidanceState)]
+pub fn guidance_state() -> String {
+    pdf_studio_ui::guidance_state().to_string()
+}
+
 #[wasm_bindgen(js_name = studioSetPreview)]
 pub fn set_preview(rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
     pdf_studio_ui::set_preview(rgba, width, height).map_err(|e| JsValue::from_str(&e))

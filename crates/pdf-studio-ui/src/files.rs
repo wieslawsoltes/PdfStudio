@@ -191,7 +191,7 @@ fn location(context: &Context<'_>, inputs: FileInputs) -> Element {
                     {panel_button("storage-system-files","Use system Files","files",context.available,false,
                         ||dispatch(json!({"type":"storage-connect","providerId":"icloud"})))}}
                 Border{is_visible:cloud,
-                    Expander{name:"storage-application-settings",header:"Application settings",is_expanded:false,
+                    Expander{name:"storage-application-settings",AutomationProperties.name:Some("Application settings".into()),header:expander_heading("Application settings","settings"),is_expanded:false,
                         horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                         StackPanel{spacing:design::ITEM_GAP,margin:(0.0,12.0),
                             Border{is_visible:!provider.message.is_empty(),{caption(provider.message.clone())}}
@@ -242,7 +242,7 @@ fn document(context: &Context<'_>, inputs: FileInputs) -> Element {
                     move ||dispatch(json!({"type":"storage-save-pdf","name":inputs.name.get().trim(),"copy":inputs.copy.get()}))),
             ])}
             {caption("A project keeps editable originals and annotations. A PDF is ready to share.")}
-            Expander{name:"storage-save-options",header:"File name & options",is_expanded:false,
+            Expander{name:"storage-save-options",AutomationProperties.name:Some("File name & options".into()),header:expander_heading("File name & options","settings"),is_expanded:false,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:design::ITEM_GAP,margin:(0.0,12.0),
                     {field("File name (optional)","storage-save-name",inputs.name.get(),move |value|inputs.name.set_if_changed(value.to_string()))}
@@ -347,7 +347,7 @@ fn selection(context: &Context<'_>, inputs: FileInputs, show_empty: bool) -> Ele
                 panel_button("storage-replace-request","Replace file…","save-project",context.can_write&&!context.state.pages.is_empty()&&(item.name.to_lowercase().ends_with(".pdf")||project),false,
                     move ||{inputs.delete_id.set(None);inputs.replace_id.set(Some(replace_id.clone()));}),
             ])}
-            Expander{name:"storage-rename-options",header:"Rename file",is_expanded:false,
+            Expander{name:"storage-rename-options",AutomationProperties.name:Some("Rename file".into()),header:expander_heading("Rename file","rename"),is_expanded:false,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 is_enabled:context.available&&context.provider.is_some_and(|p|p.capabilities.rename),
                 StackPanel{spacing:10.0,margin:(0.0,12.0),
@@ -480,7 +480,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         Grid{column_definitions:"*,44,44",column_spacing:8.0,is_visible:context.can_list,
             {text_box().name("storage-query").automation_properties_name(Some("Search files".into()))
                 .is_visible(context.provider.is_some_and(|p|p.capabilities.search))
-                .placeholder_text("Search files").text(inputs.search.get()).min_height(design::CONTROL_MIN)
+                .placeholder_text("Search files").text(inputs.search.get()).min_width(0.0).min_height(design::CONTROL_MIN)
                 .on_changed(TextBox::text_property(),move |value|inputs.search.set_if_changed(value.clone().unwrap_or_default())).into_element()}
             Border{Grid.column:1,is_visible:context.provider.is_some_and(|p|p.capabilities.search),{compact_button("storage-search","Search files","search",context.available,false,
                 move ||dispatch(json!({"type":"storage-search","value":inputs.search.get()})))}}
@@ -495,7 +495,7 @@ fn browse(context: &Context<'_>, inputs: FileInputs, compact: bool) -> Element {
         Border{is_visible:context.can_list&&storage.can_load_more,
             {panel_button("storage-more","Load more","down",context.available,false,||dispatch(json!({"type":"storage-more"})))}
         }
-        Expander{name:"storage-new-folder",header:"New folder",is_expanded:false,
+        Expander{name:"storage-new-folder",AutomationProperties.name:Some("New folder".into()),header:expander_heading("New folder","files"),is_expanded:false,
             horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             is_visible:context.can_list&&(storage.view.is_empty()||storage.view=="folder")&&context.provider.is_some_and(|p|p.capabilities.create_folder),is_enabled:context.available,
             StackPanel{spacing:10.0,margin:(0.0,12.0),
@@ -555,7 +555,7 @@ fn locations(state: &UiSnapshot, inputs: FileInputs, split: bool) -> Element {
         StackPanel{spacing:design::SECTION_GAP,
             {location(&context,inputs)}
             {transfer(&context)}
-            Expander{name:"storage-document-actions",header:"Save current document",is_expanded:false,
+            Expander{name:"storage-document-actions",AutomationProperties.name:Some("Save current document".into()),header:expander_heading("Save current document","save"),is_expanded:false,
                 horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 {document(&context,inputs)}
             }

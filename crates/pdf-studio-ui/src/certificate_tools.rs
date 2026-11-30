@@ -97,7 +97,7 @@ fn signer_report(signer: &Value, index: usize) -> Element {
         {caption(format!("Certificate validity · {} to {} UTC",date(certificate["validFromUnix"].as_u64()),date(certificate["validUntilUnix"].as_u64())))}
         {if signer["claimedSigningTimeUnix"].is_number(){caption(format!("Signer-claimed date · {} · this is not an independent timestamp",date(signer["claimedSigningTimeUnix"].as_u64())))}else{Element::Empty}}
         {if timestamps.is_empty(){caption("No independent signature timestamp is present.")}else{stack_panel().spacing(8.0).children(timestamps.iter().map(timestamp_report).collect::<Vec<_>>()).into_element()}}
-        Expander{header:"Certificate details",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{AutomationProperties.name:Some("Certificate details".into()),header:expander_heading("Certificate details","certificate"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:8.0,margin:(0.0,8.0),
                 {detail("Issuer",text(certificate,"issuer"))}
                 {detail("Serial number",text(certificate,"serialNumber"))}
@@ -135,7 +135,7 @@ fn verification(report: &Value, available: bool) -> Element {
         {caption(if signatures.is_empty(){"No active signature dictionaries were found in this PDF.".into()}else{format!("{} signature{} inspected",signatures.len(),if signatures.len()==1{""}else{"s"})})}
         {stack_panel().spacing(10.0).children(signatures.iter().enumerate().map(|(index,signature)| {
             let title=signature["fieldName"].as_str().filter(|s|!s.is_empty()).map(str::to_owned).unwrap_or_else(||format!("Signature {}",index+1));
-            rsx! {Expander{header:title,is_expanded:index+1==signatures.len(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+            rsx! {Expander{name:format!("certificate-signature-report-{index}"),AutomationProperties.name:Some(title.clone()),header:expander_heading(title.clone(),"certificate"),is_expanded:index+1==signatures.len(),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
                 StackPanel{spacing:12.0,margin:(0.0,10.0),
                     {detail("Document coverage",if flag(signature,"coversCurrentDocument"){"Covers the current document revision".into()}else{format!("Earlier revision · {} bytes were added later",signature["laterRevisionBytes"].as_u64().unwrap_or(0))})}
                     {check("PDF byte ranges",&signature["byteRangeIntegrity"])}
@@ -200,7 +200,7 @@ pub fn panel(state: &UiSnapshot) -> Element {
         ],2)}
         {if !text(certificates,"error").is_empty(){caption(text(certificates,"error"))}else{Element::Empty}}
         {if flag(certificates,"busy"){caption(format!("{}…",text(certificates,"operation")))}else{Element::Empty}}
-        Expander{name:"certificate-signing-options",header:"Signing details",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"certificate-signing-options",AutomationProperties.name:Some("Signing details".into()),header:expander_heading("Signing details","sign"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
                 {input(draft,"Display name (optional)","certName")}
                 {input(draft,"Reason (optional)","certReason")}
@@ -208,7 +208,7 @@ pub fn panel(state: &UiSnapshot) -> Element {
                 {caption("A certificate signature protects PDF bytes. A drawn signature appearance can be added in Annotate before signing.")}
             }
         }
-        Expander{name:"certificate-trust",header:format!("Trusted certificates · {}",roots.len()),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"certificate-trust",AutomationProperties.name:Some("Trusted certificates".into()),header:expander_heading(format!("Trusted certificates · {}",roots.len()),"shield"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {caption("Only certificates you add here are trust anchors. Certificates found inside a PDF are used to build a chain and are not automatically trusted.")}
                 {panel_button("cert-trust-import","Add trusted certificate","certificate",available,false,||command("cert-trust-import"))}
@@ -222,7 +222,7 @@ pub fn panel(state: &UiSnapshot) -> Element {
                 }).collect::<Vec<_>>()).into_element()}
             }
         }
-        Expander{name:"certificate-validation-data",header:format!("Validation data · {} OCSP · {} CRL",evidence["ocspResponses"].as_u64().unwrap_or(0),evidence["crls"].as_u64().unwrap_or(0)),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"certificate-validation-data",AutomationProperties.name:Some("Validation data".into()),header:expander_heading(format!("Validation data · {} OCSP · {} CRL",evidence["ocspResponses"].as_u64().unwrap_or(0),evidence["crls"].as_u64().unwrap_or(0)),"certificate"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),
                 {caption("Import issuer certificates and signed OCSP/CRL evidence. Evidence is checked against the signature, issuer and current verification time before it can be embedded.")}
                 {action_grid([
@@ -234,7 +234,7 @@ pub fn panel(state: &UiSnapshot) -> Element {
                 {caption("An embedded validation store is reported separately from signature trust and archival conformance.")}
             }
         }
-        Expander{name:"certificate-services",header:"Timestamp & revocation services",horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
+        Expander{name:"certificate-services",AutomationProperties.name:Some("Timestamp & revocation services".into()),header:expander_heading("Timestamp & revocation services","certificate"),horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,
             StackPanel{spacing:10.0,margin:(0.0,10.0),is_enabled:available,
                 {input(draft,"Timestamp authority URL (optional)","tsaUrl")}
                 {caption("When set, Sign & save requests a nonce-bound signature timestamp. Add the authority's trusted root first. The service must accept browser CORS requests.")}

@@ -6,6 +6,7 @@
 
 use crate::thumbnail_priority::thumbnail_priority;
 use crate::{dispatch, state::UiSnapshot, widgets::*};
+use ferroui_base::input::KeyboardNavigationMode;
 use ferroui_base::interactivity::RoutedEventHandlerToken;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::media::{Stretch, TextTrimming, TextWrapping};
@@ -18,6 +19,20 @@ use ferroui_controls::{
     VirtualizingStackPanel,
 };
 use ferroui_view::prelude::*;
+
+ferroui_base::ferro_thread_local! {
+    static PAGE_ACTIONS: Cell<Option<Signal<bool>>> = const { Cell::new(None) };
+}
+
+/// Reveal existing page actions for guidance without performing a page edit or
+/// replacing the retained list and its selection/scroll state.
+pub(crate) fn reveal_actions() {
+    if let Some(signal) = PAGE_ACTIONS.with(Cell::get) {
+        if signal.is_alive() {
+            signal.set_if_changed(true);
+        }
+    }
+}
 use serde_json::{json, Value};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -334,6 +349,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
     let synchronizing = use_hook(|| Rc::new(Cell::new(false)));
     let previous_selection = use_hook(|| Rc::new(RefCell::new(None::<Option<String>>)));
     let actions_open = use_signal(|| false);
+    PAGE_ACTIONS.with(|slot| slot.set(Some(actions_open)));
     let show_actions = actions_open.get();
     use_effect_with(show_actions, |_| queue_thumbnail_request());
     let item_template = use_hook(|| {
@@ -393,7 +409,15 @@ fn PagesPane(state: UiSnapshot) -> Element {
         .padding(0.0)
         .border_thickness(0.0)
         .is_visible(!show_actions)
-        .is_enabled(!state.busy)
+        .is_enabled(!state.busy && !show_actions)
+        // Keep the retained list's selected row and scroll position, but do
+        // not let its TabOnce active element intercept navigation to actions
+        // while the list is hidden. Restore the native list behavior on return.
+        .keyboard_navigation_tab_navigation(if show_actions {
+            KeyboardNavigationMode::Continue
+        } else {
+            KeyboardNavigationMode::Once
+        })
         .clip_to_bounds(true)
         .auto_scroll_to_selected_item(false)
         .scroll_viewer_horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
@@ -470,7 +494,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
                     move ||actions_open.update(|open|*open=!*open))}}
         }
         {list}
-        ScrollViewer{name:"page-actions-scroll",Grid.row:1,is_visible:show_actions,
+        ScrollViewer{name:"page-actions-scroll",Grid.row:1,is_visible:show_actions,is_enabled:show_actions,
             horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
             is_scroll_inertia_enabled:true,is_scroll_chaining_enabled:false,
             StackPanel{spacing:12.0,
@@ -482,7 +506,7 @@ fn PagesPane(state: UiSnapshot) -> Element {
                     panel_action("Add pages","import",!state.busy),
                     panel_action("Blank page","add-blank",!state.busy),
                 ])}
-                Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"page-details",header:"Selected page",is_expanded:false,
+                Expander{horizontal_alignment:HorizontalAlignment::Stretch,horizontal_content_alignment:HorizontalAlignment::Stretch,name:"page-details",AutomationProperties.name:Some("Selected page".into()),header:expander_heading("Selected page","pages"),is_expanded:false,
                     StackPanel{spacing:8.0,margin:(0.0,8.0),{page_name(&state)}}
                 }
                 {caption("Checkboxes select pages for export and batch adjustments. Page actions affect the current page.")}
