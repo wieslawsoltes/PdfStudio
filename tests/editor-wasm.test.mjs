@@ -371,7 +371,7 @@ if (binary) {
     }
   });
 
-  test('actual worker exposes native editing and assembly and releases bounded sessions', async () => {
+  test('actual worker exposes native editing and assembly and releases bounded sessions', async (t) => {
     const source = (await readFile(new URL('../web/processing-worker.js', import.meta.url), 'utf8'))
       .replaceAll("'./engine/pdf_studio_wasm.js'", JSON.stringify(pathToFileURL(engineScript).href))
       .replace(
@@ -424,6 +424,97 @@ if (binary) {
       assert.equal(selectedFace.message.result.faces.length, 1);
       assert.equal(selectedFace.message.result.faces[0].name, faces.message.result.faces[1].name);
       const bytes = await fixture();
+      await t.test('all named preflight profiles use their distinct native checks', async () => {
+        const expected = {
+          general: [],
+          print: ['document.no_output_intent', 'document.no_xmp', 'page.no_trim'],
+          archive: [
+            'document.no_output_intent',
+            'document.no_xmp',
+            'accessibility.no_tags',
+            'accessibility.no_language',
+          ],
+          accessibility: ['accessibility.no_tags', 'accessibility.no_language'],
+        };
+        const profileCodes = new Set(Object.values(expected).flat());
+        for (const [profile, expectedCodes] of Object.entries(expected)) {
+          const response = await call({ operation: 'pdf-preflight', bytes, profile });
+          assert.equal(response.message.error, undefined, response.message.error);
+          const report = response.message.result;
+          assert.equal(report.profile, profile);
+          assert.equal(report.pages_checked, 1);
+          assert.ok(report.objects_checked > 0);
+          assert.equal(report.certification, false);
+          assert.ok(report.findings.some((finding) => finding.code === 'font.not_embedded'));
+          assert.deepEqual(
+            report.findings
+              .map((finding) => finding.code)
+              .filter((code) => profileCodes.has(code))
+              .sort(),
+            [...expectedCodes].sort(),
+            `${profile} must run its own checks`,
+          );
+        }
+        const defaultProfile = await call({ operation: 'pdf-preflight', bytes });
+        assert.equal(defaultProfile.message.error, undefined, defaultProfile.message.error);
+        assert.equal(defaultProfile.message.result.profile, 'general');
+        for (const profile of ['', 'unknown', '"general"']) {
+          const rejected = await call({ operation: 'pdf-preflight', bytes, profile });
+          assert.match(rejected.message.error, /preflight profile.*unknown variant/i);
+          assert.equal(rejected.message.result, undefined);
+        }
+      });
+      await t.test(
+        'FDF and XFDF names roundtrip values through the native worker bridge',
+        async () => {
+          const revised = await call({
+            operation: 'pdf-edit',
+            bytes,
+            page: 0,
+            font,
+            commands: [
+              {
+                type: 'set_field_value',
+                name: 'customer',
+                value: { kind: 'text', value: 'Worker data résumé' },
+              },
+              {
+                type: 'set_field_value',
+                name: 'accepted',
+                value: { kind: 'checked', value: true },
+              },
+            ],
+          });
+          assert.equal(revised.message.error, undefined, revised.message.error);
+          for (const format of ['fdf', 'xfdf']) {
+            const exported = await call({
+              operation: 'pdf-form-data',
+              bytes: revised.message.result.bytes,
+              format,
+              fields: [],
+            });
+            assert.equal(exported.message.error, undefined, exported.message.error);
+            assert.equal(exported.transfer[0], exported.message.result.bytes.buffer);
+            const imported = await call({
+              operation: 'pdf-edit',
+              bytes,
+              page: 0,
+              font,
+              commands: [],
+              formDataFormat: format,
+              formDataBytes: exported.message.result.bytes,
+            });
+            assert.equal(imported.message.error, undefined, imported.message.error);
+            assert.equal(imported.transfer[0], imported.message.result.bytes.buffer);
+            const pdf = await PDFDocument.load(imported.message.result.bytes);
+            assert.equal(pdf.getForm().getTextField('customer').getText(), 'Worker data résumé');
+            assert.equal(pdf.getForm().getCheckBox('accepted').isChecked(), true);
+          }
+          const rejected = await call({ operation: 'pdf-form-data', bytes, format: 'csv' });
+          assert.match(rejected.message.error, /form data format.*unknown variant/i);
+          assert.equal(rejected.message.result, undefined);
+        },
+      );
       const inspected = await call({ operation: 'pdf-inspect', bytes, page: 0 });
       assert.equal(inspected.message.result.info.fields.length, 2);
       const edited = await call({

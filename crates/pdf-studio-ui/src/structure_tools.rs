@@ -99,6 +99,12 @@ fn choose(
     selected: &str,
     enabled: bool,
 ) -> Element {
+    // Mount the selector once the asynchronously inspected choices exist. A
+    // selector mounted against an empty collection can retain its coerced -1
+    // selection when the first document presentation arrives.
+    if values.is_empty() {
+        return Element::Empty;
+    }
     let index = values
         .iter()
         .position(|(id, _)| id == selected)
@@ -230,6 +236,9 @@ fn Inventory(
     selected: String,
     height: f64,
 ) -> Element {
+    // Keep virtualization bounded for large documents without reserving blank
+    // rows in the inspector for a small layer, tag or finding inventory.
+    let height = height.min(rows.len().max(1) as f64 * 68.0);
     let cache = use_hook(|| Rc::new(RefCell::new(None::<RowSource>)));
     let source = {
         let mut cache = cache.borrow_mut();

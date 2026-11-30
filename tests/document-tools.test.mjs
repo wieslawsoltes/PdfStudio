@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DocumentToolsWorkspace, pageRange } from '../web/lib/document-tools.js';
+import {
+  DocumentToolsWorkspace,
+  dispatchDocumentTools,
+  pageRange,
+} from '../web/lib/document-tools.js';
 import { newDocument, newPage } from '../web/lib/model.js';
 
 function fixture() {
@@ -244,6 +248,100 @@ test('failed protection export clears transient passwords and signals native pas
     throw new Error('No passwords');
   };
   await assert.rejects(tools.exportProtected(), /No passwords/);
+});
+
+test('protected export binds permission settings and passwords before asynchronous PDF assembly', async () => {
+  const { tools, studio } = fixture();
+  const wait = deferred();
+  tools.secret('open', 'reviewed-open');
+  tools.secret('owner', 'reviewed-owner');
+  studio.createPdf = () => wait.promise;
+  studio.processor.request = async (operation, data) => {
+    assert.equal(operation, 'pdf-protect');
+    assert.equal(data.userPassword, 'reviewed-open');
+    assert.equal(data.ownerPassword, 'reviewed-owner');
+    assert.equal(data.protection.print, true);
+    assert.equal(data.protection.copy, true);
+    throw new Error('Captured reviewed export');
+  };
+  const pending = tools.exportProtected();
+  tools.option('print', false);
+  tools.option('copy', false);
+  tools.secret('open', 'later-open');
+  tools.secret('owner', 'later-owner');
+  wait.resolve({ blob: new Blob(['assembled PDF']), name: 'reviewed.pdf' });
+  await assert.rejects(pending, /Captured reviewed export/);
+  assert.equal(tools.secretEpoch, 1);
+  assert.ok(!JSON.stringify(tools.snapshot()).includes('reviewed-open'));
+});
+
+test('attachment actions reject stale inspection IDs before reading or editing another PDF', async () => {
+  for (const change of ['source', 'project']) {
+    const { tools, studio, data, requests } = fixture();
+    const id = '12:0';
+    data.production.attachments = [{ id, name: 'original.txt' }];
+    await tools.refresh();
+    requests.length = 0;
+    studio.documentTools = tools;
+    studio.run = (_label, action) => action();
+    studio.pdfEditing.apply = () => assert.fail('A stale attachment must not edit another PDF');
+    if (change === 'source') studio.page.pdfSourceId = 'uninspected-pdf';
+    else studio.document = { ...studio.document, id: 'another-project' };
+    for (const command of [
+      { type: 'doc-attachment-download', id },
+      { type: 'doc-attachment-remove', id },
+      { type: 'doc-attachment-rename', id, name: 'changed.txt' },
+    ])
+      await assert.rejects(
+        dispatchDocumentTools(studio, command, {}),
+        /Inspect the current PDF again/,
+      );
+    assert.equal(requests.length, 0);
+    assert.equal(data.production.attachments[0].name, 'original.txt');
+  }
+});
+
+test('successful attachment rename or removal closes obsolete selections while failed edits retain them', async () => {
+  for (const type of ['doc-attachment-rename', 'doc-attachment-remove']) {
+    const { tools, studio, data } = fixture();
+    const id = 'direct:original-spec';
+    data.production.attachments = [{ id, name: 'original.txt', description: 'Retain description' }];
+    await tools.refresh();
+    studio.documentTools = tools;
+    studio.run = (_label, action) => action();
+    tools.draft.attachmentId = id;
+    tools.draft.attachmentName = 'renamed.txt';
+    const action = { type, id, name: 'renamed.txt' };
+    studio.pdfEditing.apply = async () => {
+      throw new Error('Rejected attachment transaction');
+    };
+    await assert.rejects(
+      dispatchDocumentTools(studio, action, {}),
+      /Rejected attachment transaction/,
+    );
+    assert.equal(tools.draft.attachmentId, id);
+    assert.equal(tools.draft.attachmentName, 'renamed.txt');
+    studio.pdfEditing.apply = async (commands) => {
+      assert.deepEqual(commands, [
+        {
+          type: 'production',
+          command:
+            type === 'doc-attachment-rename'
+              ? { type: 'rename_attachment', id, name: 'renamed.txt', description: null }
+              : { type: 'remove_attachment', id },
+        },
+      ]);
+      data.production.attachments =
+        type === 'doc-attachment-rename'
+          ? [{ id: '14:0', name: 'renamed.txt', description: 'Retain description' }]
+          : [];
+      return { outcomes: [] };
+    };
+    await dispatchDocumentTools(studio, action, {});
+    assert.equal(tools.draft.attachmentId, '');
+    assert.equal(tools.draft.attachmentName, '');
+    assert.equal(tools.snapshot().loaded, true);
+  }
 });
 
 test('unlock failure retains the pending file but clears its password for the next attempt', async () => {

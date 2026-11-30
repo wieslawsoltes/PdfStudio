@@ -593,10 +593,29 @@ export class DocumentToolsWorkspace {
       },
     });
   }
-  async downloadAttachment(id) {
+  attachmentEntry(id, context = this.current()) {
+    if (this.context?.document !== context.document || this.context?.sourceId !== context.sourceId)
+      throw new Error('Inspect the current PDF again before using its attachments.');
     const entry = this.data?.production?.attachments?.find((a) => a.id === id);
     if (!entry) throw new Error('Attachment is no longer available.');
-    const result = await this.request('pdf-attachment', { attachmentId: id });
+    return entry;
+  }
+  async attachmentCommand(command, label) {
+    this.attachmentEntry(command.id);
+    const result = await this.production(command, label);
+    // A direct Filespec acquires an indirect ID when renamed; a removed file
+    // has no usable ID. End the completed edit instead of retaining either ID.
+    if (this.draft.attachmentId === command.id) {
+      this.draft.attachmentId = '';
+      this.draft.attachmentName = '';
+      this.studio.publish();
+    }
+    return result;
+  }
+  async downloadAttachment(id) {
+    const context = this.current(),
+      entry = this.attachmentEntry(id, context);
+    const result = await this.request('pdf-attachment', { attachmentId: id }, context);
     download(
       new Blob([result.bytes], { type: entry.mime_type || 'application/octet-stream' }),
       entry.name.replace(/[\\/]/g, '_'),
@@ -746,25 +765,28 @@ export class DocumentToolsWorkspace {
   }
   async exportProtected() {
     const context = this.studio.document,
-      d = this.draft;
+      d = this.draft,
+      userPassword = this.#secrets.get('open') || '',
+      ownerPassword = this.#secrets.get('owner') || '',
+      protection = {
+        print: !!d.print,
+        high_quality_print: !!d.highQualityPrint,
+        copy: !!d.copy,
+        modify: !!d.modify,
+        annotate: !!d.annotate,
+        fill_forms: !!d.fillForms,
+        assemble: !!d.assemble,
+        encrypt_metadata: !!d.encryptMetadata,
+      };
     try {
       const { blob, name } = await this.studio.createPdf();
       if (this.studio.document !== context)
         throw new Error('The project changed before protection was applied.');
       const result = await this.studio.processor.request('pdf-protect', {
         bytes: new Uint8Array(await blob.arrayBuffer()),
-        userPassword: this.#secrets.get('open') || '',
-        ownerPassword: this.#secrets.get('owner') || '',
-        protection: {
-          print: !!d.print,
-          high_quality_print: !!d.highQualityPrint,
-          copy: !!d.copy,
-          modify: !!d.modify,
-          annotate: !!d.annotate,
-          fill_forms: !!d.fillForms,
-          assemble: !!d.assemble,
-          encrypt_metadata: !!d.encryptMetadata,
-        },
+        userPassword,
+        ownerPassword,
+        protection,
       });
       if (this.studio.document !== context)
         throw new Error('The project changed while preparing protected output.');
@@ -1042,11 +1064,11 @@ export function dispatchDocumentTools(studio, command, pickers) {
       return run('Preparing attachment…', () => w.downloadAttachment(command.id));
     case 'doc-attachment-remove':
       return run('Removing attachment…', () =>
-        w.production({ type: 'remove_attachment', id: command.id }, 'Remove attachment'),
+        w.attachmentCommand({ type: 'remove_attachment', id: command.id }, 'Remove attachment'),
       );
     case 'doc-attachment-rename':
       return run('Renaming attachment…', () =>
-        w.production(
+        w.attachmentCommand(
           {
             type: 'rename_attachment',
             id: command.id,

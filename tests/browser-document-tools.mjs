@@ -4,7 +4,7 @@
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { documentToolsFixture } from './fixtures/document-tools-fixture.mjs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { open, sleep, assert } from '../FerroUI/scripts/browser/harness.mjs';
 const stateExpression = 'JSON.parse(globalThis.pdfStudio.studioState())';
@@ -209,29 +209,8 @@ async function capture(name) {
   });
 }
 try {
-  const pdf = await PDFDocument.create();
-  const font = await pdf.embedFont(StandardFonts.Helvetica);
-  const first = pdf.addPage([420, 600]);
-  first.drawText('Original invoice', { x: 30, y: 550, size: 18, font });
-  for (const [text, x, y] of [
-    ['Item', 30, 490],
-    ['Amount', 230, 490],
-    ['Service', 30, 465],
-    ['120', 230, 465],
-  ])
-    first.drawText(text, { x, y, size: 12, font });
-  for (const [name, value, y] of [
-    ['price', '12', 380],
-    ['quantity', '3', 330],
-    ['total', '0', 280],
-  ]) {
-    const field = pdf.getForm().createTextField(name);
-    field.setText(value);
-    field.addToPage(first, { x: 30, y, width: 180, height: 25 });
-  }
-  pdf.addPage([420, 600]).drawText('Second source page', { x: 30, y: 550, size: 18, font });
   const source = join(temporary, 'Document-tools.pdf');
-  await writeFile(source, await pdf.save());
+  await writeFile(source, await documentToolsFixture());
   const attachment = join(temporary, 'evidence.txt');
   await writeFile(attachment, 'Retained attachment evidence');
   page = await open(process.argv[2] || 'dist', { width: 1280, height: 900, navigate: false });

@@ -238,7 +238,8 @@ self.onmessage = async ({ data }) => {
         let toolResult;
         if (operation === 'pdf-tools') toolResult = JSON.parse(editor.documentTools());
         else if (operation === 'pdf-preflight')
-          toolResult = JSON.parse(editor.preflight(asJson(data.profile || 'general')));
+          // Profile names are scalar enum values, not pre-encoded JSON payloads.
+          toolResult = JSON.parse(editor.preflight(JSON.stringify(data.profile ?? 'general')));
         else if (operation === 'pdf-search')
           toolResult = JSON.parse(editor.findText(asJson(data.query)));
         else if (operation === 'pdf-compare')
@@ -279,7 +280,7 @@ self.onmessage = async ({ data }) => {
           toolResult = { bytes: editor.xfaPacket(data.packetIndex) };
         else if (operation === 'pdf-form-data')
           toolResult = {
-            bytes: editor.exportFormData(asJson(data.format), asJson(data.fields || [])),
+            bytes: editor.exportFormData(JSON.stringify(data.format), asJson(data.fields || [])),
           };
         if (toolResult !== undefined) {
           self.postMessage(
@@ -316,7 +317,7 @@ self.onmessage = async ({ data }) => {
           outcomes.push(
             ...JSON.parse(
               editor.importFormData(
-                asJson(data.formDataFormat),
+                JSON.stringify(data.formDataFormat),
                 new Uint8Array(data.formDataBytes),
                 !!data.formDataIgnoreUnknown,
               ),
