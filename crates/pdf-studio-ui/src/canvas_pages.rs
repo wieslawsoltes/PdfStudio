@@ -275,7 +275,9 @@ impl DocumentCanvas {
             });
             let selected = self.selected_index.get();
             for index in visible.into_iter().take(PAGE_CACHE_LIMIT) {
-                if Some(index) == selected && self.image.borrow().is_some() {
+                // The active preview has its own demand and delivery path,
+                // including while its previous bitmap is invalidated.
+                if Some(index) == selected {
                     continue;
                 }
                 let rect = layout.pages[index];
@@ -284,8 +286,19 @@ impl DocumentCanvas {
                 wanted.push((index, max_side as u32));
             }
         }
+        // Publish logical draw size; the host owns device-pixel scaling,
+        // oversampling, quantization and the final raster memory limit.
+        let active = if self.is_effectively_visible() {
+            self.selected_index.get().and_then(|index| {
+                self.image_rect()
+                    .map(|rect| (index, rect.width.max(rect.height).ceil() as u32))
+            })
+        } else {
+            None
+        };
         let key = PreviewKey {
             revision: self.preview_revision.get(),
+            active,
             pages: wanted,
         };
         if self.preview_request.borrow().as_ref() == Some(&key) {
@@ -297,9 +310,14 @@ impl DocumentCanvas {
             .iter()
             .map(|&(index, max_side)| json!({"id":pages[index].id,"maxSide":max_side}))
             .collect();
+        let active = key
+            .active
+            .map(|(index, css_max_side)| json!({"id":pages[index].id,"cssMaxSide":css_max_side}));
         let cached: Vec<_> = self.page_images.borrow().keys().cloned().collect();
-        let request =
-            json!({"type":"view-pages","revision":key.revision,"pages":wanted,"cached":cached});
+        let request = json!({
+            "type":"view-pages","revision":key.revision,
+            "active":active,"pages":wanted,"cached":cached,
+        });
         *self.preview_request.borrow_mut() = Some(key);
         self.preview_requests
             .set(self.preview_requests.get().wrapping_add(1));
@@ -311,6 +329,12 @@ impl DocumentCanvas {
         let pan = self.pan.get();
         let metrics = self.scroll_metrics.get();
         let cached = self.page_images.borrow();
+        let active_size = self.image.borrow().as_ref().map(|image| image.pixel_size());
+        let active_css_max_side = self
+            .preview_request
+            .borrow()
+            .as_ref()
+            .and_then(|request| request.active.map(|(_, side)| side));
         let mut result = json!({
             "mode":format!("{:?}",self.page_mode.get()).to_lowercase(),
             "backend":"ferroui-logical-scroll",
@@ -328,6 +352,9 @@ impl DocumentCanvas {
             "gestureActive":self.native_gesture_active.get(),"inertiaActive":self.native_inertia_active.get(),
             "gesturesEnded":self.native_gestures_ended.get(),
             "selectedIndex":self.selected_index.get(),
+            "activePreviewCssMaxSide":active_css_max_side,
+            "activeImageWidth":active_size.as_ref().map(|size| size.width),
+            "activeImageHeight":active_size.as_ref().map(|size| size.height),
         });
         drop(cached);
         if self.page_mode.get() == PageLayoutMode::Single {

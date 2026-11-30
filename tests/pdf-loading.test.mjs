@@ -146,6 +146,16 @@ test('preview requests deduplicate rendering and return independently transferab
   assert.equal(pdfRenderStatistics(assets).opens, 1, 'exports share the source document too');
 });
 
+test('small physical PDF pages can meet bounded high-zoom preview demand without changing export DPI', async () => {
+  const assets = store();
+  const [page] = await importPdf(await fixture(1), assets, () => {}, 100, { lazy: true });
+  const preview = await renderPdfPagePreview(page, assets, 900);
+  assert.deepEqual([preview.width, preview.height], [600, 900]);
+  assert.deepEqual(pixel(preview, 100, 700), [255, 0, 0, 255]);
+  const exported = await rasterizePdfPage(page, assets, 72);
+  assert.deepEqual([exported.width, exported.height], [120, 180]);
+});
+
 test('preview pixel retention stays bounded while navigating many pages', async () => {
   const assets = store(),
     pages = await importPdf(await fixture(14), assets, () => {}, 100, { lazy: true });

@@ -112,6 +112,32 @@ reopens the saved PDF with both PDF-lib and PDF.js. Timing samples are diagnosti
 the regression assertions concern correctness and avoided work rather than
 machine-specific latency thresholds.
 
+The final local run used Chromium Headless Shell 156.0.8078.108 and the optimized
+FerroUI browser build. These are complete application observations, measured from
+file selection to the first native preview and around the public edit call:
+
+| Pages | Source bytes | First native preview | Three successive edits |
+| ---: | ---: | ---: | --- |
+| 1 | 985 | 575.8 ms | 241.1 / 125.0 / 214.9 ms |
+| 2,000 | 661,049 | 1,348.3 ms | 420.6 / 455.9 / 362.1 ms |
+
+There is no historical full-application browser timing baseline. These lightweight
+vector PDFs measure page-count behavior; the large-byte probe above measures a
+different workload. Three samples show substantial timing variability, so the
+work-count assertions are the stronger regression guarantees.
+
+The active single-page preview contained **620,032 pixels** instead of the previous
+fixed-size **1,738,500 pixels**, a **2.80×** reduction in pixel work. The selected
+facing-page preview used **202,240 pixels**, an **8.60×** reduction. The suite
+verified sharpening from 896 to 1,024 pixels after zooming, 1,280 after increasing
+window height, and 1,500 at DPR 2 while the displayed CSS edge remained 923 pixels.
+A real wheel-pan at 200% zoom retained both offsets through a native text edit.
+It also checked actual blue fixture pixels in every fully visible thumbnail,
+and observed exactly one native PDF.js worker across all source revisions.
+
+Raw results, stage timings, bitmap dimensions, pan coordinates, and correctness
+checks: [browser-2026-11-30.json](performance/browser-2026-11-30.json).
+
 After a complete browser build, run the suite with:
 
 ```sh
@@ -166,6 +192,12 @@ nearby virtualization cache. It does not pick rows by random page identity or
 start an all-document sweep. Native edit results already contain text, forms,
 images, fonts, and object inspection, so editing does not issue a second
 `pdf-inspect` request.
+
+The active page requests pixels from its actual displayed bounds. The host
+accounts for device pixel ratio, oversampling, zoom, and the existing 1,500-pixel
+ceiling. Higher-resolution demand replaces a smaller preview without allowing a
+late smaller result to overwrite it. Selected-page geometry remains available
+while replacement pixels are pending, preserving the zoomed viewport and pan.
 
 ### Rendering and project changes
 

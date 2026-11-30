@@ -634,6 +634,60 @@ mod tests {
     }
 
     #[test]
+    fn single_page_preview_resolution_preserves_geometry_and_panned_offset() {
+        // The processed page summary replaces an invalidated bitmap until
+        // its refreshed preview arrives. Rendering that page at a different
+        // pixel density must not move its scroll extent or normalized anchor.
+        for size in [
+            A4,
+            PageSize {
+                width: 1600.0,
+                height: 900.0,
+            },
+        ] {
+            for viewport in [
+                VIEW,
+                PageSize {
+                    width: 320.0,
+                    height: 480.0,
+                },
+            ] {
+                for zoom in [1.0, 2.0, 4.0, 8.0] {
+                    let logical = SinglePageLayout::new(size, viewport, zoom);
+                    let centre = logical.centered_scroll(viewport);
+                    let pan = (centre.0 * 0.7, -centre.1 * 0.6);
+                    let offset = (centre.0 - pan.0, centre.1 - pan.1);
+                    for scale in [0.5, 1.25, 4.0] {
+                        let raster = SinglePageLayout::new(
+                            PageSize {
+                                width: size.width * scale,
+                                height: size.height * scale,
+                            },
+                            viewport,
+                            zoom,
+                        );
+                        for (before, after) in [
+                            (logical.page.width, raster.page.width),
+                            (logical.page.height, raster.page.height),
+                            (logical.extent.width, raster.extent.width),
+                            (logical.extent.height, raster.extent.height),
+                        ] {
+                            assert!((before - after).abs() < 1e-8);
+                        }
+                        let raster_centre = raster.centered_scroll(viewport);
+                        let next_offset = (
+                            (raster_centre.0 - pan.0).clamp(0.0, raster_centre.0 * 2.0),
+                            (raster_centre.1 - pan.1).clamp(0.0, raster_centre.1 * 2.0),
+                        );
+                        assert!((offset.0 - next_offset.0).abs() < 1e-8);
+                        assert!((offset.1 - next_offset.1).abs() < 1e-8);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn drawer_resize_preserves_document_anchor_far_from_selected_page() {
         let sizes = vec![A4; 500];
         let before = PageLayout::new(&sizes, VIEW, PageLayoutMode::Continuous, 1.0, false);

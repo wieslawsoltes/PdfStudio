@@ -259,9 +259,12 @@ policies, including password options, use uncached leases. `pdf-cache-clear` rel
 retained editors, and `pdf-cache-stats` reports counters and retention budgets.
 
 `await pdfStudioHost.pdf.performance()` returns `{render, editor, lastEdit}` diagnostics for the
-current host. Render counters include document opens, rasterizations, metadata pages,
+current host. Render counters include document/worker opens, rasterizations, metadata pages,
 PNG writes, and retained preview bytes; editor counters include parses, cache hits,
-checkpoints, inspection work, and configured limits. Counters describe observed work,
+checkpoints, inspection work, and configured limits. `lastEdit` is initially `null`
+and then contains only the last successful native edit's millisecond stage durations;
+it is separate from the outer operation's busy/idle publication and background thumbnail
+completion. Counters describe observed work,
 not a latency guarantee or total browser/Wasm heap usage. They expose no document text
 or source bytes. See [performance](../../docs/pdf-performance.md) for reproducible probes.
 
@@ -318,6 +321,15 @@ and delivers RGBA through `studioSetPagePreview`. The reference `PagePreviewSche
 late results from old documents and retains bounded resolution metadata, not a second RGBA
 cache. Gallery thumbnails remain the immediate fallback while readable previews load.
 
+The same `view-pages` command may include `active: {id, cssMaxSide}`, or `null` when
+no active page is visible. `cssMaxSide` describes the selected page's displayed long
+edge in CSS pixels, including zoom. The host converts it to a bounded pixel request
+using device pixel ratio, 1.25 oversampling, 128-pixel buckets, and the existing
+1,500-pixel ceiling. The active page is excluded from auxiliary page requests.
+Active requests and late deliveries are checked against the current source revision
+and selected page. DPR changes also refresh active demand when CSS bounds stay equal.
+Raw crop/compare previews and scan processing retain their existing size policy.
+
 An optional `previewBaseRevision` and `previewInvalidatedPages` pair permits selective
 reuse across a native PDF edit. Reuse is valid only when the base equals the native
 current revision exactly; otherwise the whole cache is invalidated. An empty ID array
@@ -370,6 +382,7 @@ expanded docked drawers preserve at least 360 logical pixels for the document.
 | `layoutBuilds`, `renderedPages`, `previewRequests`, `previewDeliveries`, `scrollUpdates` | Geometry-build counter, last rendered page count, emitted request counter, accepted native preview-delivery counter, and native offset-update counter.             |
 | `thumbnailInvalidations`                                                                 | Canvas repaint requests caused by a thumbnail that is currently a visible fallback; offscreen and higher-resolution resident pages are excluded.                   |
 | `gestureActive`, `inertiaActive`, `gesturesEnded`                                        | Observed native scroll gesture/inertia state and completed-gesture counter.                                                                                        |
+| `activePreviewCssMaxSide`, `activeImageWidth`, `activeImageHeight` | Active page's requested CSS edge and the currently delivered bitmap dimensions. |
 
 Counters belong to the retained canvas lifetime; they are not document-history entries or
 performance guarantees. Reading diagnostics does not force layout, preview delivery or scrolling.

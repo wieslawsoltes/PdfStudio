@@ -45,12 +45,32 @@ impl DocumentCanvas {
     }
 
     pub(super) fn single_page_layout(&self) -> Option<SinglePageLayout> {
-        let size = self.image.borrow().as_ref()?.size();
+        // Pixel delivery may lag a source edit or a new preview resolution.
+        // Keep the selected page's geometry while that bitmap is absent so
+        // scroll coercion does not erase the user's pan or zoom anchor. The
+        // bitmap still defines raw crop/compare and camera geometry when set.
+        let size = self
+            .image
+            .borrow()
+            .as_ref()
+            .map(|image| {
+                let size = image.size();
+                PageSize {
+                    width: size.width,
+                    height: size.height,
+                }
+            })
+            .or_else(|| {
+                let index = self.selected_index.get()?;
+                let pages = self.pages.borrow();
+                let page = pages.get(index)?;
+                Some(PageSize {
+                    width: page.width as f64,
+                    height: page.height as f64,
+                })
+            })?;
         Some(SinglePageLayout::new(
-            PageSize {
-                width: size.width,
-                height: size.height,
-            },
+            size,
             self.viewport_size(),
             self.zoom.get(),
         ))

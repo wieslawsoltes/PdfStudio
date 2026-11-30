@@ -118,6 +118,7 @@ struct TouchContact {
 #[derive(Default, PartialEq, Eq)]
 struct PreviewKey {
     revision: u64,
+    active: Option<(usize, u32)>,
     pages: Vec<(usize, u32)>,
 }
 

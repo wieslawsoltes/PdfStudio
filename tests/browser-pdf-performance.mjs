@@ -168,6 +168,121 @@ async function verifyThumbnailPixels(count, path) {
   }
   assert(false, `Native thumbnails lost fixture content: ${JSON.stringify(result)}`);
 }
+async function activeRaster() {
+  const view = await page.evaluate(viewExpression);
+  const dpr = await page.evaluate('devicePixelRatio');
+  const expected = Math.min(
+    1500,
+    Math.max(128, Math.ceil((view.activePreviewCssMaxSide * dpr * 1.25) / 128) * 128),
+  );
+  const actual = Math.max(view.activeImageWidth, view.activeImageHeight);
+  assert(Number.isFinite(expected) && expected > 0, 'Native active preview demand is missing');
+  assert(
+    actual >= expected - 1 && actual <= 1500,
+    `Active preview undersampled display: ${actual} for ${expected}`,
+  );
+  return {
+    cssMaxSide: view.activePreviewCssMaxSide,
+    dpr,
+    width: view.activeImageWidth,
+    height: view.activeImageHeight,
+    expected,
+  };
+}
+async function verifyAdaptivePreview(count, item) {
+  const progress = (item.adaptivePreview = {});
+  await page.evaluate("pdfStudioHost.dispatch({type:'page-layout',value:'single'})");
+  await idle();
+  const normal = await activeRaster();
+  progress.normal = normal;
+  await page.evaluate("pdfStudioHost.dispatch({type:'zoom',value:1.1})");
+  await page.waitFor(`${viewExpression}.activeImageHeight>${normal.height}`, 60000);
+  await idle();
+  const zoomed = await activeRaster();
+  progress.zoomed = zoomed;
+  await page.resize(1280, 1200);
+  await page.waitFor(`${viewExpression}.activeImageHeight>${zoomed.height}`, 60000);
+  await idle();
+  const enlarged = await activeRaster();
+  progress.enlarged = enlarged;
+  // Chromium's CDP-only DPR override changes devicePixelRatio but does not
+  // dispatch media-query/resize events until a viewport resize. A one-pixel
+  // height nudge exercises the real browser events, then restores identical
+  // CSS bounds; this width-fitted page keeps the same logical draw size.
+  await page.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 1201,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await frames();
+  await page.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 1200,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  await page.waitFor(`devicePixelRatio===2&&${viewExpression}.activeImageHeight>=1499`, 60000);
+  await idle();
+  const retina = await activeRaster();
+  progress.retina = retina;
+  assert(
+    Math.abs(retina.cssMaxSide - enlarged.cssMaxSide) <= 1,
+    'DPR verification must preserve the CSS page bounds',
+  );
+  await page.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await page.evaluate("pdfStudioHost.dispatch({type:'zoom',value:2})");
+  await idle();
+  const canvas = await page.evaluate(
+    "JSON.parse(pdfStudio.studioLayout()).find(item=>item.name==='document-canvas')",
+  );
+  await page.wheel(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2, 0, 180);
+  await idle();
+  const before = await page.evaluate(viewExpression);
+  assert(
+    before.scrollY > 0 &&
+      before.extentHeight > before.viewportHeight &&
+      Math.abs(before.scrollY - (before.extentHeight - before.viewportHeight) / 2) > 5,
+    'Native zoom/pan setup failed',
+  );
+  await page.evaluate(`(async()=>{
+    const expected='Performance page 1 revision ${iterations}',text='Performance page 1 revision ${iterations + 1}';
+    const run=__pdfPerformance.runs.find(run=>run.text===expected&&run.editable);
+    if(!run)throw new Error('Missing pan-edit run');
+    const result=await pdfStudioHost.pdf.apply([{type:'replace_text_run',page:0,run:run.index,expected_text:expected,text}]);
+    __pdfPerformance.runs=result.runs;
+  })()`);
+  await idle();
+  const after = await page.evaluate(viewExpression);
+  assert(
+    Math.abs(after.scrollY - before.scrollY) <= 1 && Math.abs(after.scrollX - before.scrollX) <= 1,
+    `Native source edit reset pan: ${before.scrollX},${before.scrollY} -> ${after.scrollX},${after.scrollY}`,
+  );
+  assert((await page.evaluate(stateExpression)).zoom === 2, 'Native source edit reset zoom');
+  await page.evaluate("pdfStudioHost.dispatch({type:'undo'})");
+  await idle();
+  await page.evaluate(`(async()=>{
+    const result=await pdfStudioHost.pdf.inspect();__pdfPerformance.runs=result.runs;
+    if(!result.runs.some(run=>run.text==='Performance page 1 revision ${iterations}'))throw new Error('Pan regression undo lost text');
+  })()`);
+  await page.evaluate(
+    `pdfStudioHost.dispatch({type:'zoom',value:1});pdfStudioHost.dispatch({type:'page-layout',value:${JSON.stringify(count > 1 ? 'facing' : 'single')}})`,
+  );
+  await idle();
+  return {
+    normal,
+    zoomed,
+    enlarged,
+    retina,
+    panBefore: { x: before.scrollX, y: before.scrollY },
+    panAfter: { x: after.scrollX, y: after.scrollY },
+  };
+}
 function checkBudgets(stats, view) {
   assert(stats.render.pngAssets === 0, 'Editing/import persisted an eager page PNG');
   assert(
@@ -205,6 +320,7 @@ try {
       const probe=globalThis.__pdfPerformance={pending:0,deliveries:0,pageDeliveries:{},runs:[]};
       const host=pdfStudioHost,dispatch=host.dispatch;
       host.dispatch=function(command){const data=typeof command==='string'?JSON.parse(command):command;
+        if(data?.type==='view-pages'){probe.activeDemand=data.active;probe.demandRevision=data.revision;}
         if(!['view-pages','view-thumbnails'].includes(data?.type))return dispatch.call(host,command);
         probe.pending++;let result;try{result=dispatch.call(host,command);}catch(error){probe.pending--;throw error;}
         Promise.resolve(result).then(()=>probe.pending--,()=>probe.pending--);return result;};
@@ -285,6 +401,11 @@ try {
         return {iteration:${iteration},elapsedMs,timings};})()`),
       );
       await idle();
+      item.edits.at(-1).preview = await activeRaster();
+      assert(
+        Math.max(item.edits.at(-1).preview.width, item.edits.at(-1).preview.height) < 1500,
+        'A normal viewport unnecessarily requested the full active preview cap',
+      );
     }
     item.afterEdits = await idle();
     assert(
@@ -308,6 +429,7 @@ try {
         'Editing page one rerendered an unchanged visible sibling',
       );
     }
+    item.adaptivePreview = await verifyAdaptivePreview(count, item);
     const beforeMetadata = await idle();
     await page.evaluate(
       "pdfStudioHost.pdf.apply([{type:'set_metadata',metadata:{title:'Measured metadata only'}}]).then(()=>true)",
@@ -367,6 +489,14 @@ try {
   report.error = String(error.stack || error);
   if (page) {
     report.failureState = await page.evaluate(stateExpression).catch(() => null);
+    report.failureView = await page.evaluate(viewExpression).catch(() => null);
+    report.failurePreviewProbe = await page
+      .evaluate(
+        `({dpr:devicePixelRatio,
+      activeDemand:globalThis.__pdfPerformance?.activeDemand,
+      demandRevision:globalThis.__pdfPerformance?.demandRevision})`,
+      )
+      .catch(() => null);
     await page.screenshot('tmp/pdf-browser-performance-failure.png').catch(() => {});
   }
 } finally {

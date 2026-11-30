@@ -50,6 +50,7 @@ import {
 } from './scan-workflow.js';
 import { exportXfdf, importXfdf, mergeXfdf } from './xfdf.js';
 import { PagePreviewScheduler } from './page-previews.js';
+import { ActivePreviewScheduler, activePreviewResolution } from './active-preview.js';
 import { ProjectLibrary } from './project-library.js';
 import { DocumentToolsWorkspace } from './document-tools.js';
 
@@ -135,6 +136,7 @@ export class StudioController {
     this.renderTimer = 0;
     this.saveTimer = 0;
     this.readyState = false;
+    this.observePixelRatio();
     this.lastEdit = null;
     this.storage = new StorageManager({
       config: storageConfig,
@@ -179,6 +181,7 @@ export class StudioController {
       this.previewTransition = null;
       const state = { document: this.document, revision: this.pagePreviewRevision };
       const invalidated = retainsPreviews ? this.previewInvalidatedPages : null;
+      this.activePreviews?.advance(transition?.before, this.document, invalidated);
       this.pagePreviews?.advance(state, invalidated);
       this.thumbnailPreviews?.advance(state, invalidated);
     }
@@ -440,28 +443,89 @@ export class StudioController {
       ),
     );
   }
-  async renderPreview() {
+  activePreviewScope() {
+    const page = this.page;
+    if (!page || this.cameraOpen) return null;
+    return {
+      document: this.document,
+      page,
+      mode: this.tool === 'crop' ? 'crop' : this.compare ? 'compare' : 'processed',
+      epoch: this.previewEpoch,
+    };
+  }
+  adaptivePdfPreview() {
+    return (
+      !!this.page?.pdfLazyRaster && !isEdited(this.page) && this.tool !== 'crop' && !this.compare
+    );
+  }
+  activePreviewSize(cssMaxSide) {
+    if (!this.adaptivePdfPreview()) return 1500;
+    if (!Number.isFinite(cssMaxSide) || cssMaxSide <= 0) {
+      try {
+        const bounds = JSON.parse(this.runtime.studioImageBounds?.() || 'null');
+        if (bounds?.width > 0 && bounds?.height > 0)
+          cssMaxSide = Math.max(bounds.width, bounds.height);
+      } catch {
+        // Older embedding hosts have no geometry contract; retain their bound.
+      }
+    }
+    return activePreviewResolution(cssMaxSide, globalThis.devicePixelRatio);
+  }
+  observePixelRatio() {
+    if (!globalThis.matchMedia) return;
+    const query = globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+    this.pixelRatioQuery = query;
+    query.addEventListener(
+      'change',
+      () => {
+        this.observePixelRatio();
+        // CSS geometry need not change when moving a window between displays.
+        // Reuse the last explicit native demand with the new physical scale.
+        const demand = this.activePreviewDemand;
+        if (
+          this.pagePreviewDocument === this.document &&
+          demand?.revision === this.pagePreviewRevision &&
+          demand.id === this.page?.id
+        )
+          void this.renderPreview(demand.cssMaxSide).catch((error) => this.fail(error));
+      },
+      { once: true },
+    );
+  }
+  async renderPreview(cssMaxSide) {
     if (this.cameraOpen) return;
-    const epoch = ++this.previewEpoch;
     const page = this.page;
     if (!page) {
+      this.activePreviews?.invalidate();
+      this.activePreviewDemand = null;
       this.runtime.studioClearPreview();
       return;
     }
-    const raw = this.compare || this.tool === 'crop';
-    let image =
-      this.tool === 'crop'
-        ? await this.cropSource(page, 1500)
-        : this.compare
-          ? await this.sourceImage(page, 1500)
-          : await this.processed(page, 1500);
-    if (epoch !== this.previewEpoch || this.cameraOpen) return;
-    if (!raw) image = paintAnnotations(image, page.annotations);
-    this.setPreview(image);
-    if (!raw) {
-      const small = thumbnail(image);
-      this.runtime.studioSetThumbnail(page.id, pixelBytes(small.pixels), small.width, small.height);
-    }
+    this.activePreviews ||= new ActivePreviewScheduler({
+      state: () => this.activePreviewScope(),
+      render: async ({ page, mode }, maxSide, options) => {
+        const image =
+          mode === 'crop'
+            ? await this.cropSource(page, maxSide)
+            : mode === 'compare'
+              ? await this.sourceImage(page, maxSide, options)
+              : await this.processed(page, maxSide, options);
+        return mode === 'processed' ? paintAnnotations(image, page.annotations) : image;
+      },
+      deliver: ({ page, mode }, image) => {
+        this.setPreview(image);
+        if (mode === 'processed') {
+          const small = thumbnail(image);
+          this.runtime.studioSetThumbnail(
+            page.id,
+            pixelBytes(small.pixels),
+            small.width,
+            small.height,
+          );
+        }
+      },
+    });
+    return this.activePreviews.request(this.activePreviewSize(cssMaxSide));
   }
   requestThumbnails(command) {
     if (this.pagePreviewDocument !== this.document || command.revision !== this.pagePreviewRevision)
@@ -472,7 +536,20 @@ export class StudioController {
   requestPagePreviews(command) {
     if (this.pagePreviewDocument !== this.document || command.revision !== this.pagePreviewRevision)
       return;
-    return this.pagePreviews?.request(command);
+    let active;
+    if (command.active?.id === this.page?.id && this.adaptivePdfPreview()) {
+      const cssMaxSide = Number(command.active.cssMaxSide);
+      if (Number.isFinite(cssMaxSide) && cssMaxSide > 0) {
+        this.activePreviewDemand = {
+          revision: command.revision,
+          id: command.active.id,
+          cssMaxSide,
+        };
+        active = this.renderPreview(cssMaxSide);
+      }
+    }
+    const pages = this.pagePreviews?.request(command);
+    return active ? Promise.all([active, pages]) : pages;
   }
   async refreshThumbnails() {
     // The native virtual list reports mounted rows. Never sweep an entire

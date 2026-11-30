@@ -212,10 +212,14 @@ function sourceSize(natural, dpi = 200, maxSide = 0) {
     scale,
   ];
 }
-async function renderSourcePage(source, dpi, { maxSide = 0, signal, state } = {}) {
+async function renderSourcePage(source, dpi, { maxSide = 0, signal, state, preview = false } = {}) {
   checkAbort(signal);
   const natural = source.getViewport({ scale: 1 });
-  const [width, height, scale] = sourceSize(natural, dpi, maxSide);
+  // A vector preview follows its bounded physical-pixel demand, including
+  // tiny physical pages at high zoom. Export continues to honor its DPI.
+  const samplingDpi =
+    preview && maxSide > 0 ? (maxSide * 72) / Math.max(natural.width, natural.height) : dpi;
+  const [width, height, scale] = sourceSize(natural, samplingDpi, maxSide);
   const viewport = source.getViewport({ scale }),
     canvas = makeCanvas(width, height);
   let task;
@@ -714,7 +718,12 @@ export async function renderPdfPagePreview(page, assets, maxSide = 0, { signal }
     checkAbort(signal);
     if (!Number.isInteger(page.pdfPage) || page.pdfPage < 0 || page.pdfPage >= pdf.numPages)
       throw new Error('The original PDF page is missing.');
-    return renderSourcePage(await pdf.getPage(page.pdfPage + 1), 200, { maxSide, signal, state });
+    return renderSourcePage(await pdf.getPage(page.pdfPage + 1), 200, {
+      maxSide,
+      signal,
+      state,
+      preview: true,
+    });
   });
   state.imageJobs.set(key, { promise: job, signal, resolution: required });
   try {

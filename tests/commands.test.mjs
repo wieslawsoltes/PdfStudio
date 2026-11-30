@@ -450,6 +450,101 @@ test('obsolete previews and thumbnails cannot overwrite newer page state', async
   assert.equal(events.thumbnail, 0);
 });
 
+test('native active demands sharpen PDF previews while retaining metadata-only pixels', async () => {
+  const { studio, events, dispatch } = editor();
+  studio.page.pdfLazyRaster = true;
+  studio.page.pdfSourceId = studio.page.sourceId;
+  studio.pagePreviewDocument = studio.document;
+  studio.pagePreviewRevision = 1;
+  studio.runtime.studioImageBounds = () => JSON.stringify({ width: 525, height: 679 });
+  const resolutions = [];
+  studio.processed = async (_page, maxSide) => {
+    resolutions.push(maxSide);
+    return pixels();
+  };
+  await studio.renderPreview();
+  const command = {
+    type: 'view-pages',
+    revision: 1,
+    active: { id: studio.page.id, cssMaxSide: 500 },
+  };
+  await dispatch(command);
+  assert.deepEqual(resolutions, [896]);
+  await dispatch({ ...command, active: { ...command.active, cssMaxSide: 800 } });
+  assert.deepEqual(resolutions, [896, 1024]);
+  await dispatch({ ...command, active: { id: 'another-page', cssMaxSide: 1200 } });
+  await dispatch({ ...command, revision: 0 });
+  assert.equal(events.preview, 2);
+  studio.change(
+    'PDF metadata',
+    (document) => {
+      document.pdfMetadata = { title: 'New' };
+    },
+    { structural: true, render: false, invalidatedPageIds: [] },
+  );
+  studio.snapshot();
+  await dispatch({ ...command, revision: studio.pagePreviewRevision });
+  assert.equal(events.preview, 2, 'metadata publication must not regenerate the active bitmap');
+});
+
+test('DPR changes sharpen an unchanged CSS viewport through explicit demand without polling', async () => {
+  const { studio } = editor();
+  studio.page.pdfLazyRaster = true;
+  studio.page.pdfSourceId = studio.page.sourceId;
+  studio.pagePreviewDocument = studio.document;
+  studio.pagePreviewRevision = 1;
+  const originalRatio = globalThis.devicePixelRatio,
+    originalMatch = globalThis.matchMedia;
+  const callbacks = [],
+    resolutions = [];
+  globalThis.devicePixelRatio = 1;
+  globalThis.matchMedia = () => ({
+    addEventListener: (_name, callback) => callbacks.push(callback),
+  });
+  studio.processed = async (_page, maxSide) => {
+    resolutions.push(maxSide);
+    return pixels();
+  };
+  try {
+    studio.observePixelRatio();
+    await studio.requestPagePreviews({
+      revision: 1,
+      active: { id: studio.page.id, cssMaxSide: 679 },
+    });
+    globalThis.devicePixelRatio = 2;
+    callbacks[0]();
+    await studio.activePreviews.pending.promise;
+    assert.deepEqual(resolutions, [896, 1500]);
+    assert.equal(callbacks.length, 2, 'the next physical-scale transition remains observed');
+  } finally {
+    globalThis.devicePixelRatio = originalRatio;
+    globalThis.matchMedia = originalMatch;
+  }
+});
+
+test('raw crop, comparison, scan recipes and hosts without geometry keep their existing preview bound', async () => {
+  for (const mode of ['crop', 'compare', 'scan', 'unknown']) {
+    const { studio } = editor();
+    studio.page.pdfLazyRaster = true;
+    studio.page.pdfSourceId = studio.page.sourceId;
+    if (mode !== 'unknown')
+      studio.runtime.studioImageBounds = () => JSON.stringify({ width: 200, height: 300 });
+    if (mode === 'crop') studio.tool = 'crop';
+    if (mode === 'compare') studio.compare = true;
+    if (mode === 'scan') studio.page.adjustments.brightness = 10;
+    const resolutions = [];
+    studio.processed =
+      studio.cropSource =
+      studio.sourceImage =
+        async (_page, maxSide) => {
+          resolutions.push(maxSide);
+          return pixels();
+        };
+    await studio.renderPreview();
+    assert.deepEqual(resolutions, [1500], mode);
+  }
+});
+
 function thumbnailScheduler(studio) {
   studio.pagePreviewRevision = 1;
   studio.pagePreviewDocument = studio.document;
