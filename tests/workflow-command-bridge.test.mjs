@@ -153,6 +153,7 @@ test('a picker returning to another workflow or document cannot mutate replaceme
     f.receipts.map((item) => item.status),
     ['cancelled'],
   );
+  assert.equal(picker.value, '', 'the rejected selection must remain retryable');
 });
 
 test('file processing is rejected when checkpoint persistence fails after the picker opened', async () => {
@@ -170,6 +171,81 @@ test('file processing is rejected when checkpoint persistence fails after the pi
   assert.equal(imports, 0);
   assert.equal(f.receipts.length, 1);
   assert.equal(f.receipts[0].status, 'failed');
+  assert.equal(picker.value, '', 'the handler did not run to reset the input');
+});
+
+test('the same project file can be selected again after its workflow journal fails', async () => {
+  class FilePicker extends Picker {
+    select(files = [{ name: 'document.pdfstudio' }]) {
+      const value = files.map((file) => file.name).join('|');
+      // Native inputs report cancel if the selected files did not change.
+      if (value === this.value) return this.cancel();
+      this.files = files;
+      this.value = value;
+      this.dispatchEvent(new Event('change'));
+    }
+  }
+  const picker = new FilePicker(),
+    journal = deferred(),
+    f = fixture({ picker, ready: journal.promise });
+  const begin = f.observer.beginCommand.bind(f.observer);
+  f.observer.beginCommand = (command) => {
+    const operation = begin(command);
+    if (operation.id > 1) operation.ready = Promise.resolve();
+    return operation;
+  };
+  let opened = 0;
+  f.bridge.listen(picker, () => {
+    opened++;
+    picker.value = '';
+  });
+  const dispatch = f.bridge.wrap(() => picker.click());
+  dispatch({ type: 'import' });
+  picker.select();
+  journal.reject(new Error('Recovery storage failed'));
+  await settle();
+  assert.equal(opened, 0);
+  dispatch({ type: 'import' });
+  picker.select();
+  await settle();
+  assert.equal(opened, 1);
+  assert.deepEqual(
+    f.receipts.map((item) => item.status),
+    ['failed', 'succeeded'],
+  );
+});
+
+test('an earlier failed chooser does not clear a newer selection waiting for its own journal', async () => {
+  const picker = new Picker(),
+    first = deferred(),
+    second = deferred(),
+    f = fixture({ picker, ready: first.promise });
+  const begin = f.observer.beginCommand.bind(f.observer);
+  f.observer.beginCommand = (command) => {
+    const operation = begin(command);
+    if (operation.id > 1) operation.ready = second.promise;
+    return operation;
+  };
+  const imported = [];
+  f.bridge.listen(picker, () => {
+    imported.push(...picker.files.map((file) => file.name));
+    picker.value = '';
+  });
+  const dispatch = f.bridge.wrap(() => picker.click());
+  dispatch({ type: 'import' });
+  picker.select([{ name: 'first.pdf' }]);
+  dispatch({ type: 'import' });
+  picker.select([{ name: 'second.pdf' }]);
+  first.reject(new Error('First journal failed'));
+  await settle();
+  assert.equal(picker.value, 'selected');
+  second.resolve();
+  await settle();
+  assert.deepEqual(imported, ['second.pdf']);
+  assert.deepEqual(
+    f.receipts.map((item) => item.status),
+    ['failed', 'succeeded'],
+  );
 });
 
 test('dismissing a chooser returns one cancellation and never a success', async () => {

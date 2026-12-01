@@ -119,6 +119,8 @@ jobs:
           cp tmp/guidance-*.png dist/screenshots/
           cp tmp/workflows-browser-report.json dist/screenshots/
           cp tmp/workflows-*.png dist/screenshots/
+          cp tmp/project-lifecycle-browser-report.json dist/screenshots/
+          cp tmp/project-lifecycle-*.png dist/screenshots/
           cp tmp/pdf-browser-performance.json dist/screenshots/
           cp tmp/asset-storage-performance.json dist/screenshots/
           cp tmp/pdf-browser-performance-*.png dist/screenshots/
@@ -143,6 +145,8 @@ jobs:
             tmp/guidance-*.png
             tmp/workflows-browser-report.json
             tmp/workflows-*.png
+            tmp/project-lifecycle-browser-report.json
+            tmp/project-lifecycle-*.png
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json
@@ -169,6 +173,8 @@ jobs:
             tmp/guidance-*.png
             tmp/workflows-browser-report.json
             tmp/workflows-*.png
+            tmp/project-lifecycle-browser-report.json
+            tmp/project-lifecycle-*.png
             tmp/document-tools-failure.png
             tmp/document-tools-failure.json
             tmp/pdf-browser-performance.json

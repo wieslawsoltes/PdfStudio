@@ -94,6 +94,12 @@ pub fn Workspace() -> Element {
         intent.destination
     };
     let editor = destination == Destination::Document;
+    // Project, file and settings activities use the same manual workflow
+    // contract as document tools. Keep their return action visible too,
+    // including the empty-project Home state after New/Open project.
+    let show_workflow_companion = destination != Destination::Workflows
+        && workflows::companion_available(&state)
+        && !state.camera_open;
     use_effect_with(
         (
             destination,
@@ -350,7 +356,10 @@ pub fn Workspace() -> Element {
                             });
                             match target.as_str() {
                                 "home" => next.navigate(Destination::Home),
-                                "files" => next.navigate(Destination::Files),
+                                "files" => {
+                                    next.navigate(Destination::Files);
+                                    file_inputs.show_projects.set_if_changed(false);
+                                }
                                 "projects" => {
                                     next.navigate(Destination::Files);
                                     file_inputs.show_projects.set_if_changed(true);
@@ -810,8 +819,8 @@ pub fn Workspace() -> Element {
         dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush"),
         Grid{row_definitions:format!("{},Auto,*,Auto,{},{}",layout.header_height,layout.taskbar_height,layout.status_height),
             Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace,destination)}}
-            Border{Grid.row:1,is_visible:guidance::active()||(editor&&workflows::companion_available(&state)&&!state.camera_open),
-                {if guidance::active(){guidance::guide_top(width,height)}else if editor&&!state.camera_open{workflows::companion(&state,width)}else{Element::Empty}}}
+            Border{Grid.row:1,is_visible:guidance::active()||show_workflow_companion,
+                {if guidance::active(){guidance::guide_top(width,height)}else if show_workflow_companion{workflows::companion(&state,width)}else{Element::Empty}}}
             Border{Grid.row:2,{navigation}}
             Border{Grid.row:3,is_visible:guidance::active(),{guidance::guide_bottom(width)}}
             Border{Grid.row:4,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}

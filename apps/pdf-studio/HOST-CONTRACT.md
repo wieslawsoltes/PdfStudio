@@ -6,6 +6,9 @@ render the application controls. Import `setupHost` and `setupViewport` from the
 `host.js`. Await `setupHost(runtime)` before `runMain`, then install
 `setupViewport(runtime, document.getElementById('out'))` after the native tree exists.
 Await the returned host's `ready()` callback before announcing `pdfstudio:ready`.
+Concurrent `ready()` calls await the same complete initialization. A processing-engine
+startup failure is reported without skipping managed-project restoration or workflow
+initialization. An unexpected rejected initialization can be retried.
 `wwwroot/main.js` is the reference startup sequence. Host changes should be queued to a
 microtask instead of re-entering a control event synchronously. See the
 [adaptive workspace](../../docs/adaptive-workspace.md) for navigation, layout policy,
@@ -671,7 +674,7 @@ location's `.pdfstudio` listing.
 
 | Command             | Additional fields and behavior                                                                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project-new`       | Optional `title` (or `value`); flush current edits, persist a new empty managed project, then activate it.                                                             |
+| `project-new`       | Optional `title` (or `value`); create a managed or temporary empty project using the storage policy below.                                                             |
 | `project-import`    | None; open the file picker directly from the gesture. Selected PDFs/images create a new managed project; portable projects and XFDF retain their own import semantics. |
 | `project-open`      | `id`; flush current edits, validate/open the stored project, then replace editor history.                                                                              |
 | `project-select`    | `id` or null; select a catalog row without opening it.                                                                                                                 |
@@ -688,12 +691,16 @@ location's `.pdfstudio` listing.
 | `project-delete`    | `id`; permanently remove a project already in Trash after the UI's explicit confirmation.                                                                              |
 | `project-persist`   | None; request browser persistence directly from the gesture, subject to availability and busy guards.                                                                  |
 
-`new-document` creates a managed project when local storage is available. `import` continues
+`new-document` and `project-new` share the controller's creation policy. They create a
+managed project when local storage is available, or an undoable temporary project when
+IndexedDB is unavailable. A database-version change still requires reload. `import` continues
 to add pages to the active document; `project-import` is the explicit new-project import.
 `open-project` opens a portable `.pdfstudio` picker; imported archives get fresh project and
 asset identities. `save-project` exports a portable archive and remains separate from
-managed autosaving. Opening PDF/image items through Locations creates a managed project
-when available. XFDF remains an import into the matching current document.
+managed autosaving. Opening PDF/image items through Locations always creates a separate
+document, managed when storage is available and temporary otherwise. XFDF remains an import
+into the matching current document. New-project imports stage content before activation;
+an all-input failure preserves the current document and creates no empty catalog entry.
 
 ```js
 const host = globalThis.pdfStudioHost;
@@ -706,12 +713,15 @@ await host.dispatch({ type: 'project-filter', value: 'favorites' });
 
 Autosave captures immutable snapshots and serializes durable writes. Switching projects
 flushes prior edits; a failed flush preserves the active document. Successful activation
-resets selection, camera/crop state, preview epochs, and document history. Preview failure
+resets selection, camera/crop state, and preview epochs. Managed switches replace history;
+temporary switches retain the previous document through Undo. Preview failure
 is reported as a display error after a valid open rather than misreported as an unsuccessful
 project load. Unchanged saved snapshots are not rewritten; an untouched initial empty
 editor is not added to the library. Background flush requests cannot overwrite the recovery
 pointer during an in-progress project switch. A successful write remains successful if a
-subsequent catalog refresh fails.
+subsequent catalog refresh fails. An unrelated failed write cannot poison the serialization
+barrier, and pending autosaves prevent a later Undo from being mistaken for an already
+durable snapshot. Direct library operations also participate in the host/native busy gate.
 
 The host requests a best-effort flush on `visibilitychange` when hidden. It does not promise
 completion after abrupt process termination. Browser persistence permission and quota are

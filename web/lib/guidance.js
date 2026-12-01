@@ -159,7 +159,9 @@ export function createGuidanceBridge(studio, runtime, pickers = {}, { observer =
       };
     },
     listen(input, handler) {
+      let selectionGeneration = 0;
       input.addEventListener('change', () => {
+        const generation = ++selectionGeneration;
         const operation = pending.get(input);
         pending.delete(input);
         if (!operation) return handler();
@@ -177,7 +179,13 @@ export function createGuidanceBridge(studio, runtime, pickers = {}, { observer =
         }
         // Native run() already presents errors. Avoid an unhandled rejection
         // from the DOM listener while still returning the failure receipt.
-        void complete(operation, handler).catch(() => {});
+        void complete(operation, handler).catch(() => {
+          // Readiness and scope checks can reject before the handler gets to
+          // consume/reset the input. Clear that selection so choosing the same
+          // file again produces change rather than cancel. A later selection
+          // owns the input even if this earlier operation finishes afterward.
+          if (selectionGeneration === generation) input.value = '';
+        });
       });
       input.addEventListener('cancel', () => {
         const operation = pending.get(input);

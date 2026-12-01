@@ -5,7 +5,6 @@ import {
   validQuad,
   rotatePage,
   MAX_PAGES,
-  newDocument,
   isEdited,
 } from './model.js';
 import { ANNOTATION_KINDS, duplicateAnnotation } from './annotations.js';
@@ -64,7 +63,7 @@ export function installCommands(studio, pickers) {
       }
       if (type === 'workflow') return studio.workflows?.handle(command);
       if (
-        (studio.busy || studio.storage?.busy) &&
+        (studio.busy || studio.storage?.busy || studio.projectLibrary?.busy) &&
         !['camera-close', 'crop-cancel', 'storage-cancel'].includes(type)
       )
         return;
@@ -122,22 +121,7 @@ export function installCommands(studio, pickers) {
           studio.publish();
           return;
         case 'new-document':
-          if (studio.projectLibrary?.available)
-            return studio.run('Creating project…', () => studio.projectLibrary.create());
-          invalidate();
-          studio.camera.stop();
-          studio.cameraOpen = false;
-          studio.change('New document', (doc) => Object.assign(doc, newDocument()));
-          studio.selectedId = null;
-          studio.selectedAnnotationId = null;
-          studio.selection.clear();
-          studio.selectionRevision = (studio.selectionRevision || 0) + 1;
-          studio.tool = 'select';
-          studio.draftCrop = null;
-          studio.compare = false;
-          studio.status = 'New document';
-          studio.publish();
-          return;
+          return studio.run('Creating project…', () => studio.createProject());
         case 'import':
           studio.projectImportRequested = false;
           pickers.files.click();

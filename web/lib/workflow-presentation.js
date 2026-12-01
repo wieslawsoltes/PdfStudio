@@ -205,6 +205,18 @@ export function workflowPresentation(workspace) {
   const done = ['completed', 'cancelled'].includes(snapshot.status);
   const activity =
     current && active.definition.steps.find((step) => step.id === current.id)?.operation;
+  const guideId = activity?.input?.guideId;
+  // Saved definitions keep their original fingerprint. Normalize the old
+  // shared Files target only in presentation so restored project workflows and
+  // custom project-tool steps select Projects instead of a remembered tab.
+  const destination =
+    current?.target === 'files' &&
+    (active.template.feature?.id === 'projects' ||
+      (activity?.key === 'editor.command' &&
+        typeof guideId === 'string' &&
+        guideId.startsWith('projects/')))
+      ? 'projects'
+      : current?.target || '';
   const isTool = activity?.key?.startsWith('editor.');
   const batch = workspace.batchView();
   const kind = current?.id;
@@ -410,7 +422,7 @@ export function workflowPresentation(workspace) {
           'Completed document changes and created projects remain available. Open a result or continue working with the manual tools.',
         expectedResult: expectedResult(active, current, activity),
         resultMessage: output,
-        destination: current?.target || '',
+        destination,
         requirements,
         fields,
         actions,

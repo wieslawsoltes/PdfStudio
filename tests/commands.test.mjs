@@ -47,6 +47,8 @@ function editor(count = 1) {
     events = { save: 0, publish: 0, render: 0, preview: 0, thumbnail: 0, errors: [] };
   Object.assign(studio, {
     history: new History(doc),
+    assets: {},
+    processor: { request: async () => true },
     selectedId: doc.pages[0]?.id || null,
     selection: new Set(doc.pages.slice(0, 1).map((p) => p.id)),
     tool: 'select',
@@ -210,11 +212,11 @@ test('completed work replaces an unchanged progress label without overwriting ac
   assert.equal(studio.status, 'Operation cancelled');
 });
 
-test('new document is undoable with original title, identities and source references intact', () => {
+test('new document is undoable with original title, identities and source references intact', async () => {
   const { studio, dispatch } = editor(2);
   dispatch({ type: 'rename-document', value: 'Original project' });
   const original = structuredClone(studio.document);
-  dispatch({ type: 'new-document' });
+  await dispatch({ type: 'new-document' });
   assert.equal(studio.document.pages.length, 0);
   assert.notEqual(studio.document.id, original.id);
   assert.equal(studio.selectedId, null);
@@ -484,7 +486,7 @@ test('invalid project batches and damaged first images leave the open document i
   const project = newDocument();
   project.pages = [newPage('bad', 'Bad image', 100, 100)];
   studio.assets = { unpack: async () => project };
-  studio.processed = async () => {
+  studio.sourceImage = async () => {
     throw new Error('Damaged image');
   };
   await assert.rejects(StudioController.prototype.openProject.call(studio, {}), /Damaged image/);

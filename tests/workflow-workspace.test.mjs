@@ -239,6 +239,31 @@ function fixture({ activity = 'batch.analyze', realLaunch = false } = {}) {
   return { workspace, studio, engine, store, writes, gates, dispatched, work };
 }
 
+test('legacy saved project destinations are normalized without changing checkpoints or definitions', () => {
+  for (const [templateId, guideId, expected] of [
+    ['tool:projects', null, 'projects'],
+    ['custom', 'projects/project-open', 'projects'],
+    ['tool:files', null, 'files'],
+    ['custom', 'files/storage-open', 'files'],
+  ]) {
+    const f = fixture({ activity: 'editor.command' });
+    if (templateId !== 'custom') f.workspace.active.template = resolveWorkflow(templateId);
+    f.workspace.active.definition.steps[0].target = 'files';
+    if (guideId) f.workspace.active.definition.steps[0].operation.input.guideId = guideId;
+    const view = f.engine.view.bind(f.engine);
+    f.engine.view = () => {
+      const snapshot = view();
+      snapshot.steps[0].target = 'files';
+      return snapshot;
+    };
+    const definition = JSON.stringify(f.workspace.active.definition),
+      checkpoint = f.engine.checkpoint();
+    assert.equal(f.workspace.snapshot().active.current.destination, expected, templateId);
+    assert.equal(JSON.stringify(f.workspace.active.definition), definition);
+    assert.equal(f.engine.checkpoint(), checkpoint);
+  }
+});
+
 test('engine mutations serialize behind durable checkpoints without waiting for activity lifetime', async () => {
   const f = fixture(),
     gate = deferred();

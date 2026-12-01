@@ -319,6 +319,18 @@ test('project dispatcher invokes managed operations and rejects unsupported comm
   assert.throws(() => dispatchProject(studio, { type: 'project-unknown' }), /Unsupported/);
 });
 
+test('Home project creation uses the shared controller policy when it is available', async (t) => {
+  const { studio, library } = await fixture(t);
+  const titles = [];
+  studio.createProject = (title) => {
+    titles.push(title);
+    return library.create(title);
+  };
+  await dispatchProject(studio, { type: 'project-new', title: 'Through shared creation' });
+  assert.deepEqual(titles, ['Through shared creation']);
+  assert.equal(studio.document.title, 'Through shared creation');
+});
+
 test('a visibility flush during project creation cannot move recovery back to the previous document', async (t) => {
   const { studio, assets, library } = await fixture(t);
   const previous = await library.create('Previous');
@@ -345,4 +357,84 @@ test('a visibility flush during project creation cannot move recovery back to th
   assert.equal(studio.document.id, created.id);
   assert.equal((await assets.restore()).id, created.id);
   assert.equal((await assets.openProject(previous.id)).title, 'Previous edited');
+});
+
+test('a failed copy does not poison later opening or creation when the current project is saved', async (t) => {
+  const { studio, assets, library } = await fixture(t);
+  const first = await library.create('First saved project');
+  const second = await library.create('Second saved project');
+  const save = assets.save.bind(assets);
+  assets.save = async () => {
+    throw new DOMException('Storage was temporarily unavailable', 'QuotaExceededError');
+  };
+  await assert.rejects(library.saveCopy(), { name: 'QuotaExceededError' });
+  assert.equal(studio.document.id, second.id);
+  assert.equal((await assets.restore()).id, second.id);
+  assets.save = save;
+  await library.open(first.id);
+  assert.equal(studio.document.id, first.id);
+  assert.equal(library.error, null);
+  const third = await library.create('New work after recovery');
+  assert.equal(studio.document.id, third.id);
+  assert.equal((await assets.listProjects()).length, 3);
+});
+
+test('opening another project persists an undo made while an older autosave is pending', async (t) => {
+  const { studio, assets, library } = await fixture(t);
+  const first = await library.create('Before undo');
+  const second = await library.create('Destination');
+  await library.open(first.id);
+  const original = studio.document;
+  const save = assets.save.bind(assets),
+    started = deferred(),
+    release = deferred();
+  let firstWrite = true;
+  assets.save = async (value) => {
+    if (firstWrite) {
+      firstWrite = false;
+      started.resolve();
+      await release.promise;
+    }
+    return save(value);
+  };
+  studio.change('Edit that is undone', (value) => (value.title = 'Undone edit'));
+  const saving = library.save(studio.document);
+  await started.promise;
+  assert.equal(studio.history.undo(), true);
+  assert.equal(studio.document, original);
+  const opening = library.open(second.id);
+  release.resolve();
+  await Promise.all([saving, opening]);
+  assert.equal(studio.document.id, second.id);
+  assert.equal((await assets.readProject(first.id)).title, 'Before undo');
+  assert.equal((await assets.restore()).id, second.id);
+});
+
+test('a database version change withdraws project capabilities and preserves the reload instruction', async (t) => {
+  const { studio, assets, library } = await fixture(t);
+  const saved = await library.create('Saved before upgrade');
+  const upgraded = await new Promise((resolve, reject) => {
+    const request = assets.factory.open(assets.name, 4);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  t.after(() => upgraded.close());
+  assert.equal(assets.db, null);
+  assert.equal(assets.requiresReload, true);
+  assert.equal(library.available, false);
+  assert.equal(library.snapshot().available, false);
+  assert.match(library.snapshot().error, /Reload before continuing/);
+  await assert.rejects(library.create('New project'), /Reload before continuing/);
+  await assert.rejects(library.open(saved.id), /Reload before continuing/);
+  await assert.rejects(library.requestPersistence(), /Reload before continuing/);
+  assert.equal(studio.document.id, saved.id);
+  const snapshot = await new Promise((resolve, reject) => {
+    const request = upgraded
+      .transaction('documents')
+      .objectStore('documents')
+      .get(`project:${saved.id}`);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  assert.equal(snapshot.title, saved.title);
 });

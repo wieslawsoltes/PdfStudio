@@ -141,18 +141,15 @@ export async function setupHost(runtime, { appearance } = {}) {
     const newProject = studio.projectImportRequested;
     studio.projectImportRequested = false;
     files.value = '';
-    if (picked.length)
-      return studio.run('Importing files…', async () => {
-        if (newProject && !picked.some((file) => /\.(pdfstudio|xfdf)$/i.test(file.name))) {
-          const title =
-            picked.length === 1
-              ? picked[0].name.replace(/\.[^.]+$/, '').slice(0, 200)
-              : 'Imported documents';
-          await studio.projectLibrary.create(title || 'Imported document');
-        }
-        await studio.importFiles(picked);
-        if (newProject) await studio.projectLibrary.flush();
-      });
+    if (picked.length) {
+      const title =
+        picked.length === 1
+          ? picked[0].name.replace(/\.[^.]+$/, '').slice(0, 200) || 'Imported document'
+          : 'Imported documents';
+      return studio.run('Importing files…', () =>
+        studio.importFiles(picked, newProject ? { newProject: true, title } : undefined),
+      );
+    }
   });
   files.addEventListener('cancel', () => {
     studio.projectImportRequested = false;

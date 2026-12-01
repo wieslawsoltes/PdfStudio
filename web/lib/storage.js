@@ -89,6 +89,7 @@ export class AssetStore {
     this.memoryLimit = Math.max(0, memoryLimit);
     this.db = null;
     this.error = null;
+    this.requiresReload = false;
     this.unsaved = new Set();
     this.factory = indexedDBImpl;
     this.name = name;
@@ -144,6 +145,7 @@ export class AssetStore {
         let blocked = false;
         request.onblocked = () => {
           blocked = true;
+          this.requiresReload = true;
           reject(
             new Error('Close other Pdf Studio tabs, then reload to upgrade your project library.'),
           );
@@ -160,13 +162,21 @@ export class AssetStore {
       }
       this.db = database;
       this.error = null;
+      this.requiresReload = false;
       database.onversionchange = () => {
         database.close();
         if (this.db === database) this.db = null;
+        this.requiresReload = true;
         this.error = new Error('Browser storage changed in another tab. Reload before continuing.');
       };
     } catch (error) {
-      this.error = error;
+      if (error.name === 'VersionError') {
+        this.requiresReload = true;
+        this.error = new Error(
+          'Project storage belongs to a newer version of Pdf Studio. Reload the updated application before continuing.',
+          { cause: error },
+        );
+      } else this.error = error;
     }
     return this;
   }

@@ -25,10 +25,11 @@ fn available(state: &UiSnapshot) -> bool {
 fn controls(state: &UiSnapshot, inputs: ProjectInputs) -> Element {
     let library = &state.project_library;
     let enabled = available(state);
+    let can_create = !library.busy && !state.busy && !state.camera_open;
     rsx! {StackPanel{name:"projects-controls",spacing:design::ITEM_GAP,
         {section_header("Your projects","Documents are saved automatically in this browser, with editable pages and annotations.")}
         {panel_action_rows([
-            panel_button("project-new","New project","add",enabled,true,||dispatch(json!({"type":"project-new"}))),
+            panel_button("project-new","New project","add",can_create,true,||dispatch(json!({"type":"project-new"}))),
             panel_button("project-import","Import files","open-project",!state.busy&&!state.camera_open,false,||dispatch(json!({"type":"project-import"}))),
         ])}
         {select_field("Show projects","project-filter",&[("recent","Recent"),("all","All projects"),("favorites","Favorites"),("trash","Trash")],&library.view,move |value|{

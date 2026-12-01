@@ -95,6 +95,27 @@ test('workspace catalog identities, operation registry and summaries are stable 
   assert.throws(() => resolveWorkflow('not-a-tool'), /available/i);
 });
 
+test('project workflows target Projects and storage workflows target Locations regardless of the previous Files tab', () => {
+  for (const [featureId, target] of [
+    ['projects', 'projects'],
+    ['files', 'files'],
+  ]) {
+    const workflows = TOOL_WORKFLOWS.filter((template) => template.feature.id === featureId);
+    assert.ok(workflows.length > 0);
+    for (const template of workflows) {
+      assert.ok(
+        template.steps.every((step) => step.target === target),
+        template.id,
+      );
+      const custom = definitionFor(
+        { id: 'custom', title: 'Workspace task' },
+        { steps: [template.id] },
+      );
+      assert.equal(custom.steps[1].target, target, `custom ${template.id}`);
+    }
+  }
+});
+
 test('every workflow has a linear dependency chain and real operation completion gates', () => {
   const operations = new Set(
     RECIPE_OPERATIONS.filter((item) => !item.id.startsWith('tool:')).map((item) => item.id),

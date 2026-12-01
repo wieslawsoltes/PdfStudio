@@ -211,7 +211,7 @@ export class StudioController {
       title: this.document.title,
       projectLibrary: this.projectLibrary?.snapshot(),
       status: this.status,
-      busy: this.busy || !!storage?.busy,
+      busy: this.busy || !!storage?.busy || !!this.projectLibrary?.busy,
       progress: this.progress * 100,
       error: this.error,
       exportNotices:
@@ -302,8 +302,17 @@ export class StudioController {
   setPreview(image) {
     this.runtime.studioSetPreview(pixelBytes(image.pixels), image.width, image.height);
   }
-  async ready() {
-    if (this.readyState) return;
+  ready() {
+    // Publishing the initial native state and finishing startup are different
+    // boundaries. Every caller must await the same initialization operation.
+    if (!this.initialization)
+      this.initialization = this.initialize().catch((error) => {
+        this.initialization = null;
+        throw error;
+      });
+    return this.initialization;
+  }
+  async initialize() {
     const initial = this.document;
     this.readyState = true;
     this.publish();
@@ -313,11 +322,11 @@ export class StudioController {
       this.publish();
     });
     void this.storage.initialize().catch((error) => this.fail(error));
+    let processingError;
     try {
       await this.processor.ready();
     } catch (error) {
-      this.fail(error);
-      return;
+      processingError = error;
     }
     try {
       const saved = await this.assets.restore();
@@ -329,7 +338,10 @@ export class StudioController {
         this.ensureSelection();
         this.status = `Restored ${saved.pages.length} page${saved.pages.length === 1 ? '' : 's'} from this device`;
         this.publish();
-        await this.renderPreview();
+        await this.renderPreview().catch((error) => {
+          this.error = `The project is open, but its preview could not be rendered: ${error.message}`;
+          this.publish();
+        });
         void this.refreshThumbnails();
       }
     } catch (error) {
@@ -348,6 +360,7 @@ export class StudioController {
       /* PDF embeds its own font; the preview falls back to system sans-serif. */
     }
     await this.workflows?.initialize();
+    if (processingError) this.fail(processingError);
   }
   ensureSelection() {
     const pageIds = new Set(this.document.pages.map((page) => page.id));
@@ -601,7 +614,7 @@ export class StudioController {
     console.error(error);
   }
   async run(label, action, { rethrow = false } = {}) {
-    if (this.busy) {
+    if (this.busy || this.projectLibrary?.busy) {
       if (this.guidanceOperation)
         this.guidanceOperation.error = 'Wait for the current document operation to finish.';
       if (rethrow) throw new Error('Wait for the current document operation to finish.');
@@ -639,8 +652,9 @@ export class StudioController {
     this.progress = Math.max(0, Math.min(1, Number(value) || 0));
     this.publish();
   };
-  async importFiles(files) {
+  async importFiles(files, { newProject = false, title } = {}) {
     files = [...files];
+    if (!files.length) return;
     const captureBatchId = crypto.randomUUID();
     if (files.some((file) => /\.xfdf$/i.test(file.name || ''))) {
       if (files.length !== 1)
@@ -657,10 +671,21 @@ export class StudioController {
     }
     if (files.reduce((size, file) => size + file.size, 0) > 512 * 1024 * 1024)
       throw new Error('Import batches are limited to 512 MB. Import smaller batches.');
+    if (newProject) this.requireProjectStorageSession();
+    const target = newProject ? newDocument() : this.document;
+    if (newProject)
+      target.title = this.projectTitle(
+        title ||
+          (files.length === 1
+            ? String(files[0].name || 'Imported document')
+                .replace(/\.[^.]+$/, '')
+                .slice(0, 200)
+            : 'Imported documents'),
+      );
     const imported = [];
     const failures = [];
     for (const [index, file] of files.entries()) {
-      if (this.document.pages.length + imported.length >= MAX_PAGES) {
+      if (target.pages.length + imported.length >= MAX_PAGES) {
         failures.push(
           `The document reached the ${MAX_PAGES.toLocaleString()}-page limit; remaining files were not imported.`,
         );
@@ -678,7 +703,7 @@ export class StudioController {
                 file,
                 this.assets,
                 this.progressUpdate,
-                MAX_PAGES - this.document.pages.length - imported.length,
+                MAX_PAGES - target.pages.length - imported.length,
                 { lazy: true },
               ),
               { id: captureBatchId, kind: 'import', sourceName: file.name },
@@ -697,7 +722,7 @@ export class StudioController {
             [
               newPage(
                 id,
-                file.name || `Scan ${this.document.pages.length + imported.length + 1}`,
+                file.name || `Scan ${target.pages.length + imported.length + 1}`,
                 image.originalWidth,
                 image.originalHeight,
               ),
@@ -712,46 +737,95 @@ export class StudioController {
     }
     if (imported.length) {
       const firstPdf =
-        this.document.pages.length === 0 &&
+        target.pages.length === 0 &&
         files.length === 1 &&
         imported.every((page) => page.pdfSourceId);
-      normalizeReviewIdentities(imported, this.document.pages);
-      this.change(
-        'Import pages',
-        (doc) => {
-          doc.pages.push(...imported);
-          if (firstPdf) {
-            doc.title = String(files[0].name || 'Document').replace(/\.pdf$/i, '');
-            doc.export.paper = 'original';
-            doc.export.margins = 0;
-          }
-        },
-        { render: false },
-      );
+      normalizeReviewIdentities(imported, target.pages);
+      const append = (doc) => {
+        doc.pages.push(...imported);
+        if (firstPdf) {
+          doc.title = newProject
+            ? target.title
+            : this.projectTitle(
+                String(files[0].name || 'Document')
+                  .replace(/\.pdf$/i, '')
+                  .slice(0, 200) || 'Document',
+              );
+          doc.export.paper = 'original';
+          doc.export.margins = 0;
+        }
+      };
+      if (newProject) {
+        append(target);
+        // Parsing and validation finish before saving or replacing the current
+        // project. A failed import must not activate an empty placeholder.
+        await this.replaceProject(target, { label: 'Open imported document' });
+      } else this.change('Import pages', append, { render: false });
       this.selectedId = imported[0].id;
       this.selection = new Set([this.selectedId]);
       this.tool = 'select';
       this.compare = false;
-      this.status = `Added ${imported.length} page${imported.length === 1 ? '' : 's'}`;
+      if (!newProject)
+        this.status = `Added ${imported.length} page${imported.length === 1 ? '' : 's'}`;
       this.publish();
-      await this.renderPreview();
-      void this.refreshThumbnails(imported);
+      if (!newProject) {
+        await this.renderPreview();
+        void this.refreshThumbnails(imported);
+      }
     }
     if (failures.length)
       throw new Error(
         `${imported.length ? `${imported.length} pages were added. ` : ''}${failures.join('\n')}`,
       );
   }
+  projectTitle(value = 'Untitled project') {
+    const title = String(value || 'Untitled project').trim();
+    if (!title || title.length > 200 || /[\u0000-\u001f]/.test(title))
+      throw new Error('Enter a project name between 1 and 200 characters.');
+    return title;
+  }
+  requireProjectStorageSession() {
+    if (this.assets?.requiresReload)
+      throw this.assets.error || new Error('Reload Pdf Studio before switching projects.');
+  }
+  async createProject(title) {
+    this.requireProjectStorageSession();
+    title = this.projectTitle(title);
+    if (this.projectLibrary?.available) return this.projectLibrary.create(title);
+    const document = newDocument();
+    document.title = title;
+    await this.activateDocument(document, { preserveHistory: true, label: 'New project' });
+    this.status = `Created ${title}. Browser storage is unavailable; save a project file to keep your work.`;
+    this.publish();
+    return document;
+  }
+  async replaceProject(document, { label = 'Open project' } = {}) {
+    this.requireProjectStorageSession();
+    const persistent = !!this.projectLibrary?.available;
+    if (persistent) {
+      return this.projectLibrary.perform(async () => {
+        await this.projectLibrary.flush({ duringOperation: true });
+        await this.projectLibrary.save(document, { force: true });
+        await this.activateDocument(document, { label });
+        this.projectLibrary.lastSavedDocument = this.document;
+        return this.document;
+      });
+    }
+    await this.activateDocument(document, { preserveHistory: true, label });
+    this.status = `Opened ${document.title}. Browser storage is unavailable; save a project file to keep your work.`;
+    this.publish();
+    return this.document;
+  }
   async openProject(file) {
-    await this.projectLibrary?.flush();
+    this.requireProjectStorageSession();
     const document = await this.assets.unpack(file),
       first = document.pages[0];
-    if (first) await this.processed(first, 300);
-    await this.activateDocument(document);
-    if (this.projectLibrary) await this.projectLibrary.save(this.document, { force: true });
-    else this.scheduleSave();
+    // Validate the original independently of optional image processing. A
+    // failed processing worker must not prevent opening a healthy archive.
+    if (first) await this.sourceImage(first, 300);
+    return this.replaceProject(document);
   }
-  async activateDocument(document) {
+  async activateDocument(document, { preserveHistory = false, label = 'Open project' } = {}) {
     clearTimeout(this.saveTimer);
     clearTimeout(this.renderTimer);
     this.camera?.stop();
@@ -759,18 +833,38 @@ export class StudioController {
     this.interactionEpoch++;
     this.previewEpoch++;
     this.lastEdit = null;
-    await this.ocrEngine?.close();
-    await clearPdfRenderCache(this.assets);
+    this.previewTransition = null;
+    this.activePreviews?.invalidate();
+    this.pagePreviews?.invalidate();
+    this.thumbnailPreviews?.invalidate();
+    // These retire their old generation synchronously. Disposal can finish in
+    // the background; the serial processor queue keeps its cache-clear barrier
+    // ahead of all requests for the newly activated document.
+    for (const [resource, dispose] of [
+      ['text recognition', () => this.ocrEngine?.close()],
+      ['PDF previews', () => clearPdfRenderCache(this.assets)],
+      ['PDF processing cache', () => this.processor.request('pdf-cache-clear')],
+    ]) {
+      try {
+        void Promise.resolve(dispose()).catch((error) =>
+          console.warn(`Could not release previous ${resource} resources`, error),
+        );
+      } catch (error) {
+        console.warn(`Could not release previous ${resource} resources`, error);
+      }
+    }
     registerPdfRenderSources(this.assets, document.pages);
-    await this.processor.request('pdf-cache-clear');
-    this.history.replace(document);
+    if (preserveHistory) this.history.commit(label, document);
+    else this.history.replace(document);
     this.selectedId = null;
     this.selectedAnnotationId = null;
     this.selection.clear();
+    this.selectionRevision = (this.selectionRevision || 0) + 1;
     this.ensureSelection();
     this.tool = 'select';
     this.draftCrop = null;
     this.compare = false;
+    this.error = null;
     this.status = `Opened ${document.title}`;
     this.publish();
     await this.renderPreview().catch((error) => {

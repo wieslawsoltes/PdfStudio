@@ -326,6 +326,7 @@ export const BUILTIN_WORKFLOWS = [
 export const TOOL_WORKFLOWS = guidance.flatMap((feature) =>
   feature.actions.map((action) => {
     const id = `${feature.id}/${action.id}`;
+    const target = feature.id === 'projects' ? 'projects' : feature.destination;
     const requirements = [
       idle,
       scope,
@@ -345,7 +346,7 @@ export const TOOL_WORKFLOWS = guidance.flatMap((feature) =>
           'prepare',
           `Prepare to ${action.title.charAt(0).toLowerCase()}${action.title.slice(1)}`,
           action.prepare || feature.prepare,
-          { requirements, target: feature.destination },
+          { requirements, target },
         ),
         activity(
           'perform',
@@ -355,7 +356,7 @@ export const TOOL_WORKFLOWS = guidance.flatMap((feature) =>
           'editor.command',
           {
             requirements,
-            target: feature.destination,
+            target,
             operation: {
               kind: 'activity',
               key: 'editor.command',
@@ -367,7 +368,7 @@ export const TOOL_WORKFLOWS = guidance.flatMap((feature) =>
         ),
         review('review', 'Check the result', action.review || feature.review, {
           requirements: [idle, scope],
-          target: feature.destination,
+          target,
         }),
       ],
     };

@@ -20,8 +20,15 @@ export class ProjectLibrary {
     this.info = {};
     this.managed = new Set();
     this.writeChain = Promise.resolve();
+    this.pendingWrites = 0;
     this.refreshEpoch = 0;
     this.lastSavedDocument = null;
+  }
+  get available() {
+    return this.storageReady && !!this.studio.assets.db;
+  }
+  set available(value) {
+    this.storageReady = !!value;
   }
   snapshot() {
     return {
@@ -35,7 +42,7 @@ export class ProjectLibrary {
       recentItems: this.recentItems.map((item) => ({ ...item })),
       canLoadMore: !!this.cursor,
       status: this.status,
-      error: this.error,
+      error: this.error || (!this.available && this.studio.assets.error?.message) || null,
       persisted: !!this.info.persisted,
       usage: this.info.usage ?? null,
       quota: this.info.quota ?? null,
@@ -48,6 +55,7 @@ export class ProjectLibrary {
     this.available = !!this.studio.assets.db;
     if (!this.available) {
       this.error =
+        this.studio.assets.error?.message ||
         'Browser storage is unavailable. Use a project file or another storage location.';
       this.publish();
       return;
@@ -94,11 +102,17 @@ export class ProjectLibrary {
   async save(document, { force = false, duringOperation = false } = {}) {
     if (this.busy && !duringOperation && !force) return this.writeChain;
     if (!force && !document.pages.length && !this.managed.has(document.id)) return;
-    if (document === this.lastSavedDocument) return;
+    // An in-flight save can still replace this revision. In particular, Undo
+    // can return the exact previously saved object while a newer edit writes.
+    if (document === this.lastSavedDocument && !this.pendingWrites) return;
     // Capture before yielding: a later document switch cannot change what this write saves.
     const snapshot = clone(document);
-    const pending = this.writeChain.catch(() => {}).then(() => this.studio.assets.save(snapshot));
-    this.writeChain = pending;
+    const pending = this.writeChain.then(() => this.studio.assets.save(snapshot));
+    this.pendingWrites++;
+    // This is an ordering barrier, not the result of the last operation. A
+    // failed copy must not prevent opening a different already-saved project.
+    // The initiating save still awaits `pending` and reports its own failure.
+    this.writeChain = pending.catch(() => {});
     try {
       await pending;
       this.lastSavedDocument = document;
@@ -110,6 +124,8 @@ export class ProjectLibrary {
       this.status = 'Save a project file to keep your current work.';
       this.publish();
       throw error;
+    } finally {
+      this.pendingWrites--;
     }
     // A committed snapshot stays a successful save if a later catalog query fails.
     await this.refresh().catch((error) => {
@@ -159,7 +175,8 @@ export class ProjectLibrary {
     this.publish();
   }
   async perform(action) {
-    if (!this.available) throw new Error('Browser project storage is unavailable.');
+    if (!this.available)
+      throw this.studio.assets.error || new Error('Browser project storage is unavailable.');
     if (this.busy) throw new Error('Wait for the current project operation to finish.');
     this.busy = true;
     this.error = null;
@@ -290,7 +307,9 @@ export class ProjectLibrary {
   }
   requestPersistence() {
     if (!this.available)
-      return Promise.reject(new Error('Browser project storage is unavailable.'));
+      return Promise.reject(
+        this.studio.assets.error || new Error('Browser project storage is unavailable.'),
+      );
     if (this.busy)
       return Promise.reject(new Error('Wait for the current project operation to finish.'));
     // Start the permission request in the originating user gesture.
@@ -318,7 +337,11 @@ export function dispatchProject(studio, command) {
   const run = (label, action) => studio.run(label, action);
   switch (type) {
     case 'project-new':
-      return run('Creating project…', () => library.create(command.title || value));
+      return run('Creating project…', () =>
+        studio.createProject
+          ? studio.createProject(command.title || value)
+          : library.create(command.title || value),
+      );
     case 'project-open':
       return run('Opening project…', () => library.open(id));
     case 'project-rename':

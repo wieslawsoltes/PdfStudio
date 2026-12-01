@@ -159,18 +159,29 @@ export function dispatchStorage(studio, command) {
         if (!targetId) throw new Error('Select a file to open.');
         const loaded = await storage.read(targetId);
         const isProject = /\.pdfstudio$/i.test(loaded.item.name);
+        const isComments = /\.xfdf$/i.test(loaded.item.name);
         const file = new File([loaded.blob], loaded.item.name, {
           type: loaded.item.mimeType || loaded.blob.type,
         });
-        if (!isProject && !/\.xfdf$/i.test(loaded.item.name) && studio.projectLibrary?.available)
-          await studio.projectLibrary.create(
-            loaded.item.name.replace(/\.[^.]+$/, '').slice(0, 200),
-          );
-        await studio.importFiles([file]);
-        if (isProject) remember(studio, studio.document.id, 'project', loaded.item);
-        else if (/\.pdf$/i.test(loaded.item.name))
-          remember(studio, studio.document.id, 'pdf', loaded.item);
-        await studio.projectLibrary?.flush();
+        const previousId = studio.document.id;
+        await studio.importFiles(
+          [file],
+          !isProject && !isComments
+            ? {
+                newProject: true,
+                title:
+                  loaded.item.name.replace(/\.[^.]+$/, '').slice(0, 200) || 'Imported document',
+              }
+            : undefined,
+        );
+        // Opening a document creates its own identity even without IndexedDB.
+        // A cancelled or password-pending import must never bind the previously
+        // open document to an unrelated file's overwrite destination.
+        if (studio.document.id !== previousId) {
+          if (isProject) remember(studio, studio.document.id, 'project', loaded.item);
+          else if (/\.pdf$/i.test(loaded.item.name))
+            remember(studio, studio.document.id, 'pdf', loaded.item);
+        }
       });
     case 'storage-create-folder':
       return run('Creating folder…', () => storage.createFolder(command.name || value));

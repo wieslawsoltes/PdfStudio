@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import { AssetStore } from '../web/lib/storage.js';
 import { newDocument, newPage } from '../web/lib/model.js';
+import { ProjectLibrary } from '../web/lib/project-library.js';
 
 async function fixture(t, options = {}) {
   const factory = options.indexedDBImpl || new IDBFactory();
@@ -77,6 +78,51 @@ test('legacy recovery migrates atomically into the catalog and keeps the origina
     await store.transaction('documents', 'readonly', (s) => s.get('legacy-current-v1')),
     undefined,
   );
+});
+
+test('a blocked legacy upgrade explains the old tab and preserves projects when the connection is released', async (t) => {
+  const factory = new IDBFactory(),
+    document = project('Existing profile', 'original');
+  await seedLegacy(factory, document, new Blob(['existing profile image']));
+  const oldTab = await new Promise((resolve, reject) => {
+    const request = factory.open('pdf-studio-v1', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  t.after(() => oldTab.close());
+  const blocked = await new AssetStore({ indexedDBImpl: factory }).open();
+  assert.equal(blocked.db, null);
+  assert.equal(blocked.requiresReload, true);
+  assert.match(blocked.error.message, /Close other Pdf Studio tabs, then reload/);
+  const library = new ProjectLibrary({ assets: blocked, publish() {} });
+  await library.initialize();
+  assert.equal(library.available, false);
+  assert.match(library.error, /Close other Pdf Studio tabs, then reload/);
+  oldTab.close();
+  const reopened = await blocked.open();
+  t.after(() => reopened.db?.close());
+  assert.equal(reopened.error, null);
+  assert.equal(reopened.requiresReload, false);
+  assert.equal((await reopened.restore()).id, document.id);
+  assert.equal(await (await reopened.get('original')).text(), 'existing profile image');
+  await reopened.save(project('New project after upgrade'));
+  assert.equal((await reopened.listProjects()).length, 2);
+  assert.equal((await reopened.openProject(document.id)).title, 'Existing profile');
+});
+
+test('a newer stored schema requires an updated application instead of a volatile fallback', async (t) => {
+  const factory = new IDBFactory();
+  const newer = await new Promise((resolve, reject) => {
+    const request = factory.open('pdf-studio-v1', 4);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  t.after(() => newer.close());
+  const store = await new AssetStore({ indexedDBImpl: factory }).open();
+  assert.equal(store.db, null);
+  assert.equal(store.requiresReload, true);
+  assert.match(store.error.message, /newer version.*Reload the updated application/);
+  assert.equal(store.error.cause.name, 'VersionError');
 });
 
 test('invalid legacy recovery remains intact and is reported without destroying the database', async (t) => {

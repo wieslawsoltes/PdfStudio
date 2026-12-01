@@ -41,14 +41,18 @@ fn current_document(
     workspace: Signal<Workspace>,
 ) -> Element {
     if state.pages.is_empty() {
-        return if state.project_library.current_id.is_empty() {
+        return if state.project_library.current_id.is_empty() && !state.can_undo {
             Element::Empty
         } else {
             rsx! {StackPanel{name:"home-current-document",spacing:8.0,
                 {icon_heading("Current project","document")}
                 TextBlock{text:state.title.clone(),font_size:design::SECTION_TITLE_SIZE,
                     font_weight:FontWeight::SemiBold,text_wrapping:TextWrapping::Wrap}
-                {caption("Empty project · add files or a blank page")}
+                {caption(if state.project_library.available {
+                    "Empty project · add files or a blank page"
+                } else {
+                    "Temporary project · save a project file to keep your work"
+                })}
             }}
         };
     }
@@ -74,6 +78,7 @@ fn current_document(
 fn saved_projects(state: &UiSnapshot, workspace: Signal<Workspace>) -> Element {
     let library = &state.project_library;
     let available = library.available && !library.busy && !state.busy && !state.camera_open;
+    let can_create = !library.busy && !state.busy && !state.camera_open;
     let rows = library.recent_items.iter().filter(|item|item.trashed_at.is_none()).take(4).map(|item| {
         let id=item.id.clone();
         button().name(format!("home-project-{}",item.id)).key(item.id.clone())
@@ -104,7 +109,7 @@ fn saved_projects(state: &UiSnapshot, workspace: Signal<Workspace>) -> Element {
                 else{"Create a project or open a document. Your work will appear here."})}
                 else{stack_panel().spacing(8.0).children(rows).into_element()}}
             {panel_action_rows([
-                panel_button("home-new-project","New project","add",available,false,
+                panel_button("home-new-project","New project","add",can_create,false,
                     ||dispatch(json!({"type":"project-new"}))),
                 panel_button("home-saved-files","All projects","files",!state.busy,false,move ||{
                     workspace.update(|w|w.navigate(Destination::Files));
@@ -159,7 +164,12 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Worksp
             .children([start, saved])
             .into_element()
     };
-    rsx! {ScrollViewer{name:"home-scroll",
+    // A project switch changes the task shown at the top of Home. In a narrow
+    // layout New project and recent-project rows are below the acquisition
+    // controls; retaining their old offset hides the newly opened project and
+    // makes the action appear to do nothing. Keep scroll within one document,
+    // but begin a different document at its current-project/add-pages section.
+    rsx! {ScrollViewer{key:state.document_id.clone(),name:"home-scroll",
         horizontal_scroll_bar_visibility:ScrollBarVisibility::Disabled,
         vertical_scroll_bar_visibility:ScrollBarVisibility::Auto,
         StackPanel{spacing:20.0,margin:gutter,max_width:design::PAGE_MAX_WIDTH,

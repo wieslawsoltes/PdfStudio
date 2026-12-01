@@ -4,6 +4,37 @@ This record describes checks performed for the initial implementation, the expan
 review/storage workspace, and the native editing/signing work on 28–29 November 2026. A passing algorithm test is not a claim that every photograph,
 PDF producer, language, or physical camera has been tested.
 
+## Project creation and opening regressions — 1 December 2026
+
+The follow-up review reproduced failures outside the earlier happy-path editor
+journeys. The fixes cover a failed copy poisoning later create/open operations,
+Undo during pending autosave, live database-version changes, invalid imports
+activating empty projects, file opening without IndexedDB, and same-file chooser
+retry after workflow rejection. Controller activation also separates old-resource
+cleanup from document switching and serializes persistent replacements against
+background visibility flushes.
+
+The compiled-engine JavaScript suite passes **783 tests, zero failures and zero
+skips**. New focused tests use the actual controller, project coordinator and
+IndexedDB implementation to verify recovery pointers, preserved prior edits,
+temporary-document Undo, startup readiness, and resource-disposal failures.
+The actual Rust engine again validates all **320 workflow definitions**.
+
+`npm run test:browser:projects` adds an eleventh native browser gate. It begins
+with an empty workspace and exercises native project creation, reload, empty
+and nonempty reopening, same-project opening, PDF import, project archive
+download/reopen, invalid-file recovery, and retrying the same filename. It also
+checks project/file workflow routing and receipts, the manual-workflow companion
+outside the document canvas, mobile scroll reset after switching projects, and
+temporary project creation/export/open with IndexedDB unavailable.
+
+The pre-fix browser run reproduced both the invalid-import replacement and the
+mobile view retaining a scroll offset below the new project controls. The
+project-tool routing probe also reproduced the wrong Files tab hiding the
+required command. The new gate is included in `npm run test:browser` and the
+Pages deployment pipeline, with `project-lifecycle-browser-report.json` and
+`project-lifecycle-*.png` published alongside the existing editor evidence.
+
 ## Executable workflow release — 1 December 2026
 
 The workflow implementation adds a separately tested orchestration engine,

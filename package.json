@@ -9,6 +9,7 @@
     "test:browser": "node scripts/test-browser.mjs",
     "test:browser:objects": "node tests/browser-objects.mjs",
     "test:browser:storage": "node tests/browser-storage.mjs",
+    "test:browser:projects": "node tests/browser-project-lifecycle.mjs",
     "test:browser:scroll": "node tests/browser-scroll.mjs",
     "test:browser:pdf-performance": "node tests/browser-pdf-performance.mjs",
     "test:browser:asset-revisions": "node tests/browser-asset-revisions.mjs",
