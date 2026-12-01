@@ -51,6 +51,12 @@ fn geometry(kind: &str) -> Ref<Geometry> {
 pub fn data(kind: &str) -> &'static str {
     match kind {
         "home" => Icons::HOME,
+        "workflows" => "F0 M2,2H10V10H2Z M4,4V8H8V4Z M14,14H22V22H14Z M16,16V20H20V16Z M14,2H22V10H14Z M16,4V8H20V4Z M5,12H7V17H12V19H5Z M11,5H13V7H11Z M17,11H19V13H17Z",
+        "pause" => "M5,3H10V21H5Z M14,3H19V21H14Z",
+        "play" => "M6,3L21,12L6,21Z",
+        "stop" => "M4,4H20V20H4Z",
+        "warning" => "F0 M12,1L24,22H0Z M12,5L3.5,20H20.5Z M11,9H13V15H11Z M11,17H13V19H11Z",
+        "history" => "F0 M12,2A10,10 0 1 1 2.2,14H4.3A8,8 0 1 0 5.2,7.8L8,11H1V4L3.8,6.3A10,10 0 0 1 12,2Z M11,6H13V11.5L17,14L16,15.7L11,12.5Z",
         "adjust" | "tools" => Icons::TUNE,
         "annotate" | "ink" => Icons::BRUSH,
         "comments" | "note" | "callout" | "comments-import" | "comments-export" => Icons::CHAT,
@@ -132,7 +138,7 @@ pub fn data(kind: &str) -> &'static str {
         "redo" => "F1 M22,4H20V8C16,3 7,4 4,9C2,12 3,17 6,20L7.5,18.5C5,16 4,13 5.7,10C8.5,6 15.5,5 19,9H14V11H22Z",
         "delete" => "F0 M7,3H17V5H21V7H19V22H5V7H3V5H7Z M7,7V20H17V7Z M9,9H11V18H9Z M13,9H15V18H13Z",
         "close" => "F1 M5,3.5L12,10.5L19,3.5L20.5,5L13.5,12L20.5,19L19,20.5L12,13.5L5,20.5L3.5,19L10.5,12L3.5,5Z",
-        "accept" => "F1 M3,12L8,17L20,5L21.5,6.5L8,20L1.5,13.5Z",
+        "accept" | "check" => "F1 M3,12L8,17L20,5L21.5,6.5L8,20L1.5,13.5Z",
         "add" | "zoom-in" => "F1 M11,3H13V11H21V13H13V21H11V13H3V11H11Z",
         "zoom-out" => "M3,11H21V13H3Z",
         "up" => "F1 M11,21V7L5,13L3.5,11.5L12,3L20.5,11.5L19,13L13,7V21Z",

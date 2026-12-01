@@ -6,6 +6,7 @@ import { PdfSignatureService } from './lib/pdf-signatures.js';
 import { projectApi } from './lib/project-library.js';
 import { loadStorageConfiguration } from './lib/storage-config.js';
 import { pdfRenderStatistics } from './lib/pdf.js';
+import { WorkflowWorkspace } from './lib/workflow-workspace.js';
 export { setupAppearance } from './lib/appearance.js';
 
 export { setupViewport } from './lib/viewport.js';
@@ -39,7 +40,8 @@ export async function setupHost(runtime, { appearance } = {}) {
     trustCertificate = picker('.pem,.cer,.crt,.der,application/pkix-cert', true),
     signingEvidence = picker('.der,.ocsp,.crl,.cer,.crt,.pem', true),
     xfaDatasets = picker('.xml,.xdp,application/xml,text/xml', false),
-    formData = picker('.fdf,.xfdf,application/vnd.fdf,application/vnd.adobe.xfdf', false);
+    formData = picker('.fdf,.xfdf,application/vnd.fdf,application/vnd.adobe.xfdf', false),
+    workflowRecipe = picker('.pdfworkflow.json,.json,application/json', false);
   const pickers = {
     files,
     project,
@@ -54,9 +56,18 @@ export async function setupHost(runtime, { appearance } = {}) {
     signingEvidence,
     xfaDatasets,
     formData,
+    workflowRecipe,
   };
-  const guidance = createGuidanceBridge(studio, runtime, pickers);
+  studio.workflows = new WorkflowWorkspace(studio, runtime, pickers);
+  const guidance = createGuidanceBridge(studio, runtime, pickers, { observer: studio.workflows });
   const dispatch = guidance.wrap(installCommands(studio, pickers));
+  studio.workflows.dispatchCommand = dispatch;
+  workflowRecipe.addEventListener('change', () => {
+    const file = workflowRecipe.files[0];
+    workflowRecipe.value = '';
+    if (file)
+      void studio.workflows.importRecipe(file).catch((error) => studio.workflows.failed(error));
+  });
   for (const [pickerControl, requestKey, method, label] of [
     [attachment, 'attachmentRequest', 'attachFile', 'Adding attachment…'],
     [outputProfile, 'outputProfileRequest', 'outputProfile', 'Embedding color profile…'],
@@ -337,6 +348,18 @@ export async function setupHost(runtime, { appearance } = {}) {
     snapshot: () => studio.snapshot(),
     storage: storageApi(studio.storage),
     projects: projectApi(studio.projectLibrary),
+    workflows: {
+      snapshot: () => studio.workflows.snapshot(),
+      dispatch: (command) => studio.workflows.handle(command),
+      history: () => studio.workflows.store.list(),
+      recipes: () => studio.workflows.store.recipes(),
+      report: () =>
+        studio.workflows.active
+          ? JSON.parse(
+              studio.workflows.active.engine.report(JSON.stringify(studio.workflows.environment())),
+            )
+          : null,
+    },
     pdf: {
       inspect: () =>
         studio.run('Inspecting PDF…', () => studio.pdfEditing.refresh(), { rethrow: true }),

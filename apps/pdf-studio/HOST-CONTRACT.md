@@ -30,6 +30,8 @@ viewport lifecycle, and validation scope.
 | `studioSetAppearance(preference, systemDark)`             | Apply the native appearance state. `preference` is `system`, `light`, or `dark`; `systemDark` is the browser-resolved system preference. The host appearance adapter calls this before and after native initialization.                                                                                                                                                                        |
 | `studioAppearance()`                                      | Read a JSON string containing `preference`, `effective` (`light` or `dark`), and `systemDark`. This is separate from document snapshots and history.                                                                                                                                                                                                                                           |
 | `studioState()`                                           | Read the current native UI snapshot as a JSON string.                                                                                                                                                                                                                                                                                                                                          |
+| `StudioWorkflowEngine` | Compiled `ferroui-workflow` facade. Construct with definition JSON, run ID, scope and input JSON; call `send(commandJson, environmentJson)`, `snapshot(environmentJson)`, `checkpoint()`, `report(environmentJson)` and `free()`. Static `restore(definitionJson, checkpointJson, scope)` validates and restores a run. |
+| `studioWorkflowMatches(guideId, commandJson)` | Match a tool workflow to its catalog command/subcommand and current native focus guard. Does not execute a command. |
 | `studioLayout()`                                          | Read a JSON array of retained-control records with `name`, `text`, `type`, `x`, `y`, `width`, and `height`. Records are effectively visible and have positive bounds; bounds are local to the native top level mounted in `#out`. Button records additionally expose `icons`, an array of arranged visible native PathIcon rectangles in the same coordinate system (null for other controls). |
 | `studioImageBounds()`                                     | Read the displayed image's local `{x,y,width,height}` as a JSON string, including fit, pan, and zoom; the JSON value is `null` when hidden or empty.                                                                                                                                                                                                                                           |
 
@@ -42,6 +44,50 @@ provider-neutral `storage` API and managed `projects` facade described in [stora
 `projects` exposes `snapshot()`, `refresh()`, and `flush()`; project mutations use the typed
 commands below so history, editor activation, and persistence remain coordinated.
 
+### Workflow execution
+
+`pdfStudioHost.workflows` exposes `snapshot()`, `dispatch(command)`, `history()`,
+`recipes()` and `report()`. All execution state comes from the compiled
+`ferroui-workflow` crate. The browser adapter persists metadata before dispatching
+effects and executes them through the same workers and document commands as
+manual editing. The public facade does not accept arbitrary executable scripts.
+
+Send `{type:"workflow", action:"start", templateId:"scan-batch"}` through the
+ordinary dispatcher to start a built-in task. Other actions include `open`
+(library), `close` (current run), `configure` (`key`, `value`), `advance`,
+`pause`, `resume`, `cancel`, `restore` (`runId`), `save-template`,
+`export-recipe` and `import-recipe`. To run the current activity, send
+`{type:"workflow", action:"execute", operationId:"run-step"}`. Other step
+actions use the same `execute` action with their published `operationId`.
+Native current-run controls include `runId`
+and `stepId` bindings so stale clicks cannot complete another step. Changing
+documents blocks document-scoped work until the original document is restored;
+the final result review also accepts that run's created output projects.
+
+Native navigation sends `background` when the library leaves the visible
+destination. This releases its catalog payload without changing navigation or
+pausing the active run; manual operations continue to report their real outcomes.
+
+`UiSnapshot.workflow` contains availability, library templates/history, messages
+and an optional active run. The active projection includes step statuses,
+aggregate/per-page progress, current instructions, expected result, last result,
+prerequisites, relevant fields/actions, bounded review/preview rows and output
+projects. Page, document and result windows contain at most 24 rows and carry
+offset/total/previous/next metadata. Use `page-window`, `document-window` or
+`result-window` with a zero-based `page` to request another window. Library
+search/filter and its card window are retained native state.
+
+The engine's JSON commands use `type`; operations, predicates, outcomes and
+effects use `kind`. A send returns `{snapshot,effects}`. The host supplies a
+monotonic-clamped `now_ms`, current capability names and condition flags. Durable
+checkpoints contain no live tickets or document bytes. Manual picker operations
+keep the browser activation event while awaiting their journal gate before
+committing imported data. Cancelled pickers do not complete an activity.
+
+See [workflow behavior, recipes, recovery and bounds](../../docs/workflows.md),
+[batch acquisition/output contracts](../../docs/batch-scanning.md) and the
+[reusable Rust engine API](../../crates/ferroui-workflow/README.md).
+
 ### Workspace navigation and presentation
 
 Navigation is native presentation state. `studioWorkspaceState()` describes it; these fields
@@ -53,6 +99,7 @@ The global destination keys are:
 | `home`      | `nav-home`           | Open, create, scan, restore, or resume a document.                                                             |
 | `files`     | `nav-files`          | Manage editable My projects or browse browser/device/cloud Locations.                                          |
 | `tools`     | `nav-tools`          | Search the complete task catalog. Choosing a document task opens Document.                                     |
+| `workflows` | `nav-workflows`      | Browse executable tasks, run or resume a workflow, review pages and outputs, and save reusable recipes. |
 | `document`  | `nav-document`       | The retained document canvas and contextual task drawer.                                                       |
 | `settings`  | `nav-settings`       | Application appearance, scan-tool detail, and workspace guidance. Settings is a native navigation footer item. |
 

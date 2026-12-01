@@ -4,13 +4,18 @@ Pdf Studio's guidance uses the same native controls, drafts and command handlers
 
 ## Entry points and interaction
 
-- **Home / All tools → Guided tasks** opens the searchable task library. Choose an area, inspect its related actions and use **Guide me**.
+- **Home / All tools / application navigation → Workflows** opens the searchable workflow library. Category filters and bounded result pages cover capture, scan review, batch cleanup/OCR, organization, editing, export, reusable recipes and every catalog tool.
+- **Guided tasks** opens contextual discovery. Choose an area, inspect its related actions and use **Guide me** to start its executable workflow.
 - Each task drawer has a guide button and a help button beside its title.
 - The workspace header's **Help & guides** button is available from Home, Files, Tools, Document and Settings.
 - **F1** explains the focused control. **Shift+F1** enters inspection mode: the next control press shows help and consumes both press and release. Keyboard inspection consumes the activation key's release as well.
 - Help offers **Show tool**, **Guide me**, related actions, back/forward history and close. **Alt+Left / Alt+Right** navigate help history while help is open. **Escape** closes the current help layer and returns focus.
 
-The guide presents preparation, a real operation and review. **Next does not perform the operation.** During an action step, Next stays unavailable until the ordinary command completes successfully. A failed action displays the failure and allows a retry; cancelling a picker does not complete the step. The final review step is an explicit user acknowledgement. **Exit guide** leaves the guidance session; it does not cancel an already-running document operation or discard editor inputs.
+Visible **Guide me** actions now start the reusable workflow engine. A tool workflow chooses its input, waits for the matching real operation, and asks the user to check its result. Multi-step workflows compose capture, measured analysis, quality review, cleanup, recognition, ordering, document creation and output review. The current step exposes live requirements, the actual settings, explicit operation buttons and an output preview. **Continue does not stand for successful execution.** A cancelled picker or failed operation does not complete a step.
+
+**Open manual tool** reveals the existing editor. A compact return strip keeps the workflow reachable while editing; the retained document canvas never moves to a replacement tree. Returning keeps the same run and step. Pause, Resume, Retry and Stop act on workflow execution; stopping leaves completed changes in place, and the document’s ordinary Undo remains available. Recent workflows and saved recipes are available in the library.
+
+The original `guide-start` presentation API remains available for embedding hosts and instructional tours. It uses the smaller `ferroui-wizard` session model described below. Its Next/Back/Exit behavior and operation-receipt checks remain covered independently of the new default workflow entry points.
 
 The preparation step checks that the workspace is idle and, for tasks that require one, that a page or original PDF is available. The tool's normal capability checks and validation remain authoritative for selections, field values, provider connections and operation-specific prerequisites. Help remains available when a prerequisite is missing and explains what to open or select.
 
@@ -20,11 +25,11 @@ The preparation step checks that the workspace is idle and, for tasks that requi
 
 The default feature set contains a UI-independent engine with only serde as a dependency. A `WizardDefinition` contains stable step identities, a revision, instructions, requirements and one of three completion rules:
 
-| Rule | Evidence |
-| --- | --- |
-| `Acknowledge` | The user explicitly acknowledges an instructional or review step. |
-| `Condition(key)` | The host supplies a current condition, such as a selected page. |
-| `Action(key)` | An actual operation returns a successful scoped receipt. |
+| Rule             | Evidence                                                          |
+| ---------------- | ----------------------------------------------------------------- |
+| `Acknowledge`    | The user explicitly acknowledges an instructional or review step. |
+| `Condition(key)` | The host supplies a current condition, such as a selected page.   |
+| `Action(key)`    | An actual operation returns a successful scoped receipt.          |
 
 `WizardSession::begin_action` issues an opaque `ActionTicket`. `resolve_action` accepts success, failure or cancellation only for the current session, scope, step and attempt. Changing scope, restarting, explicitly invalidating proof or closing the session invalidates outstanding tickets. Back, Next and another action attempt are blocked while an action is pending; changing a workspace pane alone does not invalidate its receipt. Consumed prerequisites do not retroactively invalidate a successful deletion or other action that changes its own selection. Checkpoint restore keeps instructional acknowledgements and rewinds to the first live condition or operation requiring re-verification; it never restores an operation's success receipt.
 
@@ -42,13 +47,13 @@ The default feature set supplies:
 - A bounded history/session model that includes the library as a navigation destination and validates restored identities.
 - Pure callout geometry with viewport clamping, partially visible/offscreen/missing anchor states, spotlight geometry and dimming rectangles.
 
-Its optional `ui` feature provides native `help_card` and `help_overlay` builders. Callbacks separate revealing a tool from starting a guide; Pdf Studio's callbacks do not execute the explained editor operation. The help body scrolls below fixed navigation. Action controls remain fixed when space permits and join the scrollable body in cards shorter than 220 pixels. By default dimming rectangles and the spotlight ring do not intercept input.
+Its optional `ui` feature provides native `help_card` and `help_overlay` builders. Callbacks separate revealing a tool from starting a guide; Pdf Studio's callbacks do not execute the explained editor operation. The help body scrolls below fixed navigation. Workflow controls resolve F1 and inspection to their workflow-specific topic, rather than unrelated import instructions. Action controls remain fixed when space permits and join the scrollable body in cards shorter than 220 pixels. By default dimming rectangles and the spotlight ring do not intercept input.
 
 The application resolves native control names and transforms their bounds into the top-level coordinate system. It intersects those bounds with clipping ancestors and the current viewport. A hidden or missing target produces an explicit fallback card with Show tool. Opening an expander and bringing its target into view happen on separate dispatcher passes. Anchor updates are coalesced after layout; an attached weak control reference avoids repeatedly traversing the visual tree while scrolling.
 
 ## Application catalog and coverage
 
-`crates/pdf-studio-ui/src/guidance_catalog.json` is the PDF-specific source of truth. It supplies area descriptions, preparation instructions, result checks, destinations, stable control anchors and action bindings. The current catalog contains **32 feature areas and 310 named action guides**. Each area also has an overview guide that uses its primary action, and every area and named action has a help topic, giving **342 help topics**. These entries include document operations, selections, view changes and preparatory actions; a command can appear in several areas. The Rust adapter builds both reusable engines' definitions from this content.
+`crates/pdf-studio-ui/src/guidance_catalog.json` is the PDF-specific source of truth. It supplies area descriptions, preparation instructions, result checks, destinations, stable control anchors and action bindings. The current catalog contains **32 feature areas and 310 named action guides**. Each area also has an overview guide that uses its primary action, and every area and named action has a help topic, giving **342 tool help topics**, plus a dedicated workflow overview with capture, duplex, review, manual editing and recovery instructions (**343 topics** in total). These entries include document operations, selections, view changes and preparatory actions; a command can appear in several areas. The Rust adapter builds the instructional guide and contextual help definitions from this content. The workflow adapter uses the same action identities and command bindings; it does not maintain a second catalog. Fifty-nine common and previously ambiguous actions now provide action-specific input and result checks, including explicit layer and structure-tree operation names.
 
 The catalog covers capture/import, scan cleanup, OCR, pages, original PDF editing, object transforms and path nodes, text frames and fonts, annotations, comments, forms and form data, search, linked text, layers, accessibility, production, attachments, protection, certificates, comparison, Office conversion, exports, signing and provider operations, files, projects, view settings, document history and appearance.
 
@@ -68,7 +73,7 @@ File pickers retain their ticket until the selected file's handler completes. Ca
 
 Page-specific guides include the document and page identity in their scope. Document-wide tasks use document identity. Import, project and workspace tasks can intentionally cross a document boundary. Operations that deliberately consume or change page selection use document scope so their own successful result does not invalidate their ticket. Restarting or changing the relevant scope clears completion evidence.
 
-The reusable engines expose checkpoint/snapshot APIs for embedding hosts. Pdf Studio currently keeps active guide and help-session state in memory; it does not restore that progress after a page reload.
+The reusable engines expose checkpoint/snapshot APIs for embedding hosts. Durable workflows save progress and recipes separately from document data. Instructional `ferroui-wizard` tours and contextual help history remain in memory; they are not the durable execution record.
 
 ## Focus and presentation
 
@@ -86,12 +91,24 @@ The reusable crate tests cover workflow state, stale action receipts, scope chan
 
 The browser runtime exposes JSON-based presentation commands and diagnostics:
 
-| Export | Purpose |
-| --- | --- |
-| `studioGuidanceCommand(json)` | Open/navigate/close help or a guide. |
-| `studioGuidanceState()` | Read the catalog and current guidance state. |
+| Export                         | Purpose                                                                |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `studioGuidanceCommand(json)`  | Open/navigate/close help or a guide.                                   |
+| `studioGuidanceState()`        | Read the catalog and current guidance state.                           |
 | `studioGuidanceDispatch(json)` | Enter the exact native editor-command path, including ticket matching. |
-| `studioGuidanceTicket(json)` | Match an active guide action for a host keyboard command. |
-| `studioGuidanceReceipt(json)` | Resolve a host operation's opaque ticket. |
+| `studioGuidanceTicket(json)`   | Match an active guide action for a host keyboard command.              |
+| `studioGuidanceReceipt(json)`  | Resolve a host operation's opaque ticket.                              |
 
 Presentation commands include `guide-start` with a catalog ID, `guide-next`, `guide-back`, `guide-restart`, `guide-cancel`, `guide-show`, `guide-help`, `help-library`, `guide-library`, `help-open`, `help-context`, `help-inspect`, `help-show`, `help-back`, `help-forward` and `help-close`. Catalog action IDs are qualified by area, for example `pages/rotate` or `open/add-blank`.
+
+## Workflow presentation and scale
+
+The native workflow view is constructed only while its destination is visible. The library renders 24 matching templates per page, recent runs render four at a time, and document/page previews are bounded. Host page windows expose `totalPages`, `pageOffset`, `hasPrevious` and `hasNext`; native next/previous commands request the next window rather than transferring every page’s metadata. Preview documents and completed outputs use separate 24-document windows with their own offsets, totals and previous/next commands. Page-review thumbnails share the ordinary bounded thumbnail cache and targeted row notifications. Thumbnail arrival does not republish document state or rebuild the workspace.
+
+Every field and action callback retains the run and step identity. Native reconciliation cannot send a stale field value into a replacement step, and identical property echoes are suppressed. The host repeats identity checks before accepting changes. Keyboard focus moves to the first relevant control when a workflow or step opens and remains stable while field values change. Buttons retain 44-pixel targets and all long step content uses a native bounded scroll viewport.
+
+Run checks and field updates briefly borrow the workflow fields of the native snapshot. They do not clone document pages or PDF object data. The library's local search state retains a shared workflow-only presentation value, so a keystroke does not copy the full document or catalog tree.
+
+During guided camera collection, the native camera footer includes **Start next document** while retaining the live stream. During quality review, its capture action becomes **Retake**, bound to the selected page and current workflow step. Narrow windows put the additional collection action on its own row, retaining 44-pixel touch targets and a reachable Done button.
+
+`tests/browser-workflows.mjs` exercises real file-picker import, a six-page organization into three independent projects, preview settings, named reusable recipes, pause/resume, a manual rotate receipt, and phone/short-phone reachability. It also analyzes scan quality, reviews a detected blank page, requires confirmation before omitting a separator, and checks that every original source page remains intact. Chromium's simulated capture device covers multiple capture batches, stream retention, stable page identity after retake, and camera controls on narrow screens; this does not establish physical-device compatibility. Existing guidance tests verify that visible Guide me enters the workflow workspace, then explicitly exercise the retained legacy guide API.

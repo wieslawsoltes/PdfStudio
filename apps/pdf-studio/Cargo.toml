@@ -13,6 +13,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+ferroui-workflow = { path = "../../crates/ferroui-workflow" }
 pdf-studio-ui = { path = "../../crates/pdf-studio-ui" }
 ferroui-base.workspace = true
 ferroui-controls.workspace = true
@@ -20,6 +21,7 @@ ferroui-fonts-inter.workspace = true
 ferroui-themes-winui.workspace = true
 ferroui-markup-xaml.workspace = true
 serde_json = "1"
+serde = "1"
 
 [build-dependencies]
 ferroui-build.workspace = true

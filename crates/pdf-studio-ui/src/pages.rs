@@ -144,6 +144,7 @@ ferroui_base::ferro_thread_local! {
     static THUMBNAIL_WATCHERS: RefCell<HashMap<String, Vec<Signal<u64>>>> = RefCell::new(HashMap::new());
     static THUMBNAIL_REQUEST_QUEUED: Cell<bool> = const { Cell::new(false) };
     static THUMBNAIL_REQUEST: RefCell<Option<(u64, Vec<String>)>> = const { RefCell::new(None) };
+    static EXTRA_THUMBNAIL_DEMAND: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
 
 /// Coalesce recycled row lifecycle events after layout; request only mounted
@@ -156,6 +157,13 @@ pub(crate) fn queue_thumbnail_request() {
         THUMBNAIL_REQUEST_QUEUED.with(|slot| slot.set(false));
         let revision = crate::SNAPSHOT.with(|slot| slot.borrow().preview_revision);
         let mut ids = thumbnail_demand();
+        EXTRA_THUMBNAIL_DEMAND.with(|slot| {
+            let mut additional: Vec<_> = slot.borrow().keys().cloned().collect();
+            additional.sort();
+            for id in additional {
+                if !ids.contains(&id) { ids.push(id); }
+            }
+        });
         ids.truncate(32);
         let key = (revision, ids);
         if THUMBNAIL_REQUEST.with(|slot| slot.borrow().as_ref() == Some(&key)) { return; }
@@ -225,6 +233,7 @@ struct ThumbnailRegistration {
     id: RefCell<String>,
     live: Cell<bool>,
     revision: Signal<u64>,
+    extra: bool,
 }
 
 impl ThumbnailRegistration {
@@ -246,6 +255,19 @@ impl ThumbnailRegistration {
             return;
         }
         let id = self.id.borrow().clone();
+        if self.extra {
+            EXTRA_THUMBNAIL_DEMAND.with(|slot| {
+                let mut demand = slot.borrow_mut();
+                if live {
+                    *demand.entry(id.clone()).or_default() += 1;
+                } else if let Some(count) = demand.get_mut(&id) {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        demand.remove(&id);
+                    }
+                }
+            });
+        }
         if live {
             THUMBNAIL_WATCHERS.with(|slot| {
                 slot.borrow_mut().entry(id).or_default().push(self.revision);
@@ -524,6 +546,7 @@ fn page_row(item: PageItem, metrics: Rc<ListMetrics>) -> Element {
             id: RefCell::new(item.id.clone()),
             live: Cell::new(false),
             revision,
+            extra: false,
         })
     });
     let changed_registration = registration.clone();
@@ -621,6 +644,41 @@ fn page_row(item: PageItem, metrics: Rc<ListMetrics>) -> Element {
                 }}),
         )
         .into_element()
+}
+
+/// A bounded review page reuses the ordinary thumbnail cache and its targeted
+/// notifications. Only mounted workflow rows add demand; no shell publication
+/// or full workflow rerender is needed when a thumbnail arrives.
+#[component(rerender)]
+fn ReviewThumbnail(id: String, number: usize) -> Element {
+    let revision = use_signal(|| 0_u64);
+    revision.get();
+    let registration = use_hook(|| {
+        Rc::new(ThumbnailRegistration {
+            id: RefCell::new(id.clone()),
+            live: Cell::new(false),
+            revision,
+            extra: true,
+        })
+    });
+    let changed = registration.clone();
+    use_effect_with(id.clone(), move |id| changed.set_page(id));
+    let cleanup = registration.clone();
+    use_effect_with((), move |_| on_cleanup(move || cleanup.set_live(false)));
+    let loaded = registration.clone();
+    let unloaded = registration;
+    let source = crate::thumbnail(&id);
+    border().name(format!("workflow-thumbnail-{id}")).width(56.0).height(72.0)
+        .background("White").corner_radius(3.0)
+        .on_loaded(move|_|loaded.loaded()).on_unloaded(move|_|unloaded.set_live(false))
+        .child(rsx!{Grid{
+            TextBlock{is_visible:source.is_none(),text:number.to_string(),font_size:20.0,foreground:"Black",
+                horizontal_alignment:HorizontalAlignment::Center,vertical_alignment:VerticalAlignment::Center}
+            Image{source:source,stretch:Stretch::Uniform,margin:4.0}
+        }}).into_element()
+}
+pub(crate) fn thumbnail_card(id: &str, number: usize) -> Element {
+    rsx! {ReviewThumbnail{id:id.to_owned(),number:number}}
 }
 
 fn page_name(state: &UiSnapshot) -> Element {

@@ -31,6 +31,7 @@ test('OCR identities change for every source or pixel-processing revision', () =
     { pdfRotation: 90 },
     { pdfImportedAnnotationIds: ['review-b'] },
     { rotation: 90 },
+    { cropAspect: 'a4' },
     {
       crop: [
         [0.1, 0],

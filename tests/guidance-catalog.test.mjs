@@ -120,6 +120,10 @@ const emitted = emittedCommands();
 // that a guide should claim to have performed. New public commands fail the
 // coverage test until they receive guidance or an explicit reviewed reason.
 const excludedCommands = new Map([
+  [
+    'workflow',
+    'Workflow orchestration, drafts, review gates and recovery use the reusable workflow engine and its runtime tests; tool steps retain these catalog action bindings.',
+  ],
   ['pdf-option', 'Updates a draft consumed by an actual PDF edit command.'],
   ['doc-option', 'Updates a draft consumed by a document-tools operation.'],
   ['doc-secret', 'Transient password input; never a persisted operation proof.'],
@@ -228,7 +232,10 @@ test('every guide destination resolves to a real native pane or top-level destin
   }
   const covered = new Set(catalog.map((feature) => feature.destination));
   for (const route of routes) {
-    if (route !== 'tools') assert.ok(covered.has(route), `${route} has no guided feature`);
+    // Discovery destinations host workflows; they are not document operations
+    // to wrap in another workflow. Workflow lifecycle has its own runtime gate.
+    if (!['tools', 'workflows'].includes(route))
+      assert.ok(covered.has(route), `${route} has no guided feature`);
   }
 });
 

@@ -927,6 +927,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferroui-workflow"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1791,7 +1799,9 @@ dependencies = [
  "ferroui-fonts-inter",
  "ferroui-markup-xaml",
  "ferroui-themes-winui",
+ "ferroui-workflow",
  "pdf-studio-ui",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

@@ -4,11 +4,49 @@ This record describes checks performed for the initial implementation, the expan
 review/storage workspace, and the native editing/signing work on 28–29 November 2026. A passing algorithm test is not a claim that every photograph,
 PDF producer, language, or physical camera has been tested.
 
+## Executable workflow release — 1 December 2026
+
+The workflow implementation adds a separately tested orchestration engine,
+real host activity receipts, durable batch outputs and a native workflow
+destination. The release validation includes:
+
+| Gate | Evidence |
+| --- | --- |
+| Reusable workflow engine | 42 Rust tests pass for graph validation, resource scheduling, manual/automatic activities, predicates, recovery, scoped tickets, cancellation, retry policy and bounded state. |
+| Cross-language definitions | The actual Rust parser/engine validates all 319 built-in definitions plus a maximal 64-step custom recipe. `npm run test:workflow-catalog` runs this in CI. |
+| Compiled processing engine and adapters | `PDF_STUDIO_REQUIRE_WASM=1 npm test`: 749 tests pass, zero failures and zero skips. |
+| Host workflow ordering | 35 dedicated tests exercise deferred journal writes, pause/cancel ordering, failed storage, manual chooser readiness, late receipts, deliberate document rebinding, output retention and preview costs after completion. |
+| Native workflow journey | Real native controls import a six-page PDF, configure three two-page outputs, create/open projects, save a named recipe, pause/resume, and prove manual commands complete the correct workflow step. |
+| Scan review | Actual image analysis identifies an authored blank page. Exclusion remains blocked until confirmation; the created output omits it while the source retains all pages. |
+| Camera workflow | Chromium's simulated camera captures separate acquisition batches without restarting the stream and retakes a selected page while preserving page identities/count. This does not certify physical camera or scanner hardware. |
+| Compact native layouts | Workflow controls and camera controls remain reachable at 320 × 844 and 390 × 360, with at least 44-pixel action targets. Help/guide tests also cover light/dark desktop, phone and short landscape layouts. |
+| Existing editor behavior | Object editing, precision selection, document tools, application smoke, storage access, 500-page scrolling, large-PDF performance and durable asset-revision browser suites pass. |
+
+The final browser build uses the pinned FerroUI revision
+`af5c50180f3faf36da92274501b02ceba2550183`. Local native verification used
+Headless Chromium 158.0.8127.0 in isolated test profiles. CI runs its installed
+Chromium through the same harness. The fixture camera is explicit and no user
+browser profile is used.
+
+`tmp/workflows-browser-report.json` and `tmp/guidance-browser-report.json`
+record the native journey and layout evidence. Workflow captures are
+`tmp/workflows-*.png`. The browser CI job publishes these alongside the existing
+editor reports and screenshots.
+
+The 10,000-page batch tests verify bounded presentation windows, correct source
+bindings, complete partitioning and linear separator confirmation. Host tests
+also ensure completed runs do not rebuild plans after later manual edits.
+These are algorithm/allocation-shape checks, not claims about OCR accuracy,
+scanner throughput or wall-clock performance on every device. Exact supported
+behavior and limits are in [workflows](workflows.md) and
+[batch scanning](batch-scanning.md).
+
 ## Reproducible commands
 
 ```sh
 # Initialize the pinned framework and browser toolchain first; see the README.
 cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign
+cargo test --locked -p ferroui-workflow
 cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
 rustc --edition 2021 --test crates/pdf-studio-ui/src/interaction_geometry.rs -o /tmp/pdf-studio-interaction-tests
 /tmp/pdf-studio-interaction-tests
@@ -22,6 +60,7 @@ node scripts/verify-reading-footer.mjs
 npm ci
 scripts/build-web.sh
 PDF_STUDIO_REQUIRE_WASM=1 npm test
+npm run test:workflow-catalog
 npm run test:browser
 
 # Optional: downloads a real OCR model on the first run.

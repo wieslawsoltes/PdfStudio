@@ -340,6 +340,8 @@ pub struct UiSnapshot {
     pub pdf_editing: PdfEditingSnapshot,
     pub document_tools: serde_json::Value,
     pub signing: serde_json::Value,
+    /// Small workflow presentation state. Documents and source bytes stay in the host.
+    pub workflow: serde_json::Value,
     pub scan_report: Option<ScanReport>,
     pub preview_includes_annotations: bool,
     pub ocr_language: String,
@@ -394,6 +396,7 @@ impl Default for UiSnapshot {
             pdf_editing: PdfEditingSnapshot::default(),
             document_tools: serde_json::Value::Null,
             signing: serde_json::Value::Null,
+            workflow: serde_json::Value::Null,
             scan_report: None,
             preview_includes_annotations: true,
             ocr_language: "eng".into(),

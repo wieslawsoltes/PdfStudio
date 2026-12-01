@@ -345,6 +345,8 @@ fn CatalogContents(state: UiSnapshot, width: f64, open: Rc<dyn Fn(Pane)>) -> Ele
     let count = tools.len();
     rsx! {StackPanel{name:"tools-contents",spacing:if width<600.0{16.0}else{design::SECTION_GAP},
         {action_grid([
+            panel_button("tools-workflows","Workflows","workflows",true,true,
+                crate::workflows::open),
             panel_button("tools-guides","Guided tasks","guide",true,false,
                 ||dispatch(json!({"type":"guide-library"}))),
             panel_button("tools-help","Help & guides","help",true,false,

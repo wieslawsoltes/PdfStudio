@@ -9,7 +9,7 @@ use crate::workspace::{
 };
 use crate::{
     catalog, document_tools, edit, files, guidance, home, icons, inspector, pages, review,
-    settings, signing, structure_tools, text_tools, toolbars, widgets::*,
+    settings, signing, structure_tools, text_tools, toolbars, widgets::*, workflows,
 };
 use ferroui_base::input::Key;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
@@ -29,6 +29,7 @@ const NAVIGATION: &[(&str, &str)] = &[
     ("home", "Home"),
     ("files", "Files"),
     ("tools", "All tools"),
+    ("workflows", "Workflows"),
     ("document", "Document"),
     ("edit", "Edit PDF"),
     ("annotate", "Annotate"),
@@ -44,9 +45,14 @@ const NAVIGATION: &[(&str, &str)] = &[
 ];
 
 fn navigate(workspace: Signal<WorkspaceState>, key: &str, temporary: bool) {
+    if key == "workflows" {
+        workflows::open();
+        return;
+    }
     workspace.update(|w| match key {
         "home" => w.navigate(Destination::Home),
         "tools" => w.navigate(Destination::Tools),
+        "workflows" => w.navigate(Destination::Workflows),
         "files" => w.navigate(Destination::Files),
         "settings" => w.navigate(Destination::Settings),
         "document" => w.show_document(temporary),
@@ -88,6 +94,31 @@ pub fn Workspace() -> Element {
         intent.destination
     };
     let editor = destination == Destination::Document;
+    use_effect_with(
+        (
+            destination,
+            state.workflow["library"].as_bool().unwrap_or(false),
+        ),
+        move |(destination, library)| {
+            if *destination != Destination::Workflows && *library {
+                crate::dispatch(json!({"type":"workflow","action":"background"}));
+            }
+        },
+    );
+    use_effect_with(
+        (
+            destination,
+            state.workflow["library"].clone(),
+            state.workflow["active"]["id"].clone(),
+            state.workflow["active"]["current"]["id"].clone(),
+        ),
+        move |(destination, _, _, _)| {
+            if *destination == Destination::Workflows {
+                let target = crate::SNAPSHOT.with(|slot| workflows::focus_target(&slot.borrow()));
+                guidance::focus_later(&target, true);
+            }
+        },
+    );
     let operation = editor
         && (state.camera_open || matches!(state.tool.as_str(), "crop" | "polygon" | "polyline"));
     let layout = AdaptiveLayout::new(width, height, intent.focus, editor, operation)
@@ -266,6 +297,10 @@ pub fn Workspace() -> Element {
         destination.key()
     });
     guidance::install_route(move |id| {
+        if id == "workflows" {
+            workflows::open();
+            return;
+        }
         let Some((feature, _)) = crate::guidance_catalog::resolve(id) else {
             return;
         };
@@ -301,6 +336,40 @@ pub fn Workspace() -> Element {
         *slot.borrow_mut() = Some(Rc::new(move |command| {
             if let Some(kind) = command.get("type").and_then(|v| v.as_str()) {
                 let mut next = workspace.get();
+                if kind == "workflow" {
+                    match command["action"].as_str().unwrap_or_default() {
+                        "open" | "start" | "close" | "import-recipe" | "restore" => {
+                            next.navigate(Destination::Workflows)
+                        }
+                        "show-tool" => {
+                            let target = crate::SNAPSHOT.with(|slot| {
+                                slot.borrow().workflow["active"]["current"]["destination"]
+                                    .as_str()
+                                    .unwrap_or("document")
+                                    .to_owned()
+                            });
+                            match target.as_str() {
+                                "home" => next.navigate(Destination::Home),
+                                "files" => next.navigate(Destination::Files),
+                                "projects" => {
+                                    next.navigate(Destination::Files);
+                                    file_inputs.show_projects.set_if_changed(true);
+                                }
+                                "workflows" => next.navigate(Destination::Workflows),
+                                "settings" => next.navigate(Destination::Settings),
+                                "tools" => next.navigate(Destination::Tools),
+                                "document" => next.show_document(true),
+                                _ => {
+                                    if let Some(pane) = Pane::from_key(&target) {
+                                        next.open(pane);
+                                    }
+                                }
+                            }
+                        }
+                        "select-page" | "open-result" => next.show_document(true),
+                        _ => {}
+                    }
+                }
                 if kind.starts_with("storage-") {
                     file_inputs.show_projects.set_if_changed(false);
                 } else if kind.starts_with("project-") {
@@ -465,9 +534,9 @@ pub fn Workspace() -> Element {
         move || {
             let mut controls: Vec<BoxedValue> = Vec::new();
             for (index, item) in items.iter().enumerate().take(NAVIGATION.len() - 1) {
-                if index == 4 {
+                if index == 5 {
                     controls.push(Control::boxed(&headers[0]));
-                } else if index == 9 {
+                } else if index == 10 {
                     controls.push(Control::boxed(&headers[1]));
                 }
                 controls.push(Control::boxed(item));
@@ -483,12 +552,12 @@ pub fn Workspace() -> Element {
         header.set_is_visible(editor);
     }
     for (index, item) in nav_items.iter().enumerate() {
-        let global = index < 4 || index == NAVIGATION.len() - 1;
+        let global = index < 5 || index == NAVIGATION.len() - 1;
         item.set_is_visible(global || editor);
         item.set_is_enabled(if state.camera_open {
-            index == 3
+            index == 4
         } else {
-            (global && index != 3) || !state.pages.is_empty()
+            (global && index != 4) || !state.pages.is_empty()
         });
     }
     let active_nav = intent.navigation_selection(destination);
@@ -582,7 +651,7 @@ pub fn Workspace() -> Element {
                     text_trimming:<dyn TextTrimming>::character_ellipsis(),vertical_alignment:VerticalAlignment::Center}
                 Border{Grid.column:1,
                     {compact_button("pane-guide","Guide me through this tool","guide",true,false,
-                        move || guidance::start(crate::guidance_catalog::for_destination(selected_panel.key())))}
+                        move || workflows::start_tool(crate::guidance_catalog::for_destination(selected_panel.key())))}
                 }
                 Border{Grid.column:2,
                     {compact_button("pane-help","Help for this tool","help",true,false,
@@ -617,7 +686,7 @@ pub fn Workspace() -> Element {
     let body = rsx! {Grid{name:"workspace-surface",
         on_size_changed:move |event|surface_size.set_if_changed((event.new_size().width,event.new_size().height)),
         Grid{is_visible:editor,column_definitions:format!("*,{right_width}"),
-            Grid{row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{56}else{0}),
+            Grid{row_definitions:format!("{},*,{},{}",if operation||intent.focus{0}else{48},if operation{0.0}else{layout.pagebar_height()},if operation{toolbars::operation_height(&state,layout)}else{0.0}),
                 Border{is_visible:!operation&&!intent.focus,{toolbars::context(&state,layout,workspace)}}
                 {scroll_viewer().name("document-scroll").grid_row(1)
                     .horizontal_scroll_bar_visibility(ScrollBarVisibility::Auto)
@@ -640,6 +709,8 @@ pub fn Workspace() -> Element {
             {catalog::catalog(&state,(width-layout.navigation_width).max(1.0),open)}
         }
         Border{is_visible:destination==Destination::Settings,{settings::view(&state,layout)}}
+        Border{is_visible:destination==Destination::Workflows,
+            {if destination==Destination::Workflows {workflows::view(&state,(width-layout.navigation_width).max(1.0))}else{Element::Empty}}}
     }};
     let navigation = navigation_view()
         .name("workspace-navigation")
@@ -718,6 +789,9 @@ pub fn Workspace() -> Element {
                     }
                 }),
                 Destination::Tools => "Choose a task for your document.".into(),
+                Destination::Workflows => {
+                    "Workflows guide your work and keep completed steps ready to resume.".into()
+                }
                 Destination::Settings => "Appearance and workspace preferences".into(),
                 Destination::Document => state.status.clone(),
             }
@@ -736,7 +810,8 @@ pub fn Workspace() -> Element {
         dynamic_resource(Border::background_property(),"SolidBackgroundFillColorBaseBrush"),
         Grid{row_definitions:format!("{},Auto,*,Auto,{},{}",layout.header_height,layout.taskbar_height,layout.status_height),
             Border{is_visible:layout.header_height>0.0,{toolbars::header(&state,layout,workspace,destination)}}
-            Border{Grid.row:1,is_visible:guidance::active(),{guidance::guide_top(width,height)}}
+            Border{Grid.row:1,is_visible:guidance::active()||(editor&&workflows::companion_available(&state)&&!state.camera_open),
+                {if guidance::active(){guidance::guide_top(width,height)}else if editor&&!state.camera_open{workflows::companion(&state,width)}else{Element::Empty}}}
             Border{Grid.row:2,{navigation}}
             Border{Grid.row:3,is_visible:guidance::active(),{guidance::guide_bottom(width)}}
             Border{Grid.row:4,is_visible:layout.taskbar_height>0.0,{toolbars::taskbar(&state,layout,workspace)}}

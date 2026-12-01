@@ -15,6 +15,7 @@ export function ocrSourceKey(page, maxSide = 2600) {
     pdfImportedAnnotationIds: page.pdfImportedAnnotationIds || [],
     rotation: page.rotation,
     crop: page.crop,
+    cropAspect: page.cropAspect || 'auto',
     adjustments: page.adjustments,
     maxSide,
   });

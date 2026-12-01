@@ -109,7 +109,7 @@ fn find_control(name: &str, visible: bool) -> Option<Ref<Control>> {
     })
 }
 
-fn focus_later(name: &str, reveal: bool) {
+pub(crate) fn focus_later(name: &str, reveal: bool) {
     // Guidance state is intentionally outside document snapshots. Schedule its
     // native render before looking up a newly opened card's focus target;
     // otherwise the callback runs against the previous retained tree and the
@@ -295,33 +295,15 @@ pub fn ticket(command: &Value) -> Option<String> {
     let token = STATE.with(|slot| {
         let mut state = slot.borrow_mut();
         let guide = state.guide.as_mut()?;
-        let (feature, action) = catalog::resolve(&guide.definition().id)?;
+        let (_, action) = catalog::resolve(&guide.definition().id)?;
         if guide.status() != WizardStatus::Active
             || guide.current_step().id != "perform"
             || !action.matches(command)
         {
             return None;
         }
-        if action.operation.is_some()
-            && feature
-                .actions
-                .iter()
-                .filter(|candidate| {
-                    candidate.command == action.command && candidate.operation == action.operation
-                })
-                .count()
-                > 1
-        {
-            // Some PDF operations share a transport shape (e.g. moving a tag
-            // up/down). A named guide also requires the intended native button.
-            let origin = top_level().and_then(|top| top.focus_manager().get_focused_element());
-            if !origin.is_some_and(|control| {
-                control
-                    .get_self_and_visual_ancestors()
-                    .any(|visual| visual.name().as_deref() == Some(action.anchor.as_str()))
-            }) {
-                return None;
-            }
+        if !matches_action(&guide.definition().id, command) {
+            return None;
         }
         guide
             .begin_action("perform")
@@ -332,6 +314,39 @@ pub fn ticket(command: &Value) -> Option<String> {
         invalidate();
     }
     token
+}
+
+/// Shared by legacy instructional guides and durable tool workflows. Operation
+/// shape alone is insufficient when sibling buttons share one transport kind.
+pub fn matches_action(id: &str, command: &Value) -> bool {
+    let Some((feature, action)) = catalog::resolve(id) else {
+        return false;
+    };
+    if !action.matches(command) {
+        return false;
+    }
+    if action.operation.is_some()
+        && feature
+            .actions
+            .iter()
+            .filter(|candidate| {
+                candidate.command == action.command && candidate.operation == action.operation
+            })
+            .count()
+            > 1
+    {
+        // Some PDF operations share a transport shape (e.g. moving a tag
+        // up/down). A named guide also requires the intended native button.
+        let origin = top_level().and_then(|top| top.focus_manager().get_focused_element());
+        if !origin.is_some_and(|control| {
+            control
+                .get_self_and_visual_ancestors()
+                .any(|visual| visual.name().as_deref() == Some(action.anchor.as_str()))
+        }) {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn receipt(value: &Value) -> bool {
@@ -573,6 +588,7 @@ fn topic_for_visual(visual: &Visual) -> String {
             ("storage-", "files"),
             ("page-", "pages"),
             ("settings-", "settings"),
+            ("workflow-", "workflows"),
         ] {
             if name.starts_with(prefix) {
                 return id.into();
@@ -779,7 +795,11 @@ fn invoke(kind: &'static str) {
     command(&json!({"type":kind}));
 }
 pub fn start(id: &str) {
-    command(&json!({"type":"guide-start","id":id}));
+    // Visible Guide me actions start the executable workflow. The legacy
+    // guide-start presentation command stays available to embedding hosts.
+    command(&json!({"type":"help-close"}));
+    command(&json!({"type":"guide-cancel"}));
+    crate::workflows::start_tool(id);
 }
 pub fn help(id: &str) {
     command(&json!({"type":"help-open","id":id}));
@@ -965,7 +985,7 @@ pub fn overlay(width: f64, height: f64) -> Element {
             back: Some(Rc::new(|| invoke("help-back"))),
             forward: Some(Rc::new(|| invoke("help-forward"))),
             show_target: Some(Rc::new(|| invoke("help-show"))),
-            start_guide: Some(Rc::new(move || start(&id))),
+            start_guide: catalog::resolve(&id).map(|_| Rc::new(move || start(&id)) as Rc<dyn Fn()>),
             related: Some(Rc::new(|id| self::help(id))),
         },
     )

@@ -210,6 +210,30 @@ async function startGuide(id) {
   return waitGuide(`g.id===${JSON.stringify(id)}&&g.status==='active'&&g.index===0`);
 }
 
+async function workflowStarted(id) {
+  const feature = manifest.find((item) => item.id === id);
+  const primary = feature?.actions.find(
+    (item) => item.id === feature.primary || item.command === feature.primary,
+  );
+  const resolvedId = primary ? `${feature.id}/${primary.id}` : id;
+  await page.waitFor(
+    `(()=>{const a=${stateExpression}.workflow?.active;return a?.templateId===${JSON.stringify(`tool:${resolvedId}`)}&&a.current?.id==='prepare'&&!['cancelled','canceled','completed','succeeded'].includes(a.status);})()`,
+    20_000,
+  );
+  const active = (await state()).workflow.active;
+  assert(
+    (await workspace()).destination === 'workflows',
+    'Guide me did not open the workflow workspace',
+  );
+  assert(!(await guidance()).help.visible, 'Help remained over the workflow');
+  assert(!(await guidance()).guide, 'Guide me kept a competing legacy guide active');
+  await nativeCommand({ type: 'workflow', action: 'cancel', runId: active.id });
+  await page.waitFor(
+    `(()=>{const r=${stateExpression}.workflow?.active;return !r||['cancelled','canceled'].includes(r.status);})()`,
+    20_000,
+  );
+}
+
 async function actionStep(touch = false) {
   await activate('guide-next', touch);
   return waitGuide('g.index===1');
@@ -548,7 +572,10 @@ async function verifyLayouts() {
       }
       const helpImage = await screenshot(`${viewport.name}-${theme}-help`);
       await activate('help-start-guide', viewport.touch);
-      await waitGuide("g.id==='pages/rotate'&&g.status==='active'&&g.index===0");
+      await workflowStarted('pages/rotate');
+      // The visible entry now opens a durable executable workflow. Keep the
+      // explicit legacy embedding contract's adaptive layout regression too.
+      await startGuide('pages/rotate');
       await actionStep(viewport.touch);
       assert(
         !(await guidance()).guide.canAdvance,
@@ -625,7 +652,8 @@ async function verifyNativeLibrary() {
     await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
     assert(topicId((await guidance()).help) === 'pages', `${mode} library opened the wrong task`);
     await activate('help-start-guide');
-    await waitGuide("g.id==='pages'&&g.status==='active'");
+    await workflowStarted('pages');
+    await startGuide('pages');
     await closeGuide();
   }
   await unchanged(before, 'Opening a library task executed a document command');

@@ -1,7 +1,7 @@
 /** Completion receipts for native guides. Ordinary commands take the existing
  * path; only a command carrying an opaque native ticket is observed. No editor
  * snapshots, source bytes, credentials, or command arguments are retained. */
-export function createGuidanceBridge(studio, runtime, pickers = {}) {
+export function createGuidanceBridge(studio, runtime, pickers = {}, { observer = null } = {}) {
   const pending = new Map();
   let enabled = false;
   let expectedCommand = '';
@@ -36,12 +36,17 @@ export function createGuidanceBridge(studio, runtime, pickers = {}) {
   function reply(operation, status, message = '') {
     if (operation.done) return;
     operation.done = true;
-    runtime.studioGuidanceReceipt?.(JSON.stringify({ token: operation.token, status, message }));
+    if (operation.token)
+      runtime.studioGuidanceReceipt?.(JSON.stringify({ token: operation.token, status, message }));
+    if (operation.workflow)
+      return observer
+        .finishCommand(operation.workflow, status, message)
+        .catch((error) => observer.failed(error));
   }
   function outcome(operation) {
     if (operation.cancelled) return reply(operation, 'cancelled');
     const error = operation.error;
-    reply(operation, error ? 'failed' : 'succeeded', error || '');
+    return reply(operation, error ? 'failed' : 'succeeded', error || '');
   }
   function invoke(operation, action) {
     // run() captures this object before its first await. Reentrant commands and
@@ -56,12 +61,16 @@ export function createGuidanceBridge(studio, runtime, pickers = {}) {
   }
   async function complete(operation, action) {
     try {
+      // The chooser opens synchronously; its file operation waits for the
+      // durable workflow ticket before it can modify the document.
+      if (operation.workflow) await operation.workflow.ready;
+      if (operation.workflow) observer.validateCommand(operation.workflow);
       const result = await invoke(operation, action);
-      outcome(operation);
+      await outcome(operation);
       return result;
     } catch (error) {
       failed(operation, error);
-      outcome(operation);
+      await outcome(operation);
       // The command boundary owns user-facing error presentation.
       throw error;
     }
@@ -94,7 +103,16 @@ export function createGuidanceBridge(studio, runtime, pickers = {}) {
           if (typeof ticket === 'string' && ticket) command = { ...command, guidance: ticket };
         }
         const pickerControl = pickers[pickerFor[command?.type]];
-        if (!command?.guidance || typeof command.guidance !== 'string') {
+        let workflow = null;
+        if (observer) {
+          try {
+            workflow = observer.beginCommand(command);
+          } catch (error) {
+            observer.failed(error);
+            return;
+          }
+        }
+        if ((!command?.guidance || typeof command.guidance !== 'string') && !workflow) {
           // A normal command may reuse a chooser that was opened by a guide.
           // Its eventual selection belongs to the new command, never the guide.
           const previous = pickerControl && pending.get(pickerControl);
@@ -104,7 +122,7 @@ export function createGuidanceBridge(studio, runtime, pickers = {}) {
           }
           return dispatch(command);
         }
-        const operation = { token: command.guidance, done: false };
+        const operation = { token: command.guidance, workflow, done: false };
         // A busy gate is a rejected attempt, not successful completion.
         if (isBusy()) {
           reply(operation, 'failed', busyMessage);

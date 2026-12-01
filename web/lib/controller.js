@@ -56,6 +56,14 @@ import { ActivePreviewScheduler, activePreviewResolution } from './active-previe
 import { ProjectLibrary } from './project-library.js';
 import { DocumentToolsWorkspace } from './document-tools.js';
 import { UiStateTransport } from './ui-state-transport.js';
+import { ScanBatchWorkspace } from './scan-batch-workspace.js';
+import { batchPageBinding, tagCaptureBatch } from './scan-batch.js';
+
+function recordScanReport(studio, page, analysis) {
+  (studio.scanReports ||= new Map()).set(page.id, scanReport(analysis));
+  (studio.scanReportBindings ||= new Map()).set(page.id, batchPageBinding(page));
+  studio.scanReportsRevision = (studio.scanReportsRevision || 0) + 1;
+}
 
 export class StudioController {
   constructor(runtime, { storageConfig = globalThis.pdfStudioStorageConfig || {} } = {}) {
@@ -66,6 +74,7 @@ export class StudioController {
     this.processor = new Processor();
     this.selectedId = null;
     this.selection = new Set();
+    this.selectionRevision = 0;
     this.tool = 'select';
     this.zoom = 1;
     this.pageLayout = 'single';
@@ -121,6 +130,10 @@ export class StudioController {
     this.annotationStamp = 'APPROVED';
     this.selectedAnnotationId = null;
     this.scanReports = new Map();
+    this.scanReportBindings = new Map();
+    this.scanReportsRevision = 0;
+    this.scanBatch = new ScanBatchWorkspace(this);
+    this.captureBatchId = null;
     this.documentLocations = new Map();
     this.storageSaveOperation = null;
     this.exportNotices = null;
@@ -206,6 +219,7 @@ export class StudioController {
       pdfEditing: this.pdfEditing?.snapshot() || null,
       signing: this.signing?.snapshot() || null,
       documentTools: this.documentTools?.snapshot() || null,
+      workflow: this.workflows?.snapshot() || null,
       canPasteAnnotation: !!this.annotationClipboard,
       pages: this.document.pages.map((p) => {
         const [width, height] = pipelinePlan(p, p.width, p.height).logicalSize;
@@ -333,6 +347,7 @@ export class StudioController {
     } catch {
       /* PDF embeds its own font; the preview falls back to system sans-serif. */
     }
+    await this.workflows?.initialize();
   }
   ensureSelection() {
     const pageIds = new Set(this.document.pages.map((page) => page.id));
@@ -626,6 +641,7 @@ export class StudioController {
   };
   async importFiles(files) {
     files = [...files];
+    const captureBatchId = crypto.randomUUID();
     if (files.some((file) => /\.xfdf$/i.test(file.name || ''))) {
       if (files.length !== 1)
         throw new Error('Import a comment file on its own into the open document.');
@@ -657,13 +673,16 @@ export class StudioController {
       try {
         if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')) {
           imported.push(
-            ...(await importPdf(
-              file,
-              this.assets,
-              this.progressUpdate,
-              MAX_PAGES - this.document.pages.length - imported.length,
-              { lazy: true },
-            )),
+            ...tagCaptureBatch(
+              await importPdf(
+                file,
+                this.assets,
+                this.progressUpdate,
+                MAX_PAGES - this.document.pages.length - imported.length,
+                { lazy: true },
+              ),
+              { id: captureBatchId, kind: 'import', sourceName: file.name },
+            ),
           );
           continue;
         }
@@ -674,11 +693,16 @@ export class StudioController {
           );
         const id = await this.assets.put(file);
         imported.push(
-          newPage(
-            id,
-            file.name || `Scan ${this.document.pages.length + imported.length + 1}`,
-            image.originalWidth,
-            image.originalHeight,
+          ...tagCaptureBatch(
+            [
+              newPage(
+                id,
+                file.name || `Scan ${this.document.pages.length + imported.length + 1}`,
+                image.originalWidth,
+                image.originalHeight,
+              ),
+            ],
+            { id: captureBatchId, kind: 'import', sourceName: file.name },
           ),
         );
       } catch (error) {
@@ -787,7 +811,7 @@ export class StudioController {
     });
     const result = analysis.detection;
     if (epoch !== this.interactionEpoch || this.page?.id !== page.id) return;
-    this.scanReports.set(page.id, scanReport(analysis));
+    recordScanReport(this, page, analysis);
     this.tool = 'crop';
     this.compare = false;
     const points = result.quad?.points.map((p) => [
@@ -810,7 +834,19 @@ export class StudioController {
     this.publish();
     await this.renderPreview();
   }
-  async analyzePages(ids, { enhance = false, prepare = false } = {}) {
+  async analyzePages(
+    ids,
+    { enhance = false, prepare = false, signal, beforePage, onProgress } = {},
+  ) {
+    const sourceDocument = this.document;
+    const assertCurrent = () => {
+      if (signal?.aborted)
+        throw signal.reason || new DOMException('Scan preparation cancelled.', 'AbortError');
+      if (this.document !== sourceDocument)
+        throw new Error(
+          'The document changed during scan preparation. Review the current pages and try again.',
+        );
+    };
     const pages = this.document.pages.filter((p) => ids.has(p.id));
     if (!pages.length) return;
     if (prepare && pages.some((p) => p.annotations.length))
@@ -821,18 +857,30 @@ export class StudioController {
     let cropped = 0,
       aligned = 0;
     for (const [index, original] of pages.entries()) {
+      await beforePage?.({ index, total: pages.length, pageId: original.id });
+      assertCurrent();
       this.progressUpdate(
         `Analyzing ${original.name} (${index + 1}/${pages.length})`,
         index / pages.length,
       );
-      const page = clone(original);
+      const page = {
+        ...original,
+        adjustments: { ...original.adjustments },
+        crop: original.crop ? clone(original.crop) : null,
+      };
       let detection = null,
         boundaryWarnings = [];
       if (prepare) {
         const source = await this.cropSource(page, 1400);
-        const found = await this.processor.call('analyze', source, {
-          aspect_ratio: cropRatio(page.cropAspect),
-        });
+        const found = await this.processor.call(
+          'analyze',
+          source,
+          {
+            aspect_ratio: cropRatio(page.cropAspect),
+          },
+          { signal },
+        );
+        assertCurrent();
         detection = found.detection;
         const crop = detectedCrop(detection, source.width, source.height);
         if (crop) {
@@ -853,8 +901,14 @@ export class StudioController {
           deskew: prepare ? 0 : page.adjustments.deskew,
         },
       };
-      const image = await this.processed(neutral, 1400);
-      const analysis = await this.processor.call('analyze', image, { detect_page: false });
+      const image = await this.processed(neutral, 1400, { signal });
+      const analysis = await this.processor.call(
+        'analyze',
+        image,
+        { detect_page: false },
+        { signal },
+      );
+      assertCurrent();
       if (detection) analysis.detection = detection;
       analysis.warnings = [...boundaryWarnings, ...(analysis.warnings || [])];
       page.adjustments = scanAdjustments(analysis, page.adjustments);
@@ -862,38 +916,60 @@ export class StudioController {
         page.adjustments.deskew = analysis.skew.degrees;
         aligned++;
       }
-      this.scanReports ||= new Map();
-      this.scanReports.set(page.id, scanReport(analysis));
-      measured.set(page.id, page);
+      recordScanReport(this, enhance || prepare ? page : original, analysis);
+      measured.set(page.id, { adjustments: page.adjustments, crop: page.crop });
+      onProgress?.({ completed: index + 1, total: pages.length });
     }
+    assertCurrent();
     if (enhance || prepare) {
-      this.change(prepare ? 'Prepare scans' : 'Auto-adjust scans', (doc) => {
-        for (const page of doc.pages) {
-          const next = measured.get(page.id);
-          if (!next) continue;
-          page.adjustments = next.adjustments;
-          if (prepare) page.crop = next.crop;
-          page.ocr = [];
-          page.ocrText = '';
-        }
-      });
+      this.change(
+        prepare ? 'Prepare scans' : 'Auto-adjust scans',
+        (doc) => {
+          doc.pages = doc.pages.map((page) => {
+            const next = measured.get(page.id);
+            return next
+              ? {
+                  ...page,
+                  adjustments: next.adjustments,
+                  ...(prepare ? { crop: next.crop } : {}),
+                  ocr: [],
+                  ocrText: '',
+                }
+              : page;
+          });
+        },
+        { structural: true, invalidatedPageIds: [...measured.keys()] },
+      );
       this.tool = 'select';
       this.compare = false;
       this.draftCrop = null;
-      void this.refreshThumbnails(
-        pages.map((p) => this.document.pages.find((current) => current.id === p.id)),
-      );
+      void this.refreshThumbnails();
     }
     this.status = prepare
       ? `Prepared ${pages.length} page${pages.length === 1 ? '' : 's'} · ${cropped} crops · ${aligned} alignment measurements accepted. Review scan diagnostics.`
       : `${enhance ? 'Adjusted' : 'Analyzed'} ${pages.length} page${pages.length === 1 ? '' : 's'} using measured image quality.`;
     this.publish();
   }
-  async capture() {
+  async capture({ replacePageId = null } = {}) {
     const epoch = this.camera.epoch,
-      documentId = this.document.id;
+      documentId = this.document.id,
+      replacement = replacePageId
+        ? this.document.pages.find((page) => page.id === replacePageId)
+        : null;
+    if (replacePageId && (!replacement || replacement.pdfSourceId))
+      throw new Error('Choose a captured image page to retake.');
+    if (replacement?.annotations?.length)
+      throw new Error(
+        'This page contains review annotations. Preserve or remove them before replacing its image.',
+      );
     const check = () => {
-      if (!this.cameraOpen || this.camera.epoch !== epoch || this.document.id !== documentId)
+      if (
+        !this.cameraOpen ||
+        this.camera.epoch !== epoch ||
+        this.document.id !== documentId ||
+        (replacement &&
+          this.document.pages.find((page) => page.id === replacement.id) !== replacement)
+      )
         throw new DOMException('Camera capture cancelled.', 'AbortError');
     };
     check();
@@ -904,12 +980,24 @@ export class StudioController {
     check();
     const id = await this.assets.put(blob);
     check();
-    const page = newPage(
-      id,
-      `Scan ${this.document.pages.length + 1}`,
-      image.originalWidth,
-      image.originalHeight,
-    );
+    const page = tagCaptureBatch(
+      [
+        newPage(
+          id,
+          `Scan ${this.document.pages.length + 1}`,
+          image.originalWidth,
+          image.originalHeight,
+        ),
+      ],
+      {
+        id: replacement?.captureBatchId || (this.captureBatchId ||= crypto.randomUUID()),
+        kind: 'camera',
+      },
+    )[0];
+    if (replacement) {
+      page.id = replacement.id;
+      page.name = replacement.name;
+    }
     const points = result.quad?.points.map((p) => [
       Math.max(0, Math.min(1, p.x / Math.max(1, image.width - 1))),
       Math.max(0, Math.min(1, p.y / Math.max(1, image.height - 1))),
@@ -918,8 +1006,16 @@ export class StudioController {
     page.adjustments = scanAdjustments(analysis);
     if (page.crop && analysis.paper_like && reliableSkew(analysis.skew))
       page.adjustments.deskew = analysis.skew.degrees;
-    this.scanReports.set(page.id, scanReport(analysis));
-    this.change('Capture page', (doc) => doc.pages.push(page), { render: false });
+    recordScanReport(this, page, analysis);
+    this.change(
+      replacement ? 'Retake scan page' : 'Capture page',
+      (doc) => {
+        if (replacement)
+          doc.pages[doc.pages.findIndex((item) => item.id === replacement.id)] = page;
+        else doc.pages.push(page);
+      },
+      { render: false },
+    );
     this.selectedId = page.id;
     this.selection = new Set([page.id]);
     this.cameraStatus = `Captured ${this.document.pages.length} page${this.document.pages.length === 1 ? '' : 's'}. Position the next page, or choose Done to review.`;
@@ -958,8 +1054,8 @@ export class StudioController {
     );
     this.status = `Recognized ${result.words.length} words. Export PDF to include searchable text.`;
   }
-  async createPdf(selectedOnly = false) {
-    const document = clone(this.document);
+  async createPdf(selectedOnly = false, { sourceDocument = this.document } = {}) {
+    const document = clone(sourceDocument);
     // Selection must not discard the source-wide redaction boundary: retained
     // sibling pages can reference hidden content from an omitted redacted page.
     const redactedSourceIds = new Set(

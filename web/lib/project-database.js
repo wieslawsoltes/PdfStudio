@@ -163,6 +163,78 @@ export class ProjectDatabase {
       return publicMetadata(metadata);
     });
   }
+  /** Create all split outputs and their recovery receipt in one transaction.
+   * Never overwrites an existing project or changes the open recovery pointer. */
+  createBatch(values, { idempotencyKey, signal } = {}) {
+    if (!Array.isArray(values) || !values.length || values.length > 1000)
+      throw new Error('Create between 1 and 1,000 output projects in one batch.');
+    if (
+      typeof idempotencyKey !== 'string' ||
+      !idempotencyKey ||
+      idempotencyKey.length > 4096 ||
+      /[\u0000-\u001f\u007f]/.test(idempotencyKey)
+    )
+      throw new Error('Invalid batch output receipt identity.');
+    const outputs = values.map((value) => this.validate(structuredClone(value)));
+    const ids = new Set(outputs.map((value) => value.id));
+    if (
+      ids.size !== outputs.length ||
+      outputs.some((value) => !value.pages.length) ||
+      outputs.reduce((count, value) => count + value.pages.length, 0) > 10000
+    )
+      throw new Error(
+        'Batch outputs must have unique identities and contain at most 10,000 pages.',
+      );
+    for (const output of outputs) output.title = validTitle(output.title);
+    // modified is a write timestamp; stable payload equality governs replay.
+    const signature = JSON.stringify(outputs.map(({ modified: _modified, ...value }) => value));
+    if (signature.length > 32 * 1024 * 1024)
+      throw new Error('Batch project metadata exceeds 32 MB. Create smaller batches.');
+    const database = this.database();
+    if (!database) return Promise.reject(new Error('Local browser storage is unavailable.'));
+    const receiptKey = `batch-output:${idempotencyKey}`;
+    return databaseTransaction(
+      database,
+      ['documents', CATALOG, 'assets', ASSET_FRAGMENT_STORE],
+      'readwrite',
+      async (transaction) => {
+        const documents = transaction.objectStore('documents'),
+          catalog = transaction.objectStore(CATALOG);
+        const receipt = await requestValue(documents.get(receiptKey));
+        if (receipt) {
+          if (receipt.signature !== signature)
+            throw new Error(
+              'This batch receipt belongs to different output content. Preview a new batch.',
+            );
+          return { created: false, outputs: receipt.outputs };
+        }
+        for (const output of outputs) {
+          if (await requestValue(catalog.get(output.id)))
+            throw new Error('A batch output identity already exists. Preview the batch again.');
+        }
+        const originals = new Set(outputs.flatMap((output) => [...this.assetIds(output)]));
+        await validateStoredAssets(transaction, originals);
+        const time = now(),
+          result = [];
+        for (const output of outputs) {
+          const metadata = metadataFor(output, null, time);
+          documents.put(output, projectKey(output.id));
+          catalog.put(metadata);
+          this.rememberRevision(transaction, metadata);
+          result.push(publicMetadata(metadata));
+        }
+        documents.put({ version: 1, signature, outputs: result }, receiptKey);
+        return { created: true, outputs: result };
+      },
+      { signal },
+    ).catch((error) => {
+      // A cancelled IndexedDB transaction can make an awaiting continuation
+      // observe TransactionInactiveError before onabort settles. Preserve the
+      // cancellation contract; the transaction has committed no outputs.
+      if (signal?.aborted) throw new DOMException('Batch output creation cancelled.', 'AbortError');
+      throw error;
+    });
+  }
   list({ view = 'recent', query = '', limit = 100 } = {}) {
     return this.page({ view, query, pageSize: limit }).then(({ items }) => items);
   }
@@ -246,6 +318,22 @@ export class ProjectDatabase {
         documents.put({ projectId: id }, 'current');
         this.rememberRevision(transaction, metadata);
         return document;
+      },
+    );
+  }
+  /** Read an output for export without selecting it or acquiring an edit lease. */
+  read(id) {
+    return this.transaction(
+      ['documents', CATALOG, 'assets', ASSET_FRAGMENT_STORE],
+      'readonly',
+      async (transaction) => {
+        await this.metadata(transaction, id);
+        const snapshot = await requestValue(
+          transaction.objectStore('documents').get(projectKey(id)),
+        );
+        if (!snapshot)
+          throw new Error('The saved project snapshot is missing. Open a saved project file.');
+        return this.validateOriginals(transaction, this.validate(snapshot));
       },
     );
   }

@@ -31,6 +31,7 @@ mod text_tools;
 mod thumbnail_priority;
 mod toolbars;
 mod widgets;
+mod workflows;
 mod workspace;
 
 use ferroui_base::media::imaging::Bitmap;
@@ -161,6 +162,11 @@ pub fn guidance_receipt(receipt: &Value) -> bool {
 }
 pub fn guidance_state() -> Value {
     guidance::diagnostics()
+}
+/// Match a workflow's intended manual action through the same native focus and
+/// transport checks as the contextual guidance system.
+pub fn workflow_matches_action(id: &str, command: &Value) -> bool {
+    guidance::matches_action(id, command)
 }
 
 /// The actual displayed image rectangle in the supplied visual root's CSS

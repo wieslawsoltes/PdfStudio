@@ -5,6 +5,7 @@ use crate::{
     page_layout::ReadingPosition,
     state::UiSnapshot,
     widgets::*,
+    workflows,
     workspace::{AdaptiveLayout, Destination, Pane, Workspace},
 };
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
@@ -263,12 +264,53 @@ pub fn context(
     }}
 }
 
+pub fn operation_height(state: &UiSnapshot, layout: AdaptiveLayout) -> f64 {
+    if layout.width < 900.0 && workflows::camera_action_present(state, "capture-next-document") {
+        104.0
+    } else {
+        56.0
+    }
+}
+
 pub fn operation(state: &UiSnapshot, layout: AdaptiveLayout) -> Element {
     if state.camera_open {
-        rsx! {Grid{name:"operation-bar",height:56.0,column_definitions:"*,*,*",margin:(6.0,0.0),
-            Border{vertical_alignment:VerticalAlignment::Center,{named_button("camera-capture","Capture","camera",!state.busy,true,||command("camera-capture"))}}
+        let next_document = workflows::camera_action_present(state, "capture-next-document");
+        let wrapped = next_document && layout.width < 900.0;
+        let retake = state.workflow["active"]["current"]["id"].as_str() == Some("quality")
+            && workflows::camera_action_available(state, "camera-retake");
+        let capture = if retake {
+            workflows::camera_button(
+                state,
+                "workflow-camera-retake",
+                "camera-retake",
+                if layout.phone {
+                    "Retake"
+                } else {
+                    "Retake page"
+                },
+                "camera",
+                true,
+            )
+        } else {
+            named_button(
+                "camera-capture",
+                "Capture",
+                "camera",
+                !state.busy,
+                true,
+                || command("camera-capture"),
+            )
+        };
+        rsx! {Grid{name:"operation-bar",height:operation_height(state,layout),
+            column_definitions:if next_document&&!wrapped{"*,*,*,*"}else{"*,*,*"},
+            row_definitions:if wrapped{"56,48"}else{"56"},margin:(6.0,0.0),
+            Border{vertical_alignment:VerticalAlignment::Center,{capture}}
             Border{Grid.column:1,vertical_alignment:VerticalAlignment::Center,{named_button("camera-switch","Switch","refresh",!state.busy,false,||command("camera-switch"))}}
             Border{Grid.column:2,vertical_alignment:VerticalAlignment::Center,{named_button("camera-close","Done","accept",true,false,||command("camera-close"))}}
+            {if next_document {border().grid_row(if wrapped{1}else{0}).grid_column(if wrapped{0}else{3})
+                .grid_column_span(if wrapped{3}else{1}).vertical_alignment(VerticalAlignment::Center)
+                .child(workflows::camera_button(state,"workflow-camera-next-document","capture-next-document","Start next document","document",false)).into_element()
+            } else {Element::Empty}}
         }}
     } else if state.tool == "crop" {
         rsx! {Grid{name:"operation-bar",height:56.0,column_definitions:"44,44,*,Auto,Auto",margin:(6.0,0.0),

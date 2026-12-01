@@ -386,6 +386,14 @@ export class AssetStore {
       );
     return this.library.save(snapshot);
   }
+  async createProjectBatch(documents, options) {
+    const snapshots = documents.map((document) => validateProject(structuredClone(document)));
+    if (snapshots.some((document) => [...assetIds(document)].some((id) => this.unsaved.has(id))))
+      throw new Error(
+        'Some originals are only in memory. Save a project file before creating batch outputs.',
+      );
+    return this.library.createBatch(snapshots, options);
+  }
   async restore() {
     if (!this.db) return null;
     return this.library.restoreCurrent();
@@ -398,6 +406,9 @@ export class AssetStore {
   }
   openProject(id) {
     return this.library.open(id);
+  }
+  readProject(id) {
+    return this.library.read(id);
   }
   renameProject(id, title) {
     return this.library.rename(id, title);

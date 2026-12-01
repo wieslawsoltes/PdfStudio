@@ -170,9 +170,11 @@ pub fn view(state: &UiSnapshot, layout: AdaptiveLayout, workspace: Signal<Worksp
             }
             {body}
             {surface(rsx! {StackPanel{name:"home-guidance",spacing:design::ITEM_GAP,
-                {icon_heading("A little guidance when you need it","guide")}
-                {caption("Follow a task step by step, or explain a control while you work.")}
+                {icon_heading("Finish a task from start to saved document","workflows")}
+                {caption("Capture a stack of pages, review scan quality, arrange documents, or follow an editing workflow. Manual tools stay available at every step.")}
                 {action_grid([
+                    panel_button("home-workflows","Workflows","workflows",true,true,
+                        crate::workflows::open),
                     panel_button("home-guides","Guided tasks","guide",true,false,
                         ||dispatch(json!({"type":"guide-library"}))),
                     panel_button("home-help","Help & guides","help",true,false,

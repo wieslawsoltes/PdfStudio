@@ -62,6 +62,7 @@ export function installCommands(studio, pickers) {
         studio.appearance?.setPreference(value);
         return;
       }
+      if (type === 'workflow') return studio.workflows?.handle(command);
       if (
         (studio.busy || studio.storage?.busy) &&
         !['camera-close', 'crop-cancel', 'storage-cancel'].includes(type)
@@ -130,6 +131,7 @@ export function installCommands(studio, pickers) {
           studio.selectedId = null;
           studio.selectedAnnotationId = null;
           studio.selection.clear();
+          studio.selectionRevision = (studio.selectionRevision || 0) + 1;
           studio.tool = 'select';
           studio.draftCrop = null;
           studio.compare = false;
@@ -173,6 +175,7 @@ export function installCommands(studio, pickers) {
           return studio.run('Adding page…', () => studio.addBlank());
         case 'camera':
           invalidate();
+          studio.captureBatchId = crypto.randomUUID();
           return studio.run('Starting camera…', async () => {
             studio.cameraOpen = true;
             studio.tool = 'select';
@@ -240,6 +243,7 @@ export function installCommands(studio, pickers) {
           invalidate();
           if (command.value) studio.selection.add(command.id);
           else studio.selection.delete(command.id);
+          studio.selectionRevision = (studio.selectionRevision || 0) + 1;
           studio.publish();
           return;
         case 'select-all':
@@ -301,6 +305,7 @@ export function installCommands(studio, pickers) {
             doc.pages = doc.pages.filter((p) => !ids.has(p.id));
           });
           studio.selection.clear();
+          studio.selectionRevision = (studio.selectionRevision || 0) + 1;
           studio.ensureSelection();
           studio.publish();
           return;

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 // Each suite owns an isolated browser/profile. Run all of them so a failure in
 // an existing workflow does not hide diagnostics for a newly integrated tool.
 const suites = [
+  'tests/browser-workflows.mjs',
   'tests/browser-guidance.mjs',
   'tests/browser-asset-revisions.mjs',
   'tests/browser-pdf-performance.mjs',

@@ -8,7 +8,7 @@ Pdf Studio is a document creation and review workspace built with **FerroUI**, i
 
 ## One Fluent workspace across desktop and mobile
 
-One native FerroUI NavigationView connects **Home, Files, All tools, Document, and Settings**. Wide desktops start with labeled navigation; smaller windows use a compact rail, and phones use an overlay menu. Document tasks are grouped within the Document destination. Home offers a clear open/create/resume workflow, Files puts browsing first, and All tools groups searchable actions into editing/review, page preparation, sharing/signing, and adding/opening content.
+One native FerroUI NavigationView connects **Home, Files, All tools, Workflows, Document, and Settings**. Wide desktops start with labeled navigation; smaller windows use a compact rail, and phones use an overlay menu. Document tasks are grouped within the Document destination. Home offers a clear open/create/resume workflow, Files puts browsing first, and All tools groups searchable actions into editing/review, page preparation, sharing/signing, and adding/opening content.
 
 Opening a document starts on its canvas. One contextual toolbar contains selection, the active tool, undo/redo, task options, and focus. Every task drawer uses the right side on desktop; compact windows use bounded sheets. Phones have four labeled shortcuts: **Tools, Pages, Comments, and View**. Opening navigation hides an existing sheet until navigation closes, preserving its intent. Home, Files, All tools, and Settings have their own destination headers without document commands. See the [adaptive workspace](docs/adaptive-workspace.md) for exact sizing, focus, and dismissal behavior.
 
@@ -16,11 +16,13 @@ The document-title button opens **Document actions**. **Export PDF** creates a s
 
 ## Guided tasks and contextual help
 
-Use **Guided tasks** on Home or in All tools, the guide button in a task drawer, or **Help & guides** in the header. Each guide reuses the real editing controls and follows preparation, execution and review. During the action step, Next remains unavailable until its required operation succeeds; failed or cancelled actions can be retried. Leaving a guide preserves the document and form inputs and does not cancel an already-running operation.
+Open **Workflows** to scan a stack, organize documents, clean up or recognize many pages, edit and review a PDF, or compose a reusable sequence of tools. The native workspace shows prerequisites, real operations, quality findings, document previews and saved results. Pause/resume, cancellation, recovery history and portable recipes support long sessions. A companion strip returns to the current step while you use the ordinary editor. See [executable workflows](docs/workflows.md) and [batch scanning](docs/batch-scanning.md).
+
+**Guide me** from task drawers or **Help & guides** opens the corresponding tool workflow. Each workflow reuses the real editing controls and follows preparation, execution and review. During the action step, Continue remains unavailable until its required operation succeeds; failed or cancelled actions can be retried. Leaving a workflow preserves the document and form inputs and does not cancel an already-running operation.
 
 **F1** explains the focused control. **Shift+F1** lets you choose a control to explain without activating it. Help provides a clipped spotlight, searchable task library, related actions, Show tool and Guide me. Escape closes the help layer and restores focus. The same native help and wizard controls adapt to desktop, phone and short landscape layouts.
 
-The application catalog contains **32 feature areas and 310 named action guides**, with **342 area/action help topics**. It covers PDF objects, forms, scan cleanup, document structure, production, exports, certificates, e-signing, files, projects and settings. Action guides include document operations, preparatory steps, selections and view changes; some commands appear in more than one area. The generic engines and native presentation are reusable independently of Pdf Studio: see [guidance architecture and integration](docs/guidance.md).
+The application catalog contains **32 feature areas and 310 named action workflows**, with **343 help topics** including workflow orchestration. Nine complete-task/builder entries bring the workflow library to **319 built-in entries**. It covers PDF objects, forms, scan cleanup, document structure, production, exports, certificates, e-signing, files, projects and settings. Action workflows include document operations, preparatory steps, selections and view changes; some commands appear in more than one area. The generic engines and native presentation are reusable independently of Pdf Studio: see [guidance architecture and integration](docs/guidance.md).
 
 ## Document views and contextual drawers
 
@@ -41,6 +43,7 @@ PDF import stores the original source and page metadata, then renders pages on d
 - Import multiple JPEG, PNG, WebP, and other images supported by your browser, or existing PDFs.
 - Drag files into the workspace or paste an image from the clipboard.
 - Capture pages with the front or rear camera. Full-resolution still capture is used where supported; video-frame capture provides a fallback.
+- Capture several documents in one session, retain acquisition groups, and retake an unannotated raster page without replacing its page identity.
 - Create blank pages, add text and ink, and assemble mixed documents.
 - Try the included sample photographed document without uploading a file.
 
@@ -59,6 +62,7 @@ PDF import stores the original source and page metadata, then renders pages on d
 ## Organize and publish
 
 - Page selection, multi-selection, reordering, duplication, rotation, deletion, and undo/redo.
+- Preview manual duplex, reversed backs and natural-name ordering; split by page count, explicit boundaries, original source, acquisition batch or reviewed separators. Create named output projects atomically and export the finished documents together as a ZIP.
 - Notes, text, text boxes, callouts, ink, lines, arrows, rectangles, ellipses, polygons, polylines, highlights, underline, strikeout, squiggly markup, stamps, and pixel redaction.
 - Select, move, resize, copy, cut, paste between pages, duplicate, arrange layers, delete, and lock annotations. Edit stroke/fill/opacity/text, add threaded replies, assign review states, resolve comments, and search/filter review records.
 - Editable native PDF annotations with appearance streams and stable reply relationships; explicit flattened export and XFDF comment interchange. Supported imported annotations can be edited or deleted without leaving their previous appearances behind.
@@ -125,6 +129,7 @@ Cloud sign-in uses public OAuth application registrations configured once for th
 | `pdf-studio-office` | Bounded host-neutral editable DOCX/XLSX/PPTX package generation, table acceptance and conversion reports. |
 | `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                                         |
 | `ferroui-wizard` | Host-independent workflow engine, scoped action receipts, validated checkpoints, and optional native wizard UI. |
+| `ferroui-workflow` | Deterministic DAG execution, manual/automatic activities, predicates, resource scheduling, durable receipts, retry/recovery, pause/cancel and presentation snapshots. |
 | `ferroui-context-help` | Validated help catalog, search/history, clipped callout placement and optional native help overlays. |
 | `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                             |
 | `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                                          |
@@ -151,7 +156,7 @@ Open `http://localhost:8080`. Camera access requires HTTPS or localhost. The app
 ### Verify
 
 ```sh
-cargo test --locked -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign -p pdf-studio-office
+cargo test --locked -p ferroui-workflow -p pdf-studio-imaging -p pdf-studio-document -p pdf-studio-storage -p pdf-studio-pdf -p pdf-studio-signing -p pdf-studio-docusign -p pdf-studio-office
 cargo check --locked -p pdf-studio-storage -p pdf-studio-docusign --all-features
 npm ci
 npm test

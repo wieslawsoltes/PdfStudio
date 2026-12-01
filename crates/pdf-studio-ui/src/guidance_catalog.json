@@ -22,7 +22,10 @@
         "id": "import",
         "title": "Open files",
         "command": "import",
-        "anchor": "empty-import"
+        "anchor": "empty-import",
+        "prepare": "Choose one or more PDFs or images. Create a new project first if these pages belong to a different document.",
+        "instruction": "Choose Open files, select the source files, and wait for the page count to increase. Repeat to add another stack. For duplex ordering or document separation, use the Scan many pages workflow.",
+        "review": "Check the first and last imported page, orientation, page count, and source order before editing."
       },
       {
         "id": "add-blank",
@@ -34,19 +37,28 @@
         "id": "camera-capture",
         "title": "Capture page",
         "command": "camera-capture",
-        "anchor": "camera-capture"
+        "anchor": "camera-capture",
+        "prepare": "Open the camera and allow camera access. Put one page on a contrasting flat surface, keep every corner in frame, and avoid glare.",
+        "instruction": "Hold the camera steady and choose Capture. Check the captured page before continuing. Use the Scan many pages workflow to retain a capture session and organize the resulting stack.",
+        "review": "Inspect fine text and all four edges. Retake blurred or cropped pages before applying cleanup."
       },
       {
         "id": "project-new",
         "title": "New project",
         "command": "project-new",
-        "anchor": "home-new-project"
+        "anchor": "home-new-project",
+        "prepare": "Save or export the current project if you need a separate portable copy. A new project begins an independent document.",
+        "instruction": "Choose New project, then add files, capture pages, or insert a blank page. You can reopen existing saved projects from Files.",
+        "review": "Check the new project title and empty page list before importing another document."
       },
       {
         "id": "camera",
         "title": "Open camera",
         "command": "camera",
-        "anchor": "empty-camera"
+        "anchor": "empty-camera",
+        "prepare": "Use a device with a camera and keep the page ready. Browser access may ask for camera permission.",
+        "instruction": "Choose Open camera. Select the rear camera when available, frame the page, then use Capture to add it. Opening the camera alone does not capture a page.",
+        "review": "Confirm that the live preview is visible and correctly oriented. Use Capture for a document page, or close the camera to return without adding one."
       },
       {
         "id": "open-project",
@@ -107,7 +119,10 @@
         "id": "auto-prepare",
         "title": "Prepare a page automatically",
         "command": "auto-prepare",
-        "anchor": "auto-prepare"
+        "anchor": "auto-prepare",
+        "prepare": "Select a scan. Check that the paper is fully visible and remove incompatible annotation geometry before changing its crop.",
+        "instruction": "Choose Prepare page. This analyzes the page and applies the recommended cleanup. Compare the original with the processed page, then adjust corners or tone if needed.",
+        "review": "Zoom into small print and inspect every page edge. Undo if pale content disappeared or a detected edge cuts through the document."
       },
       {
         "id": "crop-margin",
@@ -132,43 +147,63 @@
         "title": "Apply crop",
         "command": "apply-crop",
         "anchor": "crop-apply",
-        "instruction": "Choose crop editing and adjust its corners around the page. Use Apply crop in the crop toolbar to commit the current clockwise, convex boundary. If annotations prevent a geometry change, resolve the warning before trying again."
+        "instruction": "Choose Apply crop to commit the displayed outline and perspective correction. The preview changes to the cropped page.",
+        "prepare": "Enter crop mode and place all four handles on the intended page corners. Check that the outline does not cross itself.",
+        "review": "Inspect each edge and the resulting page proportions. Use Undo if content was clipped or the chosen paper aspect is incorrect."
       },
       {
         "id": "apply-to-all",
         "title": "Apply adjustments to other pages",
         "command": "apply-to-all",
-        "anchor": "apply-to-all"
+        "anchor": "apply-to-all",
+        "prepare": "First finish one representative page. Confirm that the other pages have compatible lighting and content.",
+        "instruction": "Choose Apply adjustments to other pages only after checking the reference page. Use the batch workflow when different pages need individual review.",
+        "review": "Inspect at least a light, dark, and color page after the batch change. Undo if shared settings damage a different page type."
       },
       {
         "id": "auto-crop",
         "title": "Find page edges",
         "command": "auto-crop",
-        "anchor": "auto-crop"
+        "anchor": "auto-crop",
+        "prepare": "Select a scan with visible paper edges. Automatic detection needs enough contrast between the paper and its surroundings.",
+        "instruction": "Choose Find page edges. Inspect the four proposed corner handles and drag any inaccurate handle to the paper corner. Use Apply crop only after the outline is correct.",
+        "review": "Confirm the proposed outline contains every line, stamp, and signature. Low-confidence detection should be corrected manually."
       },
       {
         "id": "auto-deskew",
         "title": "Straighten text automatically",
         "command": "auto-deskew",
-        "anchor": "auto-deskew"
+        "anchor": "auto-deskew",
+        "prepare": "Select a page with visible text lines. Strong rotation should be corrected before fine deskew.",
+        "instruction": "Choose Straighten text automatically. Wait for skew analysis and the updated preview; use the deskew control for a small correction if needed.",
+        "review": "Check horizontal baselines near the top and bottom, and verify that corners remain inside the page."
       },
       {
         "id": "auto-enhance",
         "title": "Clean up a scan",
         "command": "auto-enhance",
-        "anchor": "auto-enhance"
+        "anchor": "auto-enhance",
+        "prepare": "Select a scan and inspect its lightest text, colored marks, and shaded regions.",
+        "instruction": "Choose Clean up a scan. Compare the result with the original, then adjust shadow cleanup, contrast, or white balance to preserve faint details.",
+        "review": "Check pencil marks, light table rules, and highlighted text. Higher contrast is useful only when the original information stays visible."
       },
       {
         "id": "reset",
         "title": "Reset page adjustments",
         "command": "reset",
-        "anchor": "reset"
+        "anchor": "reset",
+        "prepare": "Select the page whose cleanup you want to reset. Its original source remains available.",
+        "instruction": "Choose Reset page adjustments to restore the page adjustment values, then reapply only the changes it needs.",
+        "review": "Compare the reset preview with the original and confirm that the page still has the intended orientation and crop."
       },
       {
         "id": "scan-analyze",
         "title": "Check scan quality",
         "command": "scan-analyze",
-        "anchor": "scan-analyze"
+        "anchor": "scan-analyze",
+        "prepare": "Select the scan you want to check. The quality report refers to that page and its current image.",
+        "instruction": "Choose Check scan quality. Read the edge-confidence, lighting, and text-angle findings before choosing cleanup. Low confidence means you should inspect the page yourself.",
+        "review": "Verify the detected edges against the visible paper. A quality warning identifies something to review; it does not prove a page is unusable."
       },
       {
         "id": "crop-reset",
@@ -200,13 +235,19 @@
         "id": "ocr",
         "title": "Recognize text",
         "command": "ocr",
-        "anchor": "ocr"
+        "anchor": "ocr",
+        "prepare": "Select a scan, correct its orientation and crop, and choose the matching OCR language. Small text must be legible in the preview.",
+        "instruction": "Choose Recognize text and wait for the result. Inspect the recognized text beside the page; correct the scan and repeat if important words are missing.",
+        "review": "Proofread names, dates, amounts, and multi-column reading order. OCR confidence is a review aid and does not guarantee exact transcription."
       },
       {
         "id": "copy-text",
         "title": "Copy recognized text",
         "command": "copy-text",
-        "anchor": "copy-text"
+        "anchor": "copy-text",
+        "prepare": "Recognize the current page first and review the resulting text.",
+        "instruction": "Choose Copy recognized text. The text is copied to the clipboard; paste it into your destination application to inspect formatting.",
+        "review": "Check copied names, numbers, and paragraph order against the scan."
       }
     ]
   },
@@ -241,7 +282,10 @@
         "id": "rotate",
         "title": "Rotate page clockwise",
         "command": "rotate",
-        "anchor": "rotate"
+        "anchor": "rotate",
+        "prepare": "Select the pages to rotate. Check the selection count and ensure that front and back pages need the same rotation.",
+        "instruction": "Choose Rotate page clockwise. Repeat for another quarter-turn, or Undo to restore the previous orientation.",
+        "review": "Inspect the selected pages in order. Duplex backs may need a different orientation from fronts."
       },
       {
         "id": "add-blank",
@@ -253,19 +297,28 @@
         "id": "delete",
         "title": "Delete a page",
         "command": "delete",
-        "anchor": "delete"
+        "anchor": "delete",
+        "prepare": "Select only the pages to remove and inspect their thumbnails. Deleting a page also removes its current annotations.",
+        "instruction": "Choose Delete a page. For large scan batches, review blank and duplicate candidates in a workflow before removing any page.",
+        "review": "Check the new page count and the two pages around each removed position. Undo restores the previous document revision."
       },
       {
         "id": "duplicate",
         "title": "Duplicate a page",
         "command": "duplicate",
-        "anchor": "duplicate"
+        "anchor": "duplicate",
+        "prepare": "Select the source page or pages and check the page count.",
+        "instruction": "Choose Duplicate a page. The duplicates are added to the current document and can be moved or renamed independently.",
+        "review": "Check the inserted copies and their positions. Verify annotations and page orientation on the copies."
       },
       {
         "id": "move-page",
         "title": "Move page up",
         "command": "move-page",
-        "anchor": "page-up"
+        "anchor": "page-up",
+        "prepare": "Select the page to move and inspect its neighbors in the page list.",
+        "instruction": "Choose Move up in Page details. Repeat until the page reaches its intended position. Use Organize documents for reverse order, duplex interleaving, or large batch changes.",
+        "review": "Read the page before and after the moved page to confirm continuity."
       },
       {
         "id": "import",
@@ -277,19 +330,28 @@
         "id": "rename-page",
         "title": "Rename page",
         "command": "rename-page",
-        "anchor": "page-name"
+        "anchor": "page-name",
+        "prepare": "Select the page and enter a descriptive name in Page details.",
+        "instruction": "Apply the page name. Use names that identify the content, such as Invoice front or Appendix 2.",
+        "review": "Confirm the new name appears on the intended page. Naming a page does not change text printed inside the PDF."
       },
       {
         "id": "select-all",
         "title": "Select all pages",
         "command": "select-all",
-        "anchor": "select-all"
+        "anchor": "select-all",
+        "prepare": "Check that the current document contains only the pages you intend to act on.",
+        "instruction": "Choose Select all pages to include the full document in a batch selection. Clear any pages that should be excluded before continuing.",
+        "review": "Verify the selection count equals the intended scope before a destructive or export operation."
       },
       {
         "id": "select-page-toggle",
         "title": "Select pages for batch actions",
         "command": "select-page-toggle",
-        "anchor": "pages-pane"
+        "anchor": "pages-pane",
+        "prepare": "Open Organize pages and identify the pages for a batch operation.",
+        "instruction": "Use each page checkbox to add or remove that page from the selection. Check the selection count before rotating, duplicating, deleting, or exporting.",
+        "review": "Confirm that every selected thumbnail belongs to the intended operation. Selection itself does not modify the document."
       }
     ]
   },
@@ -325,13 +387,19 @@
         "id": "pdf-add-text",
         "title": "Add text to a PDF page",
         "command": "pdf-add-text",
-        "anchor": "pdf-add-text"
+        "anchor": "pdf-add-text",
+        "prepare": "Open an original PDF page. Enter text, choose the font and size, and set its page position.",
+        "instruction": "Choose Add text to a PDF page. The new text becomes original PDF content; use Select objects to refine its position or frame.",
+        "review": "Check the text at normal reading size and verify that it does not overlap important content."
       },
       {
         "id": "pdf-add-image",
         "title": "Add an image to a PDF",
         "command": "pdf-add-image",
-        "anchor": "pdf-add-image"
+        "anchor": "pdf-add-image",
+        "prepare": "Choose the target PDF page and decide the image placement and dimensions.",
+        "instruction": "Choose Add an image to a PDF, select an image file, and wait for insertion. Refine its position and size with Select objects.",
+        "review": "Check the image aspect ratio, crop, stacking, and resolution at its intended display size."
       },
       {
         "id": "pdf-bookmark",
@@ -356,7 +424,9 @@
         "title": "Replace original PDF text",
         "command": "pdf-replace-text",
         "anchor": "pdf-replace-text",
-        "instruction": "Expand Text segments, select an editable text segment and enter its replacement. Choose Apply text change. Read-only or unsupported segments cannot be replaced with this control; review the reported reason."
+        "instruction": "Edit the replacement text and choose Replace original PDF text. Keep the replacement compatible with the available space and font.",
+        "prepare": "Open an original PDF and select the specific text segment. A scanned image has no original text segment to replace.",
+        "review": "Check line breaks, glyph coverage, spacing, and nearby content in the resulting page."
       },
       {
         "id": "pdf-replace-image",
@@ -478,14 +548,19 @@
         "id": "pdf-object-geometry",
         "title": "Apply object position and size",
         "command": "pdf-object-geometry",
-        "anchor": "pdf-object-geometry"
+        "anchor": "pdf-object-geometry",
+        "prepare": "Select the intended object or objects. Check whether coordinates refer to the current page and whether proportions should remain fixed.",
+        "instruction": "Enter position and dimensions in the object inspector, then choose Apply object position and size. Use smart guides while dragging for nearby edge and center alignment.",
+        "review": "Inspect every selected object and check clipping, proportions, and surrounding layout."
       },
       {
         "id": "pdf-object-align",
         "title": "Align PDF objects",
         "command": "pdf-object-align",
         "anchor": "pdf-object-align-left",
-        "instruction": "Select one or more objects and choose the alignment reference: selection bounds, page, or key object (the last selected object). Choose an edge or center alignment. The key object stays fixed; all transforms commit as one undoable edit."
+        "instruction": "Choose the alignment reference and the required edge or center alignment.",
+        "prepare": "Select at least two objects for selection alignment, or choose the page as the reference. For key-object alignment, add the fixed reference object last.",
+        "review": "Check which object remained fixed and confirm the alignment against the intended reference."
       },
       {
         "id": "pdf-object-style",
@@ -539,7 +614,10 @@
         "id": "pdf-object-delete",
         "title": "Delete PDF objects",
         "command": "pdf-object-delete",
-        "anchor": "pdf-object-delete"
+        "anchor": "pdf-object-delete",
+        "prepare": "Select only the original PDF objects you intend to remove. Inspect overlap and group membership first.",
+        "instruction": "Choose Delete PDF objects. Use group isolation if only one child of a group should be removed.",
+        "review": "Inspect the exposed content and the remaining group. Undo restores the removed objects."
       },
       {
         "id": "pdf-object-node-delete",
@@ -552,7 +630,9 @@
         "title": "Distribute PDF objects evenly",
         "command": "pdf-object-distribute",
         "anchor": "pdf-object-distribute-horizontal",
-        "instruction": "Select at least three objects. Choose equal gaps or evenly spaced centers, then choose horizontal or vertical distribution. The outer objects remain anchored and all transforms commit together."
+        "instruction": "Choose equal edge gaps or equal center distances, then apply distribution. The outer reference positions define the available span.",
+        "prepare": "Select three or more objects and choose the intended horizontal or vertical axis.",
+        "review": "Check the first and last objects and the spacing between every neighboring pair."
       },
       {
         "id": "pdf-object-duplicate",
@@ -588,7 +668,10 @@
         "id": "pdf-object-mode",
         "title": "Select original PDF objects",
         "command": "pdf-object-mode",
-        "anchor": "pdf-object-mode"
+        "anchor": "pdf-object-mode",
+        "prepare": "Open an original PDF page. Make sure the intended content is visible.",
+        "instruction": "Choose Select original PDF objects. Hover to preview a target, click to select, and Alt-click to cycle overlaps. Use type filters and group isolation when a page is dense.",
+        "review": "Confirm that the hover outline matches the intended object before dragging or changing its properties."
       },
       {
         "id": "pdf-object-node-move",
@@ -1489,87 +1572,123 @@
     "actions": [
       {
         "id": "layer-assign-all",
-        "title": "Change layer settings",
+        "title": "Assign all pages to a layer",
         "command": "doc-layer",
         "operation": "assign_pages",
-        "anchor": "layer-assign-all"
+        "anchor": "layer-assign-all",
+        "prepare": "Choose the target layer and confirm that every page should belong to it.",
+        "instruction": "Use Assign all pages. Review existing membership before replacing or extending it.",
+        "review": "Inspect pages from the beginning and end of the document and check screen and print visibility."
       },
       {
         "id": "layer-usage",
-        "title": "Change layer settings",
+        "title": "Set layer print and export behavior",
         "command": "doc-layer",
         "operation": "set_usage",
-        "anchor": "layer-usage"
+        "anchor": "layer-usage",
+        "prepare": "Select the layer and inspect its current usage settings.",
+        "instruction": "Set screen, print, and export behavior independently, then apply the layer usage settings.",
+        "review": "Check a saved PDF and print preview; screen visibility alone does not confirm print behavior."
       },
       {
         "id": "layer-create-apply",
-        "title": "Change layer settings",
+        "title": "Create a layer",
         "command": "doc-layer",
         "operation": "create",
-        "anchor": "layer-create-apply"
+        "anchor": "layer-create-apply",
+        "prepare": "Enter a unique descriptive layer name and choose its initial visibility.",
+        "instruction": "Choose Create layer to add it, then assign the intended content.",
+        "review": "Confirm that the layer exists and contains the intended pages or objects."
       },
       {
         "id": "layer-assign-page",
-        "title": "Change layer settings",
+        "title": "Assign the current page to a layer",
         "command": "doc-layer",
         "operation": "assign_pages",
-        "anchor": "layer-assign-page"
+        "anchor": "layer-assign-page",
+        "prepare": "Select the page and the destination layer.",
+        "instruction": "Choose Assign page, then inspect the layer membership.",
+        "review": "Toggle the layer view to verify that the intended page content belongs to it."
       },
       {
         "id": "layer-delete-configuration",
-        "title": "Change layer settings",
+        "title": "Delete a saved layer presentation",
         "command": "doc-layer",
         "operation": "delete_configuration",
-        "anchor": "layer-delete-configuration"
+        "anchor": "layer-delete-configuration",
+        "prepare": "Select the saved layer configuration you intend to remove.",
+        "instruction": "Choose Delete presentation. This removes the saved configuration, not the document pages.",
+        "review": "Check the remaining presentations and the document opening-view choice."
       },
       {
         "id": "layer-delete-unused",
-        "title": "Change layer settings",
+        "title": "Remove unused layers",
         "command": "doc-layer",
         "operation": "delete_unused",
-        "anchor": "layer-delete-unused"
+        "anchor": "layer-delete-unused",
+        "prepare": "Inspect the layer inventory and identify unused entries.",
+        "instruction": "Choose Remove unused layers to clean entries with no assigned content.",
+        "review": "Check that all visible and intentionally hidden content still has the expected layer membership."
       },
       {
         "id": "layer-group",
-        "title": "Change layer settings",
+        "title": "Create a layer group",
         "command": "doc-layer",
         "operation": "set_order",
-        "anchor": "layer-group"
+        "anchor": "layer-group",
+        "prepare": "Choose the layers to organize and the intended group name.",
+        "instruction": "Use Group layers to create the hierarchy.",
+        "review": "Inspect the resulting tree and verify the children and their order."
       },
       {
         "id": "layer-down",
-        "title": "Change layer settings",
+        "title": "Move a layer down",
         "command": "doc-layer",
         "operation": "set_order",
-        "anchor": "layer-down"
+        "anchor": "layer-down",
+        "prepare": "Select the layer or group to reorder.",
+        "instruction": "Choose Move down once, then inspect its neighbors.",
+        "review": "Verify the logical tree order and saved presentation behavior."
       },
       {
         "id": "layer-promote",
-        "title": "Change layer settings",
+        "title": "Promote a layer from its group",
         "command": "doc-layer",
         "operation": "set_order",
-        "anchor": "layer-promote"
+        "anchor": "layer-promote",
+        "prepare": "Select a nested layer whose parent should change.",
+        "instruction": "Choose Promote layer to move it to the parent level.",
+        "review": "Check the resulting parent and surrounding order."
       },
       {
         "id": "layer-up",
-        "title": "Change layer settings",
+        "title": "Move a layer up",
         "command": "doc-layer",
         "operation": "set_order",
-        "anchor": "layer-up"
+        "anchor": "layer-up",
+        "prepare": "Select the layer or group to reorder.",
+        "instruction": "Choose Move up once, then inspect its neighbors.",
+        "review": "Verify the logical tree order and saved presentation behavior."
       },
       {
         "id": "layer-rename",
-        "title": "Change layer settings",
+        "title": "Rename a layer",
         "command": "doc-layer",
         "operation": "rename",
-        "anchor": "layer-rename"
+        "anchor": "layer-rename",
+        "prepare": "Select a layer and enter the new descriptive name.",
+        "instruction": "Choose Rename layer.",
+        "review": "Confirm the name on the correct tree item and in saved configurations."
       },
       {
         "id": "layer-save-configuration",
-        "title": "Change layer settings",
+        "title": "Save a layer presentation",
         "command": "doc-layer",
         "operation": "save_configuration",
-        "anchor": "layer-save-configuration"
+        "anchor": "layer-save-configuration",
+        "prepare": "Set the layer visibility and usage states to the desired configuration.",
+        "instruction": "Enter a presentation name and choose Save presentation.",
+        "review": "Switch away and back to verify the saved configuration."
       },
       {
         "id": "doc-layer",
@@ -1579,10 +1698,13 @@
       },
       {
         "id": "layer-use-configuration",
-        "title": "Change layer settings",
+        "title": "Apply a saved layer presentation",
         "command": "doc-layer",
         "operation": "activate_configuration",
-        "anchor": "layer-use-configuration"
+        "anchor": "layer-use-configuration",
+        "prepare": "Choose the saved presentation to use.",
+        "instruction": "Apply the presentation. Set the opening view separately if this should be the document default.",
+        "review": "Check the visible layers and the explicit opening-view setting."
       },
       {
         "id": "doc-layer-assign-selection",
@@ -1592,19 +1714,23 @@
       },
       {
         "id": "layer-toggle",
-        "title": "Change layer settings",
+        "title": "Show or hide a layer",
         "command": "doc-layer",
         "anchor": "layer-toggle",
-        "instruction": "Select a layer in the layer list. Use Show layer or Hide layer to change its visibility in the selected configuration. A locked layer must be unlocked before its visibility can be changed.",
-        "operation": "set_visibility"
+        "instruction": "Use the layer visibility control to show or hide its content.",
+        "operation": "set_visibility",
+        "prepare": "Select the layer whose screen visibility should change.",
+        "review": "Check the displayed page. Print and export usage may use separate settings."
       },
       {
         "id": "layer-lock",
-        "title": "Change layer settings",
+        "title": "Lock or unlock a layer",
         "command": "doc-layer",
         "anchor": "layer-lock",
-        "instruction": "Select a layer and choose Lock layer or Unlock layer. Check the lock indicator in the selected configuration. Locking controls available editing actions; it does not encrypt the document.",
-        "operation": "set_locked"
+        "instruction": "Use the layer lock control.",
+        "operation": "set_locked",
+        "prepare": "Select the layer and confirm whether its content should remain editable.",
+        "review": "Check the lock indicator and whether editing is available for its content."
       }
     ]
   },
@@ -1645,87 +1771,123 @@
     "actions": [
       {
         "id": "tag-add-child",
-        "title": "Edit document tags",
+        "title": "Add a child tag",
         "command": "doc-accessibility",
         "operation": "create_node",
-        "anchor": "tag-add-child"
+        "anchor": "tag-add-child",
+        "prepare": "Select the parent tag and choose a role for the new child.",
+        "instruction": "Add the child tag under the selected parent.",
+        "review": "Check its role, parent, reading order, and content association."
       },
       {
         "id": "tag-add-root",
-        "title": "Edit document tags",
+        "title": "Add a root tag",
         "command": "doc-accessibility",
         "operation": "create_node",
-        "anchor": "tag-add-root"
+        "anchor": "tag-add-root",
+        "prepare": "Choose the semantic role for a new top-level structure item.",
+        "instruction": "Add the root tag, then associate the intended content.",
+        "review": "Check the top-level order and its child content."
       },
       {
         "id": "tag-apply-properties",
-        "title": "Edit document tags",
+        "title": "Apply tag properties",
         "command": "doc-accessibility",
         "operation": "patch_node",
-        "anchor": "tag-apply-properties"
+        "anchor": "tag-apply-properties",
+        "prepare": "Select a tag and review its role, alternative text, and page association.",
+        "instruction": "Edit the fields and apply tag properties.",
+        "review": "Check semantic meaning and associated content; alternative text should convey the information in the item."
       },
       {
         "id": "tag-move-up",
-        "title": "Edit document tags",
+        "title": "Move a tag earlier in reading order",
         "command": "doc-accessibility",
         "operation": "reorder_children",
-        "anchor": "tag-move-up"
+        "anchor": "tag-move-up",
+        "prepare": "Select the tag whose reading position should move earlier.",
+        "instruction": "Choose Move up and inspect its neighbors.",
+        "review": "Read the surrounding sequence and verify meaningful order."
       },
       {
         "id": "tag-move-down",
-        "title": "Edit document tags",
+        "title": "Move a tag later in reading order",
         "command": "doc-accessibility",
         "operation": "reorder_children",
-        "anchor": "tag-move-down"
+        "anchor": "tag-move-down",
+        "prepare": "Select the tag whose reading position should move later.",
+        "instruction": "Choose Move down and inspect its neighbors.",
+        "review": "Read the surrounding sequence and verify meaningful order."
       },
       {
         "id": "tag-indent",
-        "title": "Edit document tags",
+        "title": "Nest a tag under its previous sibling",
         "command": "doc-accessibility",
         "operation": "move_node",
-        "anchor": "tag-indent"
+        "anchor": "tag-indent",
+        "prepare": "Select the tag to nest and check the intended parent.",
+        "instruction": "Choose Indent to move it into the preceding structure item.",
+        "review": "Verify the new hierarchy and semantic role relationship."
       },
       {
         "id": "tag-outdent",
-        "title": "Edit document tags",
+        "title": "Move a tag to its parent level",
         "command": "doc-accessibility",
         "operation": "move_node",
-        "anchor": "tag-outdent"
+        "anchor": "tag-outdent",
+        "prepare": "Select a nested tag that belongs at a higher level.",
+        "instruction": "Choose Outdent to promote it.",
+        "review": "Verify its new parent and reading position."
       },
       {
         "id": "tag-rebuild-parents",
-        "title": "Edit document tags",
+        "title": "Repair structure parent associations",
         "command": "doc-accessibility",
         "operation": "rebuild_parent_tree",
-        "anchor": "tag-rebuild-parents"
+        "anchor": "tag-rebuild-parents",
+        "prepare": "Inspect structure findings before changing parent associations.",
+        "instruction": "Choose Rebuild parent associations.",
+        "review": "Reinspect the structure and verify that page content remains connected to the correct tags."
       },
       {
         "id": "tag-set-language",
-        "title": "Edit document tags",
+        "title": "Set document language",
         "command": "doc-accessibility",
         "operation": "set_language",
-        "anchor": "tag-set-language"
+        "anchor": "tag-set-language",
+        "prepare": "Choose the language matching the document text.",
+        "instruction": "Apply the document language setting.",
+        "review": "Check language metadata and any passages needing their own language indication."
       },
       {
         "id": "tag-current-page",
-        "title": "Edit document tags",
+        "title": "Tag the current page",
         "command": "doc-accessibility",
         "operation": "auto_tag",
-        "anchor": "tag-current-page"
+        "anchor": "tag-current-page",
+        "prepare": "Select a page and inspect its reading order.",
+        "instruction": "Choose Tag current page, then inspect the generated structure.",
+        "review": "Correct roles, reading order, and alternative text; automatic tagging requires review."
       },
       {
         "id": "tag-untagged-pages",
-        "title": "Edit document tags",
+        "title": "Tag untagged pages",
         "command": "doc-accessibility",
         "operation": "auto_tag",
-        "anchor": "tag-untagged-pages"
+        "anchor": "tag-untagged-pages",
+        "prepare": "Identify pages with missing structure and inspect their layout.",
+        "instruction": "Choose Tag untagged pages and wait for the operation.",
+        "review": "Review representative pages and complex layouts in the resulting structure tree."
       },
       {
         "id": "tag-ungroup",
-        "title": "Edit document tags",
+        "title": "Remove a grouping tag",
         "command": "doc-accessibility",
         "operation": "delete_node",
-        "anchor": "tag-ungroup"
+        "anchor": "tag-ungroup",
+        "prepare": "Select the grouping tag and inspect its children.",
+        "instruction": "Choose Ungroup to remove the wrapper while retaining its children.",
+        "review": "Check the promoted children and their reading order."
       },
       {
         "id": "doc-accessibility",
@@ -2141,7 +2303,10 @@
         "id": "export",
         "title": "Export a PDF",
         "command": "export",
-        "anchor": "export"
+        "anchor": "export",
+        "prepare": "Review the complete page order and select paper, orientation, quality, margins, annotations, and numbering settings.",
+        "instruction": "Choose Export PDF. Wait for document generation and the download or save prompt. Review any export notices before distributing the file.",
+        "review": "Open the saved PDF in your intended reader and check page count, first and last pages, text, forms, annotations, and image clarity."
       },
       {
         "id": "export-png",
@@ -2153,13 +2318,19 @@
         "id": "save-project",
         "title": "Export project",
         "command": "save-project",
-        "anchor": "project-export-recovery"
+        "anchor": "project-export-recovery",
+        "prepare": "Use a project file when you need to reopen editable workspace state, sources, and settings.",
+        "instruction": "Choose Export project and keep the resulting project file in a location you can reopen. This is separate from exporting a final PDF.",
+        "review": "Reopen the saved project when validating a portable backup, and check its pages and editable state."
       },
       {
         "id": "export-selected",
         "title": "Export selected pages as PDF",
         "command": "export-selected",
-        "anchor": "export-selected"
+        "anchor": "export-selected",
+        "prepare": "Select the exact pages to export and check the selection count and order.",
+        "instruction": "Choose Export selected pages as PDF. The current document remains available while a separate output is created.",
+        "review": "Open the saved PDF and confirm that only the selected pages appear, in the intended order."
       },
       {
         "id": "open-project",

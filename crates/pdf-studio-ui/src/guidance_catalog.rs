@@ -20,6 +20,10 @@ pub struct Action {
     pub kind: Option<String>,
     #[serde(default)]
     pub instruction: Option<String>,
+    #[serde(default)]
+    pub prepare: Option<String>,
+    #[serde(default)]
+    pub review: Option<String>,
 }
 
 impl Action {
@@ -76,9 +80,15 @@ pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
             )
             .category(&feature.category)
             .keywords([feature.title.as_str(), action.command.as_str()])
-            .section("Before you begin", &feature.prepare)
+            .section(
+                "Before you begin",
+                action.prepare.as_deref().unwrap_or(&feature.prepare),
+            )
             .section("Use this action", action_instruction(feature, action))
-            .section("Check the result", &feature.review)
+            .section(
+                "Check the result",
+                action.review.as_deref().unwrap_or(&feature.review),
+            )
             .shortcut("F1", "Help for the focused control")
             .shortcut("Escape", "Close help and return to your work")
             .related(&feature.id);
@@ -112,6 +122,15 @@ pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         }
         topics.push(topic);
     }
+    topics.push(HelpTopic::new("workflows", "Complete a document workflow", "Capture, review, organize and save documents with progress you can resume.")
+        .category("Workspace").keywords(["scan", "duplex", "batch", "recipe", "resume", "organize"])
+        .anchor("workflows-scroll").anchor("home-workflows").anchor("tools-workflows").anchor("workflow-companion")
+        .section("Choose the task", "Open Workflows and choose a scanning, organization, editing or tool workflow. Search or filter categories for a specific operation. A workflow describes its inputs and expected result before changing content.")
+        .section("Capture and review a stack", "Add files or capture pages in the collection step. Review quality findings before cleanup. Possible blank and duplicate pages are candidates to inspect; originals remain available. Retake or correct a page with the manual tools and return to the workflow.")
+        .section("Organize documents", "Choose original, reversed, named or manual-duplex order. For duplex, specify the front-side count and whether back sides arrived reversed. Choose document boundaries, fixed page counts, source batches or reviewed blank separators. Check every output name and page count before creating documents.")
+        .section("Work manually between steps", "Open manual tool reveals the existing editor. The workflow records a matching successful action, not merely a button opening a panel. Return to workflow keeps your place. A review step continues only when you acknowledge the visible result.")
+        .section("Pause, recover and save", "Pause stops new work from starting. Stop workflow leaves completed document changes in place; use normal Undo for document edits. Recent workflows restore saved progress in the original project and check interrupted operations before retrying. Export a recipe to reuse its steps and settings without exporting document contents or credentials.")
+        .related("scan").related("pages").related("export").shortcut("F1", "Explain the focused workflow control"));
     let help = HelpCatalog::new(topics).expect("valid guidance identities and links");
     Catalog { features, help }
 });
@@ -146,6 +165,7 @@ pub fn for_destination(key: &str) -> &'static str {
     match key {
         "home" => "open",
         "tools" => "edit",
+        "workflows" => "workflows",
         "adjust" => "scan",
         "protect" => "protection",
         "compare-pdf" => "compare",
@@ -185,16 +205,21 @@ pub fn action_instruction(feature: &Feature, action: &Action) -> String {
 
 pub fn definition(id: &str) -> Option<WizardDefinition> {
     let (feature, action) = resolve(id)?;
-    let prepare = StepDefinition::condition("prepare", "Get ready", &feature.prepare, "ready")
-        .with_target(&feature.anchor)
-        .requires(
-            "ready",
-            match feature.requires.as_str() {
-                "pdf" => "Open an original PDF page to use this tool.",
-                "page" => "Open a file or add a page to begin.",
-                _ => "Wait for the current operation to finish.",
-            },
-        );
+    let prepare = StepDefinition::condition(
+        "prepare",
+        "Choose the input",
+        action.prepare.as_deref().unwrap_or(&feature.prepare),
+        "ready",
+    )
+    .with_target(&feature.anchor)
+    .requires(
+        "ready",
+        match feature.requires.as_str() {
+            "pdf" => "Open an original PDF page to use this tool.",
+            "page" => "Open a file or add a page to begin.",
+            _ => "Wait for the current operation to finish.",
+        },
+    );
     let perform = StepDefinition::action(
         "perform",
         &action.title,
@@ -203,8 +228,12 @@ pub fn definition(id: &str) -> Option<WizardDefinition> {
     )
     .with_target(&action.anchor)
     .requires("idle", "Wait for the current operation to finish.");
-    let review = StepDefinition::acknowledge("review", "Review the result", &feature.review)
-        .with_target(&feature.anchor);
+    let review = StepDefinition::acknowledge(
+        "review",
+        "Check the result",
+        action.review.as_deref().unwrap_or(&feature.review),
+    )
+    .with_target(&feature.anchor);
     Some(
         WizardDefinition::new(
             id,

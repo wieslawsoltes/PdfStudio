@@ -7,6 +7,7 @@
 pub enum Destination {
     Home,
     Tools,
+    Workflows,
     Files,
     Document,
     Settings,
@@ -17,6 +18,7 @@ impl Destination {
         match self {
             Self::Home => "home",
             Self::Tools => "tools",
+            Self::Workflows => "workflows",
             Self::Files => "files",
             Self::Document => "document",
             Self::Settings => "settings",
@@ -27,6 +29,7 @@ impl Destination {
         match self {
             Self::Home => "Home",
             Self::Tools => "All tools",
+            Self::Workflows => "Workflows",
             Self::Files => "Files",
             Self::Document => "Document",
             Self::Settings => "Settings",
