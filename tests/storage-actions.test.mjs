@@ -149,6 +149,32 @@ test('password-pending or cancelled file opening cannot bind the current documen
     });
 });
 
+test('opening a protected storage file forwards its deferred receipt without binding an overwrite destination', async () => {
+  const { studio, storage, provider } = await setup();
+  const previous = studio.document;
+  const item = await provider.write(new Blob(['encrypted']), { name: 'Protected.pdf' });
+  await storage.refresh();
+  let finish;
+  const receipt = {
+    kind: 'deferred-document-import',
+    completion: new Promise((resolve) => (finish = resolve)),
+    cancel() {},
+  };
+  studio.importFiles = async (_files, options) => {
+    assert.deepEqual(options, { newProject: true, title: 'Protected' });
+    return receipt;
+  };
+  assert.equal(await dispatchStorage(studio, { type: 'storage-open', id: item.id }), receipt);
+  assert.equal(studio.document, previous);
+  assert.equal(studio.documentLocations.size, 0);
+  studio.document = newDocument();
+  finish({ documentId: studio.document.id, importedFiles: 1 });
+  await receipt.completion;
+  // Unlock deliberately produces an editable, unencrypted copy. It must not
+  // overwrite the original protected source through a deferred remote binding.
+  assert.equal(studio.documentLocations.size, 0);
+});
+
 test('opening review comments retains the current document and uses the comments import path', async () => {
   const { studio, storage, provider } = await setup();
   const previous = studio.document,

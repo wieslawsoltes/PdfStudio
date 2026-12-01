@@ -15,6 +15,20 @@ const deferred = () => {
 };
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const clone = (value) => structuredClone(value);
+const pendingImport = () => {
+  const result = deferred();
+  result.promise.catch(() => {});
+  const batch = { ...result, cancellations: 0 };
+  batch.handle = {
+    kind: 'deferred-document-import',
+    completion: result.promise,
+    cancel() {
+      batch.cancellations++;
+      batch.reject(new DOMException('Import cancelled', 'AbortError'));
+    },
+  };
+  return batch;
+};
 
 /** A recording boundary, not a second implementation of the workflow engine.
  * These tests control only the few statuses needed to exercise host ordering.
@@ -471,6 +485,113 @@ test('browsing the workflow library does not detach the active run from ordinary
   assert.equal(f.engine.output.output.documentChanged, true);
   assert.equal(f.workspace.manualOperations.size, 0);
   assert.equal(f.workspace.library, false, 'manual continuation releases the library payload');
+});
+
+test('a deferred project import keeps its original ticket through pause and unlock', async () => {
+  const f = fixture({ activity: 'editor.command' }),
+    batch = pendingImport();
+  f.workspace.active.definition.steps[0].operation.input.guideId = 'projects/project-import';
+  const bridge = createGuidanceBridge(f.studio, {}, {}, { observer: f.workspace });
+  const work = bridge.wrap(() => f.studio.run('Importing', async () => batch.handle))({
+    type: 'project-import',
+  });
+  await turn();
+  const ticket = f.engine.ticket;
+  assert.equal(f.studio.busy, false);
+  assert.equal(f.engine.stepStatus, 'running');
+  assert.equal(f.engine.output, undefined);
+  await f.workspace.control({ action: 'pause', runId: 'run-1' });
+  assert.equal(batch.cancellations, 0);
+  f.studio.document = { ...f.studio.document, id: 'unlocked-document' };
+  batch.resolve({ documentId: 'unlocked-document', importedFiles: 1 });
+  await work;
+  assert.equal(f.engine.output.kind, 'succeeded');
+  assert.equal(f.engine.commands.at(-1).ticket, ticket);
+  assert.equal(f.workspace.active.documentId, 'unlocked-document');
+  assert.equal(f.workspace.active.originDocumentId, 'source');
+  assert.equal(f.workspace.manualOperations.size, 0);
+});
+
+test('cancelling a workflow cancels only its registered pending import and settles the ticket', async () => {
+  const f = fixture({ activity: 'editor.command' }),
+    batch = pendingImport(),
+    unrelated = pendingImport();
+  f.workspace.active.definition.steps[0].operation.input.guideId = 'projects/project-import';
+  const bridge = createGuidanceBridge(f.studio, {}, {}, { observer: f.workspace });
+  const work = bridge.wrap(() => batch.handle)({ type: 'project-import' });
+  const rejected = assert.rejects(work, { name: 'AbortError' });
+  await turn();
+  await f.workspace.control({ action: 'cancel', runId: 'run-1' });
+  await rejected;
+  assert.equal(batch.cancellations, 1);
+  assert.equal(unrelated.cancellations, 0);
+  assert.equal(f.engine.output.kind, 'cancelled');
+  assert.equal(f.engine.status, 'cancelled');
+  assert.equal(f.workspace.manualOperations.size, 0);
+  unrelated.handle.cancel();
+});
+
+test('cancel requested before a deferred import registers also cancels its eventual batch', async () => {
+  const f = fixture({ activity: 'editor.command' }),
+    preparing = deferred(),
+    batch = pendingImport();
+  f.workspace.active.definition.steps[0].operation.input.guideId = 'projects/project-import';
+  const bridge = createGuidanceBridge(f.studio, {}, {}, { observer: f.workspace });
+  const work = bridge.wrap(() => preparing.promise)({ type: 'project-import' });
+  const rejected = assert.rejects(work, { name: 'AbortError' });
+  await turn();
+  await f.workspace.control({ action: 'cancel', runId: 'run-1' });
+  preparing.resolve(batch.handle);
+  await rejected;
+  assert.equal(batch.cancellations, 1);
+  assert.equal(f.engine.output.kind, 'cancelled');
+  assert.equal(f.workspace.manualOperations.size, 0);
+});
+
+test('cancelling a partially committed import retains its document and requires result review', async () => {
+  const f = fixture({ activity: 'editor.command' }),
+    batch = pendingImport();
+  f.workspace.active.definition.steps[0].operation.input.guideId = 'projects/project-import';
+  const bridge = createGuidanceBridge(f.studio, {}, {}, { observer: f.workspace });
+  const work = bridge.wrap(() => {
+    f.studio.document = { ...f.studio.document, id: 'partially-imported' };
+    return batch.handle;
+  })({ type: 'project-import' });
+  const rejected = assert.rejects(work, { name: 'AbortError' });
+  await turn();
+  await f.workspace.control({ action: 'cancel', runId: 'run-1' });
+  await rejected;
+  assert.equal(f.studio.document.id, 'partially-imported');
+  assert.equal(f.engine.output.kind, 'failed');
+  assert.equal(f.engine.output.uncertain, true);
+  assert.match(f.engine.output.message, /already imported are retained/);
+  assert.equal(f.workspace.manualOperations.size, 0);
+});
+
+test('a deferred receipt cannot rebind the workflow to a different active document', async () => {
+  for (const changeDuringFlush of [false, true]) {
+    const f = fixture({ activity: 'editor.command' }),
+      batch = pendingImport(),
+      flush = deferred();
+    f.workspace.active.definition.steps[0].operation.input.guideId = 'projects/project-import';
+    const bridge = createGuidanceBridge(f.studio, {}, {}, { observer: f.workspace });
+    const work = bridge.wrap(() => batch.handle)({ type: 'project-import' });
+    await turn();
+    f.studio.document = { ...f.studio.document, id: 'unlocked-document' };
+    if (changeDuringFlush) f.studio.projectLibrary.flush = () => flush.promise;
+    else f.studio.document = { ...f.studio.document, id: 'another-project' };
+    batch.resolve({ documentId: 'unlocked-document', importedFiles: 1 });
+    if (changeDuringFlush) {
+      await turn();
+      f.studio.document = { ...f.studio.document, id: 'another-project' };
+      flush.resolve();
+    }
+    await work;
+    assert.equal(f.engine.output.kind, 'failed');
+    assert.equal(f.engine.output.uncertain, true);
+    assert.equal(f.workspace.active.documentId, 'source');
+    assert.equal(f.workspace.manualOperations.size, 0);
+  }
 });
 
 test('leaving the native library releases discovery data without stopping the current run', async () => {

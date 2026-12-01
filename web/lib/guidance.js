@@ -66,6 +66,19 @@ export function createGuidanceBridge(studio, runtime, pickers = {}, { observer =
       if (operation.workflow) await operation.workflow.ready;
       if (operation.workflow) observer.validateCommand(operation.workflow);
       const result = await invoke(operation, action);
+      if (result?.kind === 'deferred-document-import') {
+        if (typeof result.completion?.then !== 'function' || typeof result.cancel !== 'function')
+          throw new Error('The pending document import has no completion receipt.');
+        // The import's run() has finished and released the document busy flag.
+        // Keep only its original receipt pending while the user supplies a
+        // password or cancels that specific batch in the normal tools.
+        await (operation.workflow && observer.deferCommand
+          ? observer.deferCommand(operation.workflow, result)
+          : result.completion);
+        // Unlock settles the batch before its own run() finally clears busy.
+        // Let that cleanup finish before a receipt schedules successor work.
+        await Promise.resolve();
+      }
       await outcome(operation);
       return result;
     } catch (error) {
@@ -155,7 +168,12 @@ export function createGuidanceBridge(studio, runtime, pickers = {}, { observer =
             return failOpening(error);
           }
         }
-        return complete(operation, () => dispatch(command));
+        const completion = complete(operation, () => dispatch(command));
+        // Native command callbacks discard returned promises. Register a
+        // rejection handler while returning the original promise so embedding
+        // callers still observe failures and cancellation when they await it.
+        completion.catch(() => {});
+        return completion;
       };
     },
     listen(input, handler) {

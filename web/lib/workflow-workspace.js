@@ -970,6 +970,23 @@ export class WorkflowWorkspace {
     this.publish();
     return operation;
   }
+  deferCommand(operation, importHandle) {
+    operation.deferredImport = importHandle;
+    if (
+      operation.settled ||
+      operation.cancelled ||
+      operation.run !== this.active ||
+      operation.run.stopRequested
+    )
+      importHandle.cancel();
+    return importHandle.completion.then((result) => {
+      if (operation.settled || operation.run !== this.active) throw abortError();
+      if (typeof result?.documentId !== 'string' || !result.documentId)
+        throw new Error('The completed import did not identify its document.');
+      operation.deferredDocumentId = result.documentId;
+      return result;
+    });
+  }
   validateCommand(operation, { execute = true } = {}) {
     if (
       operation.settled ||
@@ -1048,7 +1065,17 @@ export class WorkflowWorkspace {
       let outcome;
       if (status === 'succeeded' && operation.executing) {
         const canRebind = this.canRebindDocument(run, effect);
-        if (!run.workspaceScope && !canRebind && this.studio.document.id !== run.documentId)
+        if (
+          operation.deferredDocumentId &&
+          this.studio.document.id !== operation.deferredDocumentId
+        )
+          outcome = {
+            kind: 'failed',
+            message:
+              'The imported document is no longer active. Inspect its result before resolving this step.',
+            uncertain: true,
+          };
+        else if (!run.workspaceScope && !canRebind && this.studio.document.id !== run.documentId)
           outcome = {
             kind: 'failed',
             message:
@@ -1074,13 +1101,32 @@ export class WorkflowWorkspace {
             };
             run.lastResult = output;
             await this.studio.projectLibrary.flush({ duringOperation: true });
+            if (
+              operation.deferredDocumentId &&
+              this.studio.document.id !== operation.deferredDocumentId
+            )
+              throw new Error(
+                'The active project changed while saving the imported document. Inspect the import before resolving this step.',
+              );
             if (run.workspaceScope || canRebind) this.rebindDocument(run);
             outcome = { kind: 'succeeded', output };
           } catch (error) {
             outcome = { kind: 'failed', message: messageText(error), uncertain: true };
           }
         }
-      } else if (!operation.executing || status === 'cancelled')
+      } else if (
+        status === 'cancelled' &&
+        operation.deferredImport &&
+        this.studio.document !== before.document
+      )
+        outcome = {
+          kind: 'failed',
+          message:
+            'The remaining import was cancelled. Pages already imported are retained; inspect them before retrying this step.',
+          retryable: false,
+          uncertain: true,
+        };
+      else if (!operation.executing || status === 'cancelled')
         outcome = {
           kind: 'cancelled',
           message:
@@ -1097,6 +1143,7 @@ export class WorkflowWorkspace {
       await this.transition({ type: 'complete', ticket: effect.ticket, outcome }, { run });
     } finally {
       operation.settled = true;
+      operation.deferredImport = null;
       this.manualOperations.delete(operation);
       this.publish();
     }
@@ -1135,7 +1182,10 @@ export class WorkflowWorkspace {
       run.stopRequested = true;
       for (const [ticket, state] of this.effects) if (state.run === run) this.abortEffect(ticket);
       for (const operation of this.manualOperations)
-        if (operation.run === run) operation.cancelled = true;
+        if (operation.run === run) {
+          operation.cancelled = true;
+          operation.deferredImport?.cancel();
+        }
     }
     const result = this.transition({ type: command.action }, { run });
     if (command.action === 'cancel' && this.studio.cameraOpen)

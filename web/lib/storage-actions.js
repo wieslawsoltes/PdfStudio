@@ -164,7 +164,7 @@ export function dispatchStorage(studio, command) {
           type: loaded.item.mimeType || loaded.blob.type,
         });
         const previousId = studio.document.id;
-        await studio.importFiles(
+        const result = await studio.importFiles(
           [file],
           !isProject && !isComments
             ? {
@@ -182,6 +182,7 @@ export function dispatchStorage(studio, command) {
           else if (/\.pdf$/i.test(loaded.item.name))
             remember(studio, studio.document.id, 'pdf', loaded.item);
         }
+        return result;
       });
     case 'storage-create-folder':
       return run('Creating folder…', () => storage.createFolder(command.name || value));

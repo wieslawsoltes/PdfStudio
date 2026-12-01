@@ -702,6 +702,18 @@ document, managed when storage is available and temporary otherwise. XFDF remain
 into the matching current document. New-project imports stage content before activation;
 an all-input failure preserves the current document and creates no empty catalog entry.
 
+A password-pending PDF import returns a transient, branded result:
+`{kind: 'deferred-document-import', completion, cancel}`. The promise resolves with
+`{documentId, importedFiles}` only after the queued batch imports successfully.
+The host run releases `busy` while the password controls are active; guidance and
+workflow observers retain the original scoped receipt until completion. New/Open
+intent survives retries, and subsequent locked files in that batch append to the
+same new project. Ordinary Add retains its current-project destination. Cancellation
+affects only that batch and cannot settle before an in-flight content import
+finishes. A partially committed cancellation requires result review; a fully
+committed batch reports its actual success. These handles, source files and
+passwords never enter serialized UI snapshots or workflow journal arguments.
+
 ```js
 const host = globalThis.pdfStudioHost;
 await host.dispatch({ type: 'project-new', title: 'Invoices' });

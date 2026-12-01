@@ -139,6 +139,7 @@ export class DocumentToolsWorkspace {
     this.officePreview = null;
     this.officeReport = null;
     this.pendingUnlock = [];
+    this.unlocking = null;
     this.unlockEpoch = 0;
     this.pendingIdentity = null;
     this.trustedRoots = [];
@@ -791,34 +792,169 @@ export class DocumentToolsWorkspace {
       this.studio.publish();
     }
   }
-  queueLocked(file) {
-    if (this.pendingUnlock.length >= 8)
+  ensureUnlockCapacity(count) {
+    if (!Number.isInteger(count) || count < 0 || this.pendingUnlock.length + count > 8)
       throw new Error('Unlock the pending PDFs before adding more password-protected files.');
-    this.pendingUnlock.push({ file, documentId: this.studio.document.id });
+  }
+  queueLocked(file, context) {
+    return this.queueLockedBatch([file], context);
+  }
+  queueLockedBatch(files, { batchId = crypto.randomUUID(), newProject = false, title } = {}) {
+    if (
+      !Array.isArray(files) ||
+      files.some((file) => !(file instanceof Blob) || typeof file.name !== 'string')
+    )
+      throw new Error('Choose valid password-protected PDF files.');
+    this.ensureUnlockCapacity(files.length);
+    if (!files.length) return;
+    // Existing projects may use the archive format's 250-character titles.
+    // Append operations do not rename them or need a new-project title.
+    if (!newProject) title = undefined;
+    if (
+      typeof batchId !== 'string' ||
+      !batchId ||
+      batchId.length > 200 ||
+      /[\u0000-\u001f\u007f]/.test(batchId) ||
+      typeof newProject !== 'boolean' ||
+      (title !== undefined &&
+        (typeof title !== 'string' ||
+          !title.trim() ||
+          title.length > 200 ||
+          /[\u0000-\u001f\u007f]/.test(title)))
+    )
+      throw new Error('Invalid protected-PDF import context.');
+    const batch = {
+      id: batchId,
+      documentId: this.studio.document.id,
+      remaining: files.length,
+      total: files.length,
+      settled: false,
+      cancelRequested: false,
+    };
+    const completion = new Promise((resolve, reject) => {
+      batch.resolve = resolve;
+      batch.reject = reject;
+    });
+    // Ordinary manual imports need not observe completion. Workflow observers
+    // can still await the original promise and receive cancellation normally.
+    void completion.catch(() => {});
+    this.pendingUnlock.push(
+      ...files.map((file) => ({
+        file,
+        documentId: batch.documentId,
+        newProject,
+        title,
+        batch,
+      })),
+    );
     this.unlockEpoch++;
-    this.studio.status = `Enter the password for ${file.name} in Protect & certificates`;
+    this.studio.status = `Enter the password for ${this.pendingUnlock[0].file.name} in Protect & certificates`;
+    this.studio.publish();
+    return Object.freeze({
+      kind: 'deferred-document-import',
+      completion,
+      cancel: () => this.cancelUnlockBatch(batch),
+    });
+  }
+  cancelUnlockBatch(batch) {
+    if (batch.settled) return;
+    const current = this.pendingUnlock[0]?.batch === batch;
+    this.pendingUnlock = this.pendingUnlock.filter((item) => item.batch !== batch);
+    batch.cancelRequested = true;
+    this.settleUnlockCancellation(batch);
+    if (current) this.clearSecrets();
+    this.unlockEpoch++;
+    this.studio.publish();
+  }
+  settleUnlockCancellation(batch) {
+    if (batch.settled || (this.unlocking?.batch === batch && this.unlocking.committing)) return;
+    batch.settled = true;
+    batch.reject(new DOMException('Protected PDF import cancelled.', 'AbortError'));
+  }
+  cancelUnlock() {
+    const batch = this.pendingUnlock[0]?.batch;
+    if (batch) this.cancelUnlockBatch(batch);
+    else {
+      this.clearSecrets();
+      this.studio.publish();
+    }
+  }
+  clearPendingUnlocks() {
+    const batches = new Set(this.pendingUnlock.map((item) => item.batch));
+    if (this.unlocking) batches.add(this.unlocking.batch);
+    this.pendingUnlock = [];
+    for (const batch of batches) {
+      if (batch.settled) continue;
+      batch.cancelRequested = true;
+      this.settleUnlockCancellation(batch);
+    }
+    this.unlockEpoch++;
+    this.clearSecrets();
     this.studio.publish();
   }
   async unlock() {
     const pending = this.pendingUnlock[0];
     if (!pending) throw new Error('Choose a password-protected PDF first.');
-    if (pending.documentId !== this.studio.document.id)
-      throw new Error('The target project changed. Cancel this import and open the PDF again.');
+    if (this.unlocking) throw new Error('Wait for the current PDF to finish unlocking.');
+    this.unlocking = pending;
+    const target = this.studio.document;
+    const guard = () => {
+      if (this.pendingUnlock[0] !== pending || pending.batch.settled)
+        throw new DOMException('Protected PDF import cancelled.', 'AbortError');
+      if (pending.documentId !== this.studio.document.id || this.studio.document !== target)
+        throw new Error(
+          'The target project changed while unlocking. Cancel this import and open the PDF again.',
+        );
+    };
     try {
+      guard();
+      const password = this.#secrets.get('unlock') || '';
+      const bytes = new Uint8Array(await pending.file.arrayBuffer());
+      guard();
       const result = await this.studio.processor.request('pdf-unlock', {
-        bytes: new Uint8Array(await pending.file.arrayBuffer()),
-        options: { password: this.#secrets.get('unlock') || '', allow_decrypted_output: true },
+        bytes,
+        options: { password, allow_decrypted_output: true },
       });
-      if (pending.documentId !== this.studio.document.id)
-        throw new Error('The target project changed while unlocking.');
-      this.pendingUnlock.shift();
-      await this.studio.importFiles([
-        new File([result.bytes], pending.file.name, { type: 'application/pdf' }),
-      ]);
+      guard();
+      // Cancellation can stop queued files, but an import already handed to
+      // the controller may be persisting or activating its document. Keep the
+      // batch receipt pending until that operation's real outcome is visible.
+      pending.committing = true;
+      const imported = await this.studio.importFiles(
+        [new File([result.bytes], pending.file.name, { type: 'application/pdf' })],
+        {
+          newProject: pending.newProject,
+          ...(pending.title === undefined ? {} : { title: pending.title }),
+        },
+      );
+      if (imported?.kind === 'deferred-document-import') {
+        imported.cancel();
+        throw new Error('The PDF still requires a password. Try unlocking the original again.');
+      }
+      // Import owns persistence/activation. Keep the item and its New/Open
+      // intent until that operation succeeds, so a failed save can be retried.
+      const index = this.pendingUnlock.indexOf(pending);
+      if (index >= 0) this.pendingUnlock.splice(index, 1);
+      const batch = pending.batch;
+      if (pending.newProject) {
+        for (const item of this.pendingUnlock) {
+          if (item.batch !== batch || item.documentId !== target.id) continue;
+          item.documentId = this.studio.document.id;
+          item.newProject = false;
+        }
+      }
+      batch.documentId = this.studio.document.id;
+      if (!batch.settled && --batch.remaining === 0) {
+        batch.settled = true;
+        batch.resolve({ documentId: batch.documentId, importedFiles: batch.total });
+      }
       this.studio.status =
         'Opened an editable, unencrypted copy. Use Protect to create a password-protected output.';
       if (this.pendingUnlock.length) this.unlockEpoch++;
     } finally {
+      pending.committing = false;
+      this.unlocking = null;
+      if (pending.batch.cancelRequested) this.settleUnlockCancellation(pending.batch);
       this.clearSecrets();
       this.studio.publish();
     }
@@ -925,8 +1061,7 @@ export class DocumentToolsWorkspace {
     );
   }
   async dispose() {
-    this.clearSecrets();
-    this.pendingUnlock = [];
+    this.clearPendingUnlocks();
     this.pendingIdentity = null;
     await this.certificates.clear();
   }
@@ -1146,10 +1281,7 @@ export function dispatchDocumentTools(studio, command, pickers) {
     case 'doc-unlock':
       return run('Unlocking PDF copy…', () => w.unlock());
     case 'doc-unlock-cancel':
-      w.pendingUnlock.shift();
-      w.clearSecrets();
-      studio.publish();
-      return;
+      return w.cancelUnlock();
     case 'cert-import':
       pickers.certificate.click();
       return;

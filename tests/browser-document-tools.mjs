@@ -16,6 +16,7 @@ await mkdir(downloads);
 const report = { stages: [] };
 let page, chooser;
 const consumedDownloads = new Set();
+const expectedBrowserErrors = new Set();
 const state = () => page.evaluate(stateExpression);
 async function settled(predicate = 'true') {
   await page.waitFor(
@@ -208,6 +209,218 @@ async function capture(name) {
     workspace: await page.evaluate(workspaceExpression),
   });
 }
+async function projects() {
+  const workspace = await page.evaluate(workspaceExpression);
+  if (workspace.phone && !workspace.navigationOverlayOpen) {
+    await activate('toggle-navigation');
+    await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15000);
+  }
+  await activate('nav-files');
+  await page.waitFor(`${workspaceExpression}.destination==='files'`, 15000);
+  await activate('files-projects-tab');
+  await page.waitFor(
+    `${layoutExpression}.some(x=>x.name==='project-new'&&x.width>0&&x.height>0)`,
+    15000,
+  );
+  return settled();
+}
+async function reopenProject(id) {
+  await projects();
+  await scrollTo(`project-item-${id}`, 'projects-scroll');
+  await activate(`project-item-${id}`);
+  await settled(`s.projectLibrary.selectedId===${JSON.stringify(id)}`);
+  const separate = await page.evaluate(
+    `${layoutExpression}.some(x=>x.name==='projects-details-scroll'&&x.width>0&&x.height>0)`,
+  );
+  await scrollTo('project-open', separate ? 'projects-details-scroll' : 'projects-scroll');
+  await activate('project-open');
+  return settled(`s.projectLibrary.currentId===${JSON.stringify(id)}`);
+}
+function pageIdentity(snapshot) {
+  return JSON.stringify(
+    snapshot.pages.map(({ id, name, width, height }) => ({ id, name, width, height })),
+  );
+}
+function assertProtectedWorkflowPending(snapshot) {
+  const active = snapshot.workflow.active;
+  assert(
+    active?.templateId === 'tool:projects/project-import' &&
+      active.current.id === 'perform' &&
+      active.steps.find((step) => step.id === 'perform')?.status === 'running' &&
+      !active.current.canAdvance &&
+      !snapshot.workflow.error,
+    'The protected-file workflow completed or failed before authentication',
+  );
+}
+async function coldProtectedImport(protectedSource) {
+  const previous = page;
+  const cold = await open(process.argv[2] || 'dist', {
+    width: 390,
+    height: 844,
+    navigate: false,
+  });
+  page = cold;
+  page.on('Page.fileChooserOpened', (value) => {
+    chooser = value;
+  });
+  try {
+    await page.navigate();
+    await page.waitFor(
+      `globalThis.pdfStudioHost&&globalThis.pdfStudio?.studioLayout&&${stateExpression}.projectLibrary.available`,
+      180000,
+    );
+    await page.waitFor(
+      `(()=>{const s=document.querySelector('.ferroui-splash');return !s||getComputedStyle(s).display==='none';})()`,
+      60000,
+    );
+    const empty = await settled();
+    assert(
+      empty.pages.length === 0 && !empty.projectLibrary.currentId && !empty.workflow.active,
+      'The cold protected-import fixture already contains a project or workflow',
+    );
+    await scrollTo('empty-import', 'home-scroll');
+    await pickFile('empty-import', protectedSource);
+    const pending = await settled('s.pages.length===0&&s.documentTools.pendingUnlock.length===1');
+    assert(
+      pending.documentId === empty.documentId && !pending.projectLibrary.currentId,
+      'Choosing a protected PDF replaced the cold document before authentication',
+    );
+    await page.waitFor(
+      `${workspaceExpression}.panel==='protect'&&${workspaceExpression}.panelVisible`,
+      15000,
+    );
+    await input('doc-password-unlock', 'reader-test-secret');
+    await scrollTo('doc-unlock');
+    const unlockBounds = await rect('doc-unlock');
+    await capture('protected-empty-phone');
+    await activate('doc-unlock');
+    const opened = await settled(
+      `s.documentTools.pendingUnlock.length===0&&s.pages.length===2&&s.documentId===${JSON.stringify(empty.documentId)}`,
+    );
+    assert(!opened.workflow.active, 'Ordinary protected-file opening started a workflow');
+    assert(page.errors.length === 0, `Cold-import browser errors: ${page.errors.join('\n')}`);
+    report.stages.push({
+      name: 'protected-cold-target-phone',
+      documentId: empty.documentId,
+      unlockBounds,
+    });
+  } catch (error) {
+    report.coldProtectedFailure = {
+      state: await state().catch(() => null),
+      layout: await page.evaluate(layoutExpression).catch(() => null),
+      browserErrors: page.errors,
+    };
+    await page.screenshot('tmp/document-tools-protected-cold-failure.png').catch(() => {});
+    throw error;
+  } finally {
+    await cold.close();
+    page = previous;
+  }
+}
+async function protectedProjectImport(protectedSource) {
+  await page.evaluate('pdfStudioHost.projects.flush()');
+  const original = await state();
+  const originalId = original.projectLibrary.currentId;
+  const originalPages = pageIdentity(original);
+  assert(originalId && original.pages.length === 2, 'The protected-import source was not saved');
+  // Choose the workflow through its native boundary, then exercise the actual
+  // Continue, Open tool, chooser and password controls. The receipt must remain
+  // pending until the deferred import commits its intended new project.
+  await page.evaluate(
+    `pdfStudio.studioGuidanceDispatch(${JSON.stringify(JSON.stringify({ type: 'workflow', action: 'start', templateId: 'tool:projects/project-import' }))})`,
+  );
+  await settled("s.workflow.active?.current.id==='prepare'");
+  await scrollTo('workflow-advance', 'workflows-scroll');
+  await activate('workflow-advance');
+  await settled("s.workflow.active.current.id==='perform'");
+  await scrollTo('workflow-show-tool', 'workflows-scroll');
+  await activate('workflow-show-tool');
+  await page.waitFor(`${workspaceExpression}.destination==='files'`, 15000);
+  await scrollTo('project-import', 'projects-scroll');
+  await pickFile('project-import', protectedSource);
+  let pending = await settled('s.documentTools.pendingUnlock.length===1');
+  assert(
+    pending.projectLibrary.currentId === originalId && pageIdentity(pending) === originalPages,
+    'Choosing a protected PDF replaced or modified the current project before authentication',
+  );
+  await page.waitFor(
+    `${workspaceExpression}.panel==='protect'&&${workspaceExpression}.panelVisible`,
+    15000,
+  );
+  assertProtectedWorkflowPending(await state());
+  const beforeWrongPassword = page.errors.length;
+  await input('doc-password-unlock', 'intentionally-wrong-test-secret');
+  await action('doc-unlock');
+  await page.waitFor(
+    `(()=>{const s=${stateExpression};return !s.busy&&!!s.error&&s.documentTools.pendingUnlock.length===1;})()`,
+    90000,
+  );
+  pending = await state();
+  assert(
+    /password|credential|decrypt|authentication/i.test(pending.error),
+    'Wrong-password rejection had an unrelated cause',
+  );
+  assert(
+    pending.projectLibrary.currentId === originalId && pageIdentity(pending) === originalPages,
+    'A rejected password changed the current project',
+  );
+  assertProtectedWorkflowPending(pending);
+  const rejected = page.errors.slice(beforeWrongPassword);
+  assert(
+    rejected.length === 1 && rejected[0].includes(pending.error),
+    'Expected one handled wrong-password error',
+  );
+  expectedBrowserErrors.add(rejected[0]);
+  await input('doc-password-unlock', 'reader-test-secret');
+  const exposed = await page.evaluate(
+    `JSON.stringify({state:${stateExpression},layout:${layoutExpression},host:pdfStudioHost.snapshot()})`,
+  );
+  assert(
+    !exposed.includes('reader-test-secret') && !exposed.includes('intentionally-wrong-test-secret'),
+    'An unlock password escaped through public diagnostic state',
+  );
+  await action('doc-unlock');
+  const opened = await settled(
+    `s.documentTools.pendingUnlock.length===0&&s.pages.length===2&&s.projectLibrary.currentId!==${JSON.stringify(originalId)}&&s.workflow.active.current.id==='review'`,
+  );
+  assert(opened.projectLibrary.currentId, 'The decrypted PDF did not become a managed project');
+  assert(
+    opened.projectLibrary.items.some((item) => item.id === originalId && item.pageCount === 2),
+    'The previous saved project disappeared after unlocking a new project',
+  );
+  const openedId = opened.projectLibrary.currentId;
+  await activate('workflow-return');
+  await page.waitFor(`${workspaceExpression}.destination==='workflows'`, 15000);
+  await scrollTo('workflow-advance', 'workflows-scroll');
+  await activate('workflow-advance');
+  await settled("s.workflow.active.status==='completed'");
+  let restored = await reopenProject(originalId);
+  assert(
+    pageIdentity(restored) === originalPages,
+    'The previous project changed during protected import',
+  );
+  report.stages.push({
+    name: 'protected-new-project-retry',
+    originalId,
+    openedId,
+    pageCount: opened.pages.length,
+    wrongPasswordRetainedSource: true,
+    workflowWaitedForAuthentication: true,
+  });
+
+  // A genuinely cold document has no editor navigation or saved project.
+  // Pending protection must expose the password controls in a phone drawer.
+  await coldProtectedImport(protectedSource);
+  restored = await state();
+  assert(
+    pageIdentity(restored) === originalPages,
+    'The empty-target unlock changed the earlier saved project',
+  );
+  await tool('Protect', 'tool-protect', 'protect');
+  console.log(
+    'ok  protected project import retains its source and pending workflow through password retry, creates the intended project, and works from a cold phone target',
+  );
+}
 try {
   const source = join(temporary, 'Document-tools.pdf');
   await writeFile(source, await documentToolsFixture());
@@ -365,6 +578,8 @@ try {
   await action('doc-protect');
   await settled('s.documentTools.secretEpoch>0');
   const encrypted = new Uint8Array(await downloaded('-protected.pdf'));
+  const protectedSource = join(temporary, 'Incoming-protected.pdf');
+  await writeFile(protectedSource, encrypted);
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const loading = pdfjs.getDocument({
     data: encrypted,
@@ -383,6 +598,7 @@ try {
   }
   await capture('protection-desktop');
   console.log('ok  passwords remain private and independent PDF.js reopens the encrypted output');
+  await protectedProjectImport(protectedSource);
 
   // The native catalog is useful before connecting an account. Observe and block
   // provider traffic so this reachability gate cannot call a real signing service.
@@ -487,6 +703,12 @@ try {
     await page.waitFor(`!${workspaceExpression}.panelVisible`, 15000);
   }
   console.log('ok  all new task drawers remain scrollable, reachable and dismissible at 390px');
+  report.expectedValidationErrors = expectedBrowserErrors.size;
+  report.browserErrors = page.errors.filter((error) => !expectedBrowserErrors.has(error));
+  assert(
+    report.browserErrors.length === 0,
+    `Unexpected browser errors: ${report.browserErrors.join('\n')}`,
+  );
   await writeFile('tmp/document-tools.json', JSON.stringify(report, null, 2));
 } catch (error) {
   if (page) {

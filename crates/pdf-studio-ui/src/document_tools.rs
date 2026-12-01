@@ -256,7 +256,7 @@ pub fn protection_panel(state: &UiSnapshot) -> Element {
             {surface(rsx!{StackPanel{spacing:10.0,
                 {icon_heading("Open protected PDF","shield")}
                 {heading(open_name)}
-                {caption("Enter the PDF password to create an editable, unencrypted copy in this project. Passwords are used for this operation only.")}
+                {caption("Enter the PDF password to open an editable, unencrypted copy. Passwords are used for this operation only.")}
                 {password(state,"PDF password","unlock")}
                 {panel_action_rows([
                     action("doc-unlock","Open editable copy","open-project",!state.busy),

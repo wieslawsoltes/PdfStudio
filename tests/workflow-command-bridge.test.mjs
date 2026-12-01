@@ -58,6 +58,7 @@ function fixture({ picker = null, ready = Promise.resolve(), matches = () => tru
   });
   return {
     studio,
+    runtime,
     observer,
     bridge,
     receipts,
@@ -69,6 +70,117 @@ function fixture({ picker = null, ready = Promise.resolve(), matches = () => tru
     },
   };
 }
+
+const pendingImport = () => {
+  const result = deferred();
+  result.promise.catch(() => {});
+  return {
+    ...result,
+    handle: {
+      kind: 'deferred-document-import',
+      completion: result.promise,
+      cancel() {
+        result.reject(new DOMException('Import cancelled', 'AbortError'));
+      },
+    },
+  };
+};
+
+test('a protected import waits for actual unlock completion while leaving the editor idle', async () => {
+  const picker = new Picker(),
+    batch = pendingImport(),
+    f = fixture({ picker });
+  const run = async (action) => {
+    f.studio.busy = true;
+    try {
+      return await action();
+    } finally {
+      f.studio.busy = false;
+    }
+  };
+  const finish = f.observer.finishCommand.bind(f.observer);
+  f.observer.finishCommand = (...args) => {
+    assert.equal(f.studio.busy, false, 'unlock must release busy before successor scheduling');
+    return finish(...args);
+  };
+  const legacyReceipt = f.runtime.studioGuidanceReceipt;
+  f.runtime.studioGuidanceReceipt = (value) => {
+    assert.equal(f.studio.busy, false, 'legacy guides must also observe settled unlock work');
+    legacyReceipt(value);
+  };
+  f.bridge.listen(picker, () => {
+    picker.value = '';
+    return run(async () => batch.handle);
+  });
+  f.bridge.wrap(() => picker.click())({ type: 'project-import', guidance: 'locked-import' });
+  picker.select();
+  await settle();
+  assert.equal(f.studio.busy, false);
+  assert.deepEqual(f.receipts, []);
+  assert.deepEqual(f.legacy, []);
+  await run(async () => batch.resolve({ documentId: 'unlocked-document', importedFiles: 1 }));
+  await settle();
+  assert.equal(f.receipts[0].status, 'succeeded');
+  assert.deepEqual(f.legacy, [{ token: 'locked-import', status: 'succeeded', message: '' }]);
+});
+
+test('ordinary deferred imports return their handle without holding manual command dispatch open', async () => {
+  const f = fixture({ matches: () => false }),
+    batch = pendingImport(),
+    result = Promise.resolve(batch.handle);
+  const work = f.bridge.wrap(() => result)({ type: 'storage-open' });
+  assert.equal(work, result);
+  assert.equal(await work, batch.handle);
+  assert.deepEqual(f.receipts, []);
+  batch.handle.cancel();
+  await settle();
+});
+
+test('unrelated completion properties do not defer a command receipt', async () => {
+  const f = fixture(),
+    result = { completion: new Promise(() => {}) };
+  assert.equal(await f.bridge.wrap(() => result)({ type: 'expected' }), result);
+  assert.equal(f.receipts[0].status, 'succeeded');
+});
+
+test('native callbacks can discard a deferred command promise without an unhandled cancellation', async () => {
+  const f = fixture(),
+    batch = pendingImport();
+  f.bridge.wrap(() => batch.handle)({ type: 'storage-open' });
+  await settle();
+  batch.handle.cancel();
+  await settle();
+  assert.deepEqual(
+    f.receipts.map((item) => item.status),
+    ['cancelled'],
+  );
+  assert.deepEqual(f.errors, []);
+});
+
+test('a cancelled deferred selection cannot clear a newer file selection', async () => {
+  const picker = new Picker(),
+    first = pendingImport(),
+    second = pendingImport(),
+    f = fixture({ picker });
+  let selections = 0;
+  f.bridge.listen(picker, () => (++selections === 1 ? first.handle : second.handle));
+  const dispatch = f.bridge.wrap(() => picker.click());
+  dispatch({ type: 'import' });
+  picker.select([{ name: 'first.pdf' }]);
+  await settle();
+  dispatch({ type: 'import' });
+  picker.select([{ name: 'second.pdf' }]);
+  await settle();
+  first.handle.cancel();
+  await settle();
+  assert.equal(picker.value, 'selected');
+  second.resolve({ documentId: 'second-document', importedFiles: 1 });
+  await settle();
+  assert.deepEqual(
+    f.receipts.map((item) => item.status),
+    ['cancelled', 'succeeded'],
+  );
+});
 
 test('manual workflow execution waits for its durable start receipt before dispatching', async () => {
   const journal = deferred(),

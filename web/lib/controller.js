@@ -683,6 +683,7 @@ export class StudioController {
             : 'Imported documents'),
       );
     const imported = [];
+    const locked = [];
     const failures = [];
     for (const [index, file] of files.entries()) {
       if (target.pages.length + imported.length >= MAX_PAGES) {
@@ -731,10 +732,14 @@ export class StudioController {
           ),
         );
       } catch (error) {
-        if (error?.name === 'PasswordException') this.documentTools.queueLocked(file);
+        if (error?.name === 'PasswordException') locked.push(file);
         else failures.push(`${file.name || 'Photo'}: ${error.message || error}`);
       }
     }
+    // Reserve the entire deferred batch before committing any usable pages.
+    // Locked files bind to the actual destination after that commit, rather
+    // than to the previous project that happened to be active while parsing.
+    if (locked.length) this.documentTools.ensureUnlockCapacity(locked.length);
     if (imported.length) {
       const firstPdf =
         target.pages.length === 0 &&
@@ -769,14 +774,39 @@ export class StudioController {
         this.status = `Added ${imported.length} page${imported.length === 1 ? '' : 's'}`;
       this.publish();
       if (!newProject) {
-        await this.renderPreview();
+        await this.renderPreview().catch((error) => {
+          this.error = `The pages were imported, but their preview could not be rendered: ${error.message}`;
+          this.publish();
+        });
         void this.refreshThumbnails(imported);
       }
     }
-    if (failures.length)
-      throw new Error(
+    const deferredImport = locked.length
+      ? this.documentTools.queueLockedBatch(locked, {
+          batchId: captureBatchId,
+          newProject: newProject && !imported.length,
+          title: target.title,
+        })
+      : undefined;
+    if (failures.length) {
+      const error = new Error(
         `${imported.length ? `${imported.length} pages were added. ` : ''}${failures.join('\n')}`,
       );
+      if (deferredImport) {
+        // Keep the original operation attached to its pending password flow.
+        // Report partial failure after that flow settles so a workflow cannot
+        // retry while files from the same attempt are still able to import.
+        this.error = error.message;
+        this.publish();
+        const completion = deferredImport.completion.then(() => {
+          throw error;
+        });
+        void completion.catch(() => {});
+        return Object.freeze({ ...deferredImport, completion });
+      }
+      throw error;
+    }
+    return deferredImport;
   }
   projectTitle(value = 'Untitled project') {
     const title = String(value || 'Untitled project').trim();

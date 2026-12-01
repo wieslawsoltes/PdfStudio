@@ -14,7 +14,7 @@ retry after workflow rejection. Controller activation also separates old-resourc
 cleanup from document switching and serializes persistent replacements against
 background visibility flushes.
 
-The compiled-engine JavaScript suite passes **783 tests, zero failures and zero
+The compiled-engine JavaScript suite passes **813 tests, zero failures and zero
 skips**. New focused tests use the actual controller, project coordinator and
 IndexedDB implementation to verify recovery pointers, preserved prior edits,
 temporary-document Undo, startup readiness, and resource-disposal failures.
@@ -34,6 +34,17 @@ project-tool routing probe also reproduced the wrong Files tab hiding the
 required command. The new gate is included in `npm run test:browser` and the
 Pages deployment pipeline, with `project-lifecycle-browser-report.json` and
 `project-lifecycle-*.png` published alongside the existing editor evidence.
+
+Protected-PDF imports also retain their original New/Open or Add intent through
+password entry. Eight integration tests use the actual Wasm encryption engine,
+controller, project coordinator and IndexedDB store to cover fully locked and mixed
+batches, wrong passwords, quota failure and retry, preview failure after commit,
+ordinary parse failures alongside locked files, cancellation during commitment,
+and temporary-document Undo. Deferred guide/workflow receipts remain pending
+until the batch finishes; pausing, cancellation, disposal and stale document
+bindings have dedicated regressions. The rendered document-tools gate additionally
+exercises a guided protected-project import with a failed-password retry and a
+fresh phone-sized workspace opening the password controls without any pages.
 
 ## Executable workflow release — 1 December 2026
 
