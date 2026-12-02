@@ -48,6 +48,9 @@ impl ApplicationImpl for StudioApplication {
         );
         theme.set_density_style(DensityStyle::Normal);
         this.styles().add(theme.as_style());
+        // The WinUI styles of the guidance controls, built from their compiled documents alone.
+        this.styles().add(ferroui_controls_context_help::ContextHelpWinUITheme::new().as_style());
+        this.styles().add(ferroui_controls_wizard::WizardWinUITheme::new().as_style());
     }
 
     fn on_framework_initialization_completed(this: &Self) {

@@ -7,15 +7,15 @@ use ferroui_base::interactivity::RoutingStrategies;
 use ferroui_base::layout::{HorizontalAlignment, VerticalAlignment};
 use ferroui_base::threading::{Dispatcher, DispatcherPriority};
 use ferroui_base::{Rect, Ref, Visual, WeakRef};
-use ferroui_context_help::ui::{help_overlay, HelpActions, HelpOverlayProps};
-use ferroui_context_help::{HelpMode, HelpSession, Rect as HelpRect, Size as HelpSize};
+use ferroui_controls_context_help::view::{help_card, help_overlay, HelpCardProps, HelpOverlayProps};
+use ferroui_controls_context_help::{HelpCatalog, HelpMode, HelpSession};
 use ferroui_controls::primitives::ScrollBarVisibility;
 use ferroui_controls::{Application, Border, Control, Expander, TextBox, TopLevel};
 use ferroui_view::prelude::*;
-use ferroui_wizard::ui::{
-    wizard_footer, wizard_header, wizard_step, WizardActions, WizardUiOptions,
+use ferroui_controls_wizard::view::{
+    wizard_footer, wizard_header, wizard_step_view, WizardFooterProps, WizardHeaderProps, WizardProps,
 };
-use ferroui_wizard::{ActionOutcome, WizardSession, WizardStatus};
+use ferroui_controls_wizard::{WizardActionOutcome as ActionOutcome, WizardSession, WizardStatus};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,7 +29,7 @@ struct State {
     query: String,
     context: String,
     notice: String,
-    anchor: Option<HelpRect>,
+    anchor: Option<Rect>,
     anchor_name: Option<String>,
 }
 
@@ -43,6 +43,8 @@ ferroui_base::ferro_thread_local! {
     static ANCHOR_QUEUED: Cell<bool> = const { Cell::new(false) };
     static INSPECT_RELEASE: Cell<bool> = const { Cell::new(false) };
     static INSPECT_KEY: Cell<Option<Key>> = const { Cell::new(None) };
+    // The help catalog as the help card reads related titles from it.
+    static HELP_CATALOG: Rc<HelpCatalog> = Rc::new(catalog::CATALOG.help.clone());
 }
 
 fn invalidate() {
@@ -92,7 +94,7 @@ fn restore_focus(guide: bool) {
         // Its pinned exit is always a valid keyboard return target.
         focus_later(
             if active() {
-                "guide-close"
+                "guide-footer/PART_CancelButton"
             } else {
                 "workspace-help"
             },
@@ -101,7 +103,17 @@ fn restore_focus(guide: bool) {
     }
 }
 
+/// The control named `name`; `owner/part` names a template part (the parts of the FerroUI help
+/// card and guide controls have fixed names, such as `help-card/PART_CloseButton`).
 fn find_control(name: &str, visible: bool) -> Option<Ref<Control>> {
+    if let Some((owner, part)) = name.split_once('/') {
+        let owner = find_control(owner, visible)?;
+        return owner.get_visual_descendants().find_map(|visual| {
+            (visual.name().as_deref() == Some(part) && (!visible || visual.is_effectively_visible()))
+                .then(|| visual.cast::<Control>())
+                .flatten()
+        });
+    }
     top_level()?.get_visual_descendants().find_map(|visual| {
         (visual.name().as_deref() == Some(name) && (!visible || visual.is_effectively_visible()))
             .then(|| visual.cast::<Control>())
@@ -551,7 +563,7 @@ fn open_help(id: &str) {
             state.library = false;
         }
     });
-    focus_later("help-close", false);
+    focus_later("help-card/PART_CloseButton", false);
 }
 
 fn topic_for_visual(visual: &Visual) -> String {
@@ -752,7 +764,7 @@ fn queue_anchor() {
     );
 }
 
-fn anchor_rect(name: &str) -> Option<HelpRect> {
+fn anchor_rect(name: &str) -> Option<Rect> {
     let cached = ANCHOR
         .with(|slot| {
             slot.borrow()
@@ -787,8 +799,7 @@ fn anchor_rect(name: &str) -> Option<HelpRect> {
         crate::WIDTH.with(Cell::get),
         crate::HEIGHT.with(Cell::get),
     ));
-    (rect.width > 0.0 && rect.height > 0.0)
-        .then(|| HelpRect::new(rect.x, rect.y, rect.width, rect.height))
+    (rect.width > 0.0 && rect.height > 0.0).then_some(rect)
 }
 
 fn invoke(kind: &'static str) {
@@ -820,17 +831,7 @@ pub fn guide_top(width: f64, height: f64) -> Element {
     let Some(guide) = guide else {
         return Element::Empty;
     };
-    let options = WizardUiOptions {
-        name_prefix: "guide".into(),
-        compact: width < 600.0 || height < 500.0,
-        show_cancel: true,
-    };
-    let actions = WizardActions::new(
-        || invoke("guide-back"),
-        || invoke("guide-next"),
-        || invoke("guide-cancel"),
-    )
-    .with_help(|| invoke("guide-help"));
+    let compact = width < 600.0 || height < 500.0;
     let notice = STATE.with(|slot| slot.borrow().notice.clone());
     let short = height < 500.0;
     let instructions = scroll_viewer()
@@ -848,14 +849,24 @@ pub fn guide_top(width: f64, height: f64) -> Element {
             if short {
                 Element::Empty
             } else {
-                wizard_header(&guide, &actions, &options)
+                wizard_header()
+                    .name("guide-header")
+                    .session(Some(guide.clone()))
+                    .is_compact(compact)
+                    .header_help_button_visible(true)
+                    .on_help_requested(|_| invoke("guide-help"))
+                    .into_element()
             },
             if notice.is_empty() {
                 Element::Empty
             } else {
                 caption(notice)
             },
-            wizard_step(&guide, &options),
+            wizard_step_view()
+                .name("guide-step")
+                .session(Some(guide.clone()))
+                .is_compact(compact)
+                .into_element(),
             panel_button(
                 "guide-show",
                 "Show current tool",
@@ -913,17 +924,15 @@ pub fn guide_bottom(width: f64) -> Element {
     let Some(guide) = guide else {
         return Element::Empty;
     };
-    let options = WizardUiOptions {
-        name_prefix: "guide".into(),
-        compact: width < 600.0,
-        show_cancel: true,
-    };
-    let actions = WizardActions::new(
-        || invoke("guide-back"),
-        || invoke("guide-next"),
-        || invoke("guide-cancel"),
-    );
-    wizard_footer(&guide, &actions, &options)
+    wizard_footer()
+        .name("guide-footer")
+        .session(Some(guide))
+        .is_compact(width < 600.0)
+        .footer_cancel_button_visible(true)
+        .on_back_requested(|_| invoke("guide-back"))
+        .on_next_requested(|_| invoke("guide-next"))
+        .on_close_requested(|_| invoke("guide-cancel"))
+        .into_element()
 }
 
 pub fn overlay(width: f64, height: f64) -> Element {
@@ -962,33 +971,30 @@ pub fn overlay(width: f64, height: f64) -> Element {
         return Element::Empty;
     };
     let id = topic.id.clone();
-    let mut props = HelpOverlayProps::new(topic.clone(), HelpRect::new(0.0, 0.0, width, height));
-    props.name_prefix = "help".into();
-    props.target = anchor;
-    props.preferred_size = HelpSize::new(400.0, (height - 24.0).min(580.0).max(1.0));
-    props.can_go_back = help.can_go_back();
-    props.can_go_forward = help.can_go_forward();
-    props.related_titles = topic
-        .related
-        .iter()
-        .filter_map(|id| {
-            catalog::CATALOG
-                .help
-                .get(id)
-                .map(|topic| (id.clone(), topic.title.clone()))
-        })
-        .collect();
-    help_overlay(
-        props,
-        HelpActions {
-            close: Rc::new(|| invoke("help-close")),
-            back: Some(Rc::new(|| invoke("help-back"))),
-            forward: Some(Rc::new(|| invoke("help-forward"))),
-            show_target: Some(Rc::new(|| invoke("help-show"))),
-            start_guide: catalog::resolve(&id).map(|_| Rc::new(move || start(&id)) as Rc<dyn Fn()>),
-            related: Some(Rc::new(|id| self::help(id))),
-        },
-    )
+    let start_guide = catalog::resolve(&id).is_some();
+    let card = help_card()
+        .name("help-card")
+        .topic(Some(topic))
+        .catalog(Some(HELP_CATALOG.with(Rc::clone)))
+        .can_go_back(help.can_go_back())
+        .can_go_forward(help.can_go_forward())
+        .is_show_target_button_visible(true)
+        .is_start_guide_button_visible(start_guide)
+        .on_close_requested(|_| invoke("help-close"))
+        .on_back_requested(|_| invoke("help-back"))
+        .on_forward_requested(|_| invoke("help-forward"))
+        .on_show_target_requested(|_| invoke("help-show"))
+        .on_start_guide_requested(move |_| start(&id))
+        .on_related_topic_requested(|args| self::help(args.topic_id()));
+    help_overlay()
+        .name("help-overlay")
+        .width(width.max(0.0))
+        .height(height.max(0.0))
+        .target_bounds(anchor)
+        .card_width(400.0)
+        .card_height((height - 24.0).min(580.0).max(1.0))
+        .card(card)
+        .into_element()
 }
 
 fn library_view(width: f64, height: f64, guides: bool, query: &str) -> Element {

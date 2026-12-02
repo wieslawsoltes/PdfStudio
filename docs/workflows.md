@@ -108,8 +108,8 @@ manual/automatic activities, review/wait steps, scoped receipts, progress,
 retry/backoff, pause/resume/cancel, reconciliation, checkpoints and reports.
 Its pure transitions make scheduling and recovery independently testable.
 
-`ferroui-wizard` remains the reusable presentation/legacy guided-task component;
-`ferroui-context-help` remains the help catalog, lookup and overlay component.
+`ferroui-controls-wizard` (FerroUI) remains the reusable presentation/legacy guided-task component;
+`ferroui-controls-context-help` (FerroUI) remains the help catalog, lookup and overlay component.
 The workflow engine is independent of those components and of the PDF model,
 browser, storage implementation and async runtime.
 

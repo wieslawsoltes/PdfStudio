@@ -67,8 +67,8 @@ async function beginHelpIdentityProbe() {
     const state={ids:new Set(),observer:null};
     const inspect=node=>{
       if(node.nodeType!==1)return;
-      for(const peer of [node,...node.querySelectorAll('[data-ferroui-name="help-close"]')]){
-        if(peer.getAttribute('data-ferroui-name')==='help-close')state.ids.add(peer.id);
+      for(const peer of [node,...node.querySelectorAll('[data-ferroui-name="PART_CloseButton"]')]){
+        if(peer.getAttribute('data-ferroui-name')==='PART_CloseButton')state.ids.add(peer.id);
       }
     };
     state.observer=new MutationObserver(records=>{
@@ -235,14 +235,14 @@ async function workflowStarted(id) {
 }
 
 async function actionStep(touch = false) {
-  await activate('guide-next', touch);
+  await activate('PART_NextButton', touch);
   return waitGuide('g.index===1');
 }
 
 async function closeGuide(touch = false) {
   const current = (await guidance()).guide;
   if (!current || current.status === 'cancelled') return;
-  await activate('guide-close', touch);
+  await activate('PART_CancelButton', touch);
   await page.waitFor(
     `(()=>{const g=${guidanceExpression}.guide;return !g||g.status==='cancelled';})()`,
     15_000,
@@ -347,10 +347,10 @@ async function verifyOperationProof() {
   await activate('empty-blank');
   await settled('s.pages.length===1');
   await waitGuide('g.index===1&&g.canAdvance&&!g.pending');
-  await activate('guide-next');
+  await activate('PART_NextButton');
   await waitGuide('g.index===2');
   const review = identity(await state());
-  await activate('guide-next');
+  await activate('PART_NextButton');
   await waitGuide("g.status==='completed'");
   await unchanged(review, 'Completing review repeated the operation');
   await guidanceCommand('guide-cancel');
@@ -441,7 +441,7 @@ async function verifyHelpInput() {
   );
   const inspected = (await guidance()).help;
   assert(topicId(inspected)?.startsWith('pages'), 'Inspecting Rotate opened unrelated help');
-  await focused('help-close');
+  await focused('PART_CloseButton');
   await unchanged(before, 'Help inspection executed Rotate on pointer press or release', {
     pixels: true,
   });
@@ -462,7 +462,7 @@ async function verifyHelpInput() {
     `${guidanceExpression}.help.visible&&${guidanceExpression}.help.anchor`,
     15_000,
   );
-  const closeFocus = await focused('help-close');
+  const closeFocus = await focused('PART_CloseButton');
   await frame();
   const closeIdentities = await finishHelpIdentityProbe();
   assert(
@@ -486,7 +486,7 @@ async function verifyHelpInput() {
     `${guidanceExpression}.help.visible&&${guidanceExpression}.help.mode==='browse'`,
     15_000,
   );
-  await focused('help-close');
+  await focused('PART_CloseButton');
   await page.send('Input.dispatchKeyEvent', {
     type: 'keyUp',
     key: ' ',
@@ -511,8 +511,8 @@ async function verifyHelpInput() {
 
   await functionKey();
   await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
-  await focused('help-close');
-  await activate('help-close');
+  await focused('PART_CloseButton');
+  await activate('PART_CloseButton');
   await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
   await functionKey(true);
   await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 15_000);
@@ -552,11 +552,11 @@ async function verifyLayouts() {
       await guidanceCommand('help-open', 'pages/rotate');
       await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
       const helpCard = await rect('help-card');
-      const close = await rect('help-close');
-      const guide = await rect('help-start-guide');
+      const close = await rect('PART_CloseButton');
+      const guide = await rect('PART_StartGuideButton');
       for (const [name, target] of [
-        ['help-close', close],
-        ['help-start-guide', guide],
+        ['PART_CloseButton', close],
+        ['PART_StartGuideButton', guide],
       ]) {
         assert(
           target.width >= 43.9 && target.height >= 43.9,
@@ -571,7 +571,7 @@ async function verifyLayouts() {
         );
       }
       const helpImage = await screenshot(`${viewport.name}-${theme}-help`);
-      await activate('help-start-guide', viewport.touch);
+      await activate('PART_StartGuideButton', viewport.touch);
       await workflowStarted('pages/rotate');
       // The visible entry now opens a durable executable workflow. Keep the
       // explicit legacy embedding contract's adaptive layout regression too.
@@ -590,14 +590,14 @@ async function verifyLayouts() {
         `Guide leaves no complete action target in the tool at ${viewport.name}`,
       );
       const instructionViewport = await rect('guide-instructions-scroll');
-      const stepTitle = await rect('guide-step-title');
+      const stepTitle = await rect('PART_StepTitle');
       assert(
         stepTitle.y >= instructionViewport.y - 1 &&
           stepTitle.y + stepTitle.height <= instructionViewport.y + instructionViewport.height + 1,
         `Current step title is clipped by guide chrome at ${viewport.name}`,
       );
-      const next = await rect('guide-next');
-      const cancel = await rect('guide-close');
+      const next = await rect('PART_NextButton');
+      const cancel = await rect('PART_CancelButton');
       assert(
         next.width >= 43.9 && next.height >= 43.9 && cancel.width >= 43.9 && cancel.height >= 43.9,
         `Guide footer targets are too small at ${viewport.name}`,
@@ -651,7 +651,7 @@ async function verifyNativeLibrary() {
     await activate('guidance-task-pages');
     await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
     assert(topicId((await guidance()).help) === 'pages', `${mode} library opened the wrong task`);
-    await activate('help-start-guide');
+    await activate('PART_StartGuideButton');
     await workflowStarted('pages');
     await startGuide('pages');
     await closeGuide();
