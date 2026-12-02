@@ -17,7 +17,11 @@ ferroui-workflow = { path = "../../crates/ferroui-workflow" }
 pdf-studio-ui = { path = "../../crates/pdf-studio-ui" }
 ferroui-base.workspace = true
 ferroui-controls.workspace = true
-ferroui-fonts-inter.workspace = true
+# The four standard weights of Inter (Pdf Studio names no Thin or Light); in the browser they are
+# files of the site that the loader fetches beside the module and registers before the start
+# (FerroUI/docs/apps.md, section 5). A path dependency, because the workspace entry keeps the
+# default features.
+ferroui-fonts-inter = { path = "../../FerroUI/src/FerroUI.Fonts.Inter", default-features = false, features = ["separate-assets"] }
 ferroui-themes-winui.workspace = true
 ferroui-markup-xaml.workspace = true
 serde_json = "1"

@@ -153,6 +153,8 @@ python3 -m http.server 8080 --directory dist
 
 Open `http://localhost:8080`. Camera access requires HTTPS or localhost. The application uses FerroUI's `wasm32-unknown-emscripten` renderer and a separate `wasm32-unknown-unknown` processing worker. The build script uses bounded compiler parallelism to avoid excessive memory use.
 
+The published site is built with `scripts/build-web.sh --brotli`: GitHub Pages compresses with gzip only, so the module is published as `pdf_studio.wasm.br` and the loader of the page decodes it while it downloads. Leave the option out for a server that negotiates compression itself, such as the one above.
+
 ### Verify
 
 ```sh

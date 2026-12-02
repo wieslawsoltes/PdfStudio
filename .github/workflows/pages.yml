@@ -93,12 +93,16 @@ jobs:
           cache-key: pdf-studio-browser
           ferroui: FerroUI
       - run: rustup target add wasm32-unknown-unknown
-      - run: scripts/build-web.sh
+      # GitHub Pages compresses with gzip only: the module is published as brotli and decoded by the
+      # loader of the page (FerroUI/docs/apps.md, "Brotli for GitHub Pages").
+      - run: scripts/build-web.sh --brotli
         env:
           PDF_STUDIO_GOOGLE_CLIENT_ID: ${{ vars.PDF_STUDIO_GOOGLE_CLIENT_ID }}
           PDF_STUDIO_DROPBOX_CLIENT_ID: ${{ vars.PDF_STUDIO_DROPBOX_CLIENT_ID }}
           PDF_STUDIO_ONEDRIVE_CLIENT_ID: ${{ vars.PDF_STUDIO_ONEDRIVE_CLIENT_ID }}
           PDF_STUDIO_ONEDRIVE_TENANT: ${{ vars.PDF_STUDIO_ONEDRIVE_TENANT }}
+      - name: Sizes of the module
+        run: node FerroUI/scripts/browser/module-sizes.mjs dist | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Exercise the compiled processing engine
         run: PDF_STUDIO_REQUIRE_WASM=1 npm test
       - name: Verify rendered application
