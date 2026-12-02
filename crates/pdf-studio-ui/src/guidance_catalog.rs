@@ -1,8 +1,8 @@
 //! PDF-specific content shared by guides, contextual help and discovery.
 //! The reusable engines have no dependency on this application catalog.
 
-use ferroui_context_help::{HelpCatalog, HelpTopic};
-use ferroui_wizard::{StepDefinition, WizardDefinition};
+use ferroui_controls_context_help::{HelpCatalog, HelpTopic};
+use ferroui_controls_wizard::{WizardDefinition, WizardStepDefinition as StepDefinition};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;

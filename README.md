@@ -128,9 +128,9 @@ Cloud sign-in uses public OAuth application registrations configured once for th
 | `pdf-studio-docusign` | Official eSignature operation catalog, typed request builders, PKCE planning, transport abstraction, and native HTTP adapter.                                                                          |
 | `pdf-studio-office` | Bounded host-neutral editable DOCX/XLSX/PPTX package generation, table acceptance and conversion reports. |
 | `pdf-studio-wasm`     | Typed-buffer WebAssembly bridge to the engines, suitable for worker execution.                                                                                                                         |
-| `ferroui-wizard` | Host-independent workflow engine, scoped action receipts, validated checkpoints, and optional native wizard UI. |
+| `ferroui-controls-wizard` (FerroUI) | Host-independent workflow engine, scoped action receipts, validated checkpoints, and the native `Wizard` controls; moved to FerroUI (docs/wizard.md there). |
 | `ferroui-workflow` | Deterministic DAG execution, manual/automatic activities, predicates, resource scheduling, durable receipts, retry/recovery, pause/cancel and presentation snapshots. |
-| `ferroui-context-help` | Validated help catalog, search/history, clipped callout placement and optional native help overlays. |
+| `ferroui-controls-context-help` (FerroUI) | Validated help catalog, search/history, clipped callout placement and the native `HelpCard` and `HelpOverlay` controls; moved to FerroUI (docs/context-help.md there). |
 | `pdf-studio-ui`       | FerroUI controls, retained declarative views, page canvas, crop interaction, adaptive layout, and serializable view state.                                                                             |
 | `pdf-studio`          | Browser application entry point and native capability bridge.                                                                                                                                          |
 

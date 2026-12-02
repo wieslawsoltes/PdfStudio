@@ -15,15 +15,15 @@ Visible **Guide me** actions now start the reusable workflow engine. A tool work
 
 **Open manual tool** reveals the existing editor. A compact return strip keeps the workflow reachable while editing; the retained document canvas never moves to a replacement tree. Returning keeps the same run and step. Pause, Resume, Retry and Stop act on workflow execution; stopping leaves completed changes in place, and the document’s ordinary Undo remains available. Recent workflows and saved recipes are available in the library.
 
-The original `guide-start` presentation API remains available for embedding hosts and instructional tours. It uses the smaller `ferroui-wizard` session model described below. Its Next/Back/Exit behavior and operation-receipt checks remain covered independently of the new default workflow entry points.
+The original `guide-start` presentation API remains available for embedding hosts and instructional tours. It uses the smaller `ferroui-controls-wizard` (FerroUI) session model described below. Its Next/Back/Exit behavior and operation-receipt checks remain covered independently of the new default workflow entry points.
 
 The preparation step checks that the workspace is idle and, for tasks that require one, that a page or original PDF is available. The tool's normal capability checks and validation remain authoritative for selections, field values, provider connections and operation-specific prerequisites. Help remains available when a prerequisite is missing and explains what to open or select.
 
 ## Reusable crates
 
-### `ferroui-wizard`
+### `ferroui-controls-wizard` (FerroUI)
 
-The default feature set contains a UI-independent engine with only serde as a dependency. A `WizardDefinition` contains stable step identities, a revision, instructions, requirements and one of three completion rules:
+The crate lives in FerroUI (`src/FerroUI.Controls.Wizard`, docs/wizard.md there); Pdf Studio wrote it and moved it into the framework. Its engine is independent of the UI. A `WizardDefinition` contains stable step identities, a revision, instructions, requirements and one of three completion rules:
 
 | Rule             | Evidence                                                          |
 | ---------------- | ----------------------------------------------------------------- |
@@ -31,23 +31,23 @@ The default feature set contains a UI-independent engine with only serde as a de
 | `Condition(key)` | The host supplies a current condition, such as a selected page.   |
 | `Action(key)`    | An actual operation returns a successful scoped receipt.          |
 
-`WizardSession::begin_action` issues an opaque `ActionTicket`. `resolve_action` accepts success, failure or cancellation only for the current session, scope, step and attempt. Changing scope, restarting, explicitly invalidating proof or closing the session invalidates outstanding tickets. Back, Next and another action attempt are blocked while an action is pending; changing a workspace pane alone does not invalidate its receipt. Consumed prerequisites do not retroactively invalidate a successful deletion or other action that changes its own selection. Checkpoint restore keeps instructional acknowledgements and rewinds to the first live condition or operation requiring re-verification; it never restores an operation's success receipt.
+`WizardSession::begin_action` issues an opaque `WizardActionTicket`. `resolve_action` accepts success, failure or cancellation only for the current session, scope, step and attempt. Changing scope, restarting, explicitly invalidating proof or closing the session invalidates outstanding tickets. Back, Next and another action attempt are blocked while an action is pending; changing a workspace pane alone does not invalidate its receipt. Consumed prerequisites do not retroactively invalidate a successful deletion or other action that changes its own selection. Checkpoint restore keeps instructional acknowledgements and rewinds to the first live condition or operation requiring re-verification; it never restores an operation's success receipt.
 
-The optional `ui` feature exports native `wizard_header`, `wizard_step`, `wizard_footer` and `wizard_frame` builders. Callers provide their existing content and navigation callbacks. The controls use WinUI resources, wrapping text, accessible labels, progress/status announcements and 44-pixel action targets.
+The crate has the `Wizard` control and its parts `WizardHeader`, `WizardStepView` and `WizardFooter`, with the declarative elements of its `view` feature. Pdf Studio uses the parts in stable shell rows and handles their bubbling `BackRequested`, `NextRequested`, `CloseRequested` and `HelpRequested` events.
 
 Pdf Studio uses the composable pieces in stable shell rows. The header and instructions share a bounded scroll area above the canvas; the separate footer remains reachable on a short viewport. Short landscape layouts show the current step's instruction directly, with help and step position beside it. The guide temporarily replaces the ordinary workspace header and drawers use smaller vertical insets so the real tool retains room for a complete action target. There is no copied form state.
 
-See the crate's README, `examples/guided_action.rs` and lifecycle tests for host-independent examples.
+See docs/wizard.md and the tests of the crate in FerroUI for host-independent examples.
 
-### `ferroui-context-help`
+### `ferroui-controls-context-help` (FerroUI)
 
-The default feature set supplies:
+The crate lives in FerroUI (`src/FerroUI.Controls.ContextHelp`, docs/context-help.md there). It supplies:
 
 - A validated catalog with unique topics and anchor ownership, checked related links, indexed bounded search and deterministic results.
 - A bounded history/session model that includes the library as a navigation destination and validates restored identities.
 - Pure callout geometry with viewport clamping, partially visible/offscreen/missing anchor states, spotlight geometry and dimming rectangles.
 
-Its optional `ui` feature provides native `help_card` and `help_overlay` builders. Callbacks separate revealing a tool from starting a guide; Pdf Studio's callbacks do not execute the explained editor operation. The help body scrolls below fixed navigation. Workflow controls resolve F1 and inspection to their workflow-specific topic, rather than unrelated import instructions. Action controls remain fixed when space permits and join the scrollable body in cards shorter than 220 pixels. By default dimming rectangles and the spotlight ring do not intercept input.
+It has the `HelpCard` and `HelpOverlay` controls; their routed events separate revealing a tool from starting a guide. The help body scrolls below fixed navigation. Workflow controls resolve F1 and inspection to their workflow-specific topic, rather than unrelated import instructions. Action controls remain fixed when space permits and join the scrollable body in cards shorter than 220 pixels. By default dimming rectangles and the spotlight ring do not intercept input.
 
 The application resolves native control names and transforms their bounds into the top-level coordinate system. It intersects those bounds with clipping ancestors and the current viewport. A hidden or missing target produces an explicit fallback card with Show tool. Opening an expander and bringing its target into view happen on separate dispatcher passes. Anchor updates are coalesced after layout; an attached weak control reference avoids repeatedly traversing the visual tree while scrolling.
 
@@ -73,7 +73,7 @@ File pickers retain their ticket until the selected file's handler completes. Ca
 
 Page-specific guides include the document and page identity in their scope. Document-wide tasks use document identity. Import, project and workspace tasks can intentionally cross a document boundary. Operations that deliberately consume or change page selection use document scope so their own successful result does not invalidate their ticket. Restarting or changing the relevant scope clears completion evidence.
 
-The reusable engines expose checkpoint/snapshot APIs for embedding hosts. Durable workflows save progress and recipes separately from document data. Instructional `ferroui-wizard` tours and contextual help history remain in memory; they are not the durable execution record.
+The reusable engines expose checkpoint/snapshot APIs for embedding hosts. Durable workflows save progress and recipes separately from document data. Instructional `ferroui-controls-wizard` (FerroUI) tours and contextual help history remain in memory; they are not the durable execution record.
 
 ## Focus and presentation
 

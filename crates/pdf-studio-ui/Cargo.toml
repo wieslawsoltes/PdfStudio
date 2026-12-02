@@ -7,8 +7,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-ferroui-wizard = { path = "../ferroui-wizard", features = ["ui"] }
-ferroui-context-help = { path = "../ferroui-context-help", features = ["ui"] }
+# Guided workflows and contextual help, from FerroUI, with their declarative elements.
+ferroui-controls-wizard = { workspace = true, features = ["view"] }
+ferroui-controls-context-help = { workspace = true, features = ["view"] }
 pdf-studio-storage = { path = "../pdf-studio-storage" }
 pdf-studio-selection = { path = "../pdf-studio-selection" }
 ferroui-base.workspace = true

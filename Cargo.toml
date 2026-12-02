@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ferroui-workflow", "crates/ferroui-wizard", "crates/ferroui-context-help", "crates/pdf-studio-selection", "crates/pdf-studio-storage", "crates/pdf-studio-imaging", "crates/pdf-studio-document", "crates/pdf-studio-office", "crates/pdf-studio-pdf", "crates/pdf-studio-signing", "crates/pdf-studio-docusign", "crates/pdf-studio-wasm", "crates/pdf-studio-ui", "apps/pdf-studio"]
+members = ["crates/ferroui-workflow", "crates/pdf-studio-selection", "crates/pdf-studio-storage", "crates/pdf-studio-imaging", "crates/pdf-studio-document", "crates/pdf-studio-office", "crates/pdf-studio-pdf", "crates/pdf-studio-signing", "crates/pdf-studio-docusign", "crates/pdf-studio-wasm", "crates/pdf-studio-ui", "apps/pdf-studio"]
 exclude = ["FerroUI", "vendor/lopdf"]
 resolver = "2"
 
@@ -96,6 +96,8 @@ ferroui-controls-inking = { version = "=0.7.0-preview.1", path = "FerroUI/src/Fe
 ferroui-controls-split-menu = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.SplitMenu" }
 ferroui-controls-password-box = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.PasswordBox" }
 ferroui-controls-teaching-tip = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.TeachingTip" }
+ferroui-controls-context-help = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.ContextHelp" }
+ferroui-controls-wizard = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.Wizard" }
 ferroui-controls-flip-view = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.FlipView" }
 ferroui-controls-icons = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.Icons" }
 ferroui-treedatagrid-core = { version = "=0.7.0-preview.1", path = "FerroUI/src/TreeDataGrid/FerroUI.TreeDataGrid.Core" }
