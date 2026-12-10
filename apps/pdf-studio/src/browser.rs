@@ -11,6 +11,7 @@ use ferroui_controls::{
     PathIcon, TextBlock, TextBox, TopLevel,
 };
 use ferroui_fonts_inter::AppBuilderExtension;
+use ferroui_progpu::ProGpuApplicationExtensions;
 use ferroui_themes_winui::{DensityStyle, WinUITheme};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -84,6 +85,7 @@ pub fn studio_appearance() -> String {
 
 #[wasm_bindgen(js_name = runMain)]
 pub fn run_main(query: &str) {
+    ferroui_browser::register_progpu_renderer(|builder| builder.use_progpu());
     install_accessibility_state_notifications();
     pdf_studio_ui::install_command_handler(|value| host_dispatch(&value.to_string()));
     let options = BrowserPlatformOptions {
