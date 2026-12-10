@@ -2,7 +2,8 @@ use ferroui_base::input::InputElement;
 use ferroui_base::media::FontManagerOptions;
 use ferroui_base::{ferro_class, ferro_impl_classes, instantiate, FerroObjectImpl, Point, Ref};
 use ferroui_browser::{
-    BrowserAccessibility, BrowserAppBuilder, BrowserPlatformOptions, BrowserRenderingMode,
+    BrowserAccessibility, BrowserAppBuilder, BrowserPlatformOptions, BrowserRenderer,
+    BrowserRenderingMode,
 };
 use ferroui_controls::automation::{peers::ControlAutomationPeer, AutomationProperties};
 use ferroui_controls::{
@@ -86,11 +87,12 @@ pub fn run_main(query: &str) {
     install_accessibility_state_notifications();
     pdf_studio_ui::install_command_handler(|value| host_dispatch(&value.to_string()));
     let options = BrowserPlatformOptions {
+        renderer: BrowserRenderer::ProGpu,
         rendering_mode: if query.contains("RenderingMode=Software2D") {
             vec![BrowserRenderingMode::Software2D]
         } else {
             vec![
-                BrowserRenderingMode::WebGL2,
+                BrowserRenderingMode::WebGpu,
                 BrowserRenderingMode::Software2D,
             ]
         },
