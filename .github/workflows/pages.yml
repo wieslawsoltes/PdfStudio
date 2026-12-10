@@ -84,7 +84,7 @@ jobs:
   browser:
     name: FerroUI browser build
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -97,6 +97,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: scripts/build-web.sh
         env:
+          CARGO_BUILD_JOBS: 2
           PDF_STUDIO_GOOGLE_CLIENT_ID: ${{ vars.PDF_STUDIO_GOOGLE_CLIENT_ID }}
           PDF_STUDIO_DROPBOX_CLIENT_ID: ${{ vars.PDF_STUDIO_DROPBOX_CLIENT_ID }}
           PDF_STUDIO_ONEDRIVE_CLIENT_ID: ${{ vars.PDF_STUDIO_ONEDRIVE_CLIENT_ID }}

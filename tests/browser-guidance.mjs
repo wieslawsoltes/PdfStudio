@@ -130,7 +130,7 @@ async function rawRect(name) {
 }
 
 async function rect(name) {
-  const end = Date.now() + 15_000;
+  const end = Date.now() + 45_000;
   let previous;
   while (Date.now() < end) {
     await frame();

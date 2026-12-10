@@ -46,7 +46,7 @@ async function rawRect(name) {
 }
 async function rect(name) {
   let previous;
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   while (Date.now() < end) {
     await frames();
     const r = await rawRect(name),

@@ -102,6 +102,8 @@ ferroui-controls-teaching-tip = { version = "=0.7.0-preview.1", path = "FerroUI/
 ferroui-controls-context-help = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.ContextHelp" }
 ferroui-controls-wizard = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.Wizard" }
 ferroui-controls-flip-view = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.FlipView" }
+ferroui-pdfium-sys = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Pdfium.Sys" }
+ferroui-controls-pdf = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.Pdf" }
 ferroui-controls-icons = { version = "=0.7.0-preview.1", path = "FerroUI/src/FerroUI.Controls.Icons" }
 ferroui-treedatagrid-core = { version = "=0.7.0-preview.1", path = "FerroUI/src/TreeDataGrid/FerroUI.TreeDataGrid.Core" }
 ferroui-controls-treedatagrid = { version = "=0.7.0-preview.1", path = "FerroUI/src/TreeDataGrid/FerroUI.Controls.TreeDataGrid" }
