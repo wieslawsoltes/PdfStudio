@@ -92,7 +92,7 @@ pub fn run_main(query: &str) {
             vec![BrowserRenderingMode::Software2D]
         } else {
             vec![
-                BrowserRenderingMode::WebGpu,
+                BrowserRenderingMode::WebGPU,
                 BrowserRenderingMode::Software2D,
             ]
         },
