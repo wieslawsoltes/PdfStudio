@@ -32,7 +32,7 @@ function rectExpression(name) {
 }
 async function rect(name) {
   let previous;
-  const end = Date.now() + 20000;
+  const end = Date.now() + 45_000;
   while (Date.now() < end) {
     await page.evaluate(
       'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))',

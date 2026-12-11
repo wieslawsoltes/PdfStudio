@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: true
+      - run: git -C FerroUI submodule update --init third_party/ProGPU
       - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
@@ -83,11 +84,12 @@ jobs:
   browser:
     name: FerroUI browser build
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           submodules: true
+      - run: git -C FerroUI submodule update --init third_party/ProGPU
       - uses: ./FerroUI/.github/actions/browser-toolchain
         with:
           cache-key: pdf-studio-browser
@@ -95,6 +97,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: scripts/build-web.sh
         env:
+          CARGO_BUILD_JOBS: 2
           PDF_STUDIO_GOOGLE_CLIENT_ID: ${{ vars.PDF_STUDIO_GOOGLE_CLIENT_ID }}
           PDF_STUDIO_DROPBOX_CLIENT_ID: ${{ vars.PDF_STUDIO_DROPBOX_CLIENT_ID }}
           PDF_STUDIO_ONEDRIVE_CLIENT_ID: ${{ vars.PDF_STUDIO_ONEDRIVE_CLIENT_ID }}

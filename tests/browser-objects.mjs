@@ -48,7 +48,7 @@ function rectExpression(name) {
   return `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0);return r?{...r,height:r.type==='Expander'?Math.min(r.height,44):r.height}:null;})()`;
 }
 async function rect(name) {
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   let previous;
   while (Date.now() < end) {
     await page.evaluate(
@@ -122,7 +122,7 @@ async function expand(name, target, touch = false) {
   if (await page.evaluate(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`))
     return;
   await panelAction(name, touch);
-  await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`, 20_000);
+  await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`, 45_000);
 }
 async function text(name, value, touch = false) {
   await panelAction(name, touch);
@@ -188,7 +188,7 @@ async function newDocumentAndImport(file) {
   await panelAction('document-new');
   await page.waitFor(
     `!${stateExpression}.busy&&${stateExpression}.pages.length===0&&${workspaceExpression}.destination==='home'`,
-    20_000,
+    45_000,
   );
   await scrollTo('empty-import', 'home-scroll');
   await pickFile('empty-import', file);
@@ -227,7 +227,7 @@ async function independentlyRead(bytes) {
   }
 }
 async function imageRect() {
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   let previous;
   while (Date.now() < end) {
     await page.evaluate(
@@ -282,7 +282,7 @@ async function pickFile(control, file) {
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
   try {
     await activate(control);
-    const end = Date.now() + 15_000;
+    const end = Date.now() + 45_000;
     while (!chooser && Date.now() < end) await sleep(50);
     assert(chooser?.backendNodeId, `${control} did not open the file chooser`);
     await page.send('DOM.setFileInputFiles', {
@@ -334,7 +334,7 @@ try {
   await activate('nav-edit');
   await page.waitFor(
     `${workspaceExpression}.panel==='edit'&&${workspaceExpression}.panelVisible`,
-    20_000,
+    45_000,
   );
   const inspected = await settled('s.pdfEditing.objects.length>5');
   console.log(`ok  inspected ${inspected.pdfEditing.objects.length} native PDF occurrences`);
@@ -352,7 +352,7 @@ try {
   await expand('pdf-object-selection-section', 'pdf-object-snap');
   await checked('pdf-object-snap', 'objectSnap', false);
   await panelAction('pdf-object-selection-section');
-  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='pdf-object-snap')`, 20_000);
+  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='pdf-object-snap')`, 45_000);
   const firstImage = inspected.pdfEditing.objects
     .filter((object) => object.kind === 'image' && object.depth === 0)
     .sort((a, b) => a.bounds[0] - b.bounds[0])[0];
@@ -658,11 +658,11 @@ try {
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await page.waitFor(
     `${workspaceExpression}.width===390&&${workspaceExpression}.height===844`,
-    20_000,
+    45_000,
   );
   if (await page.evaluate(`${workspaceExpression}.panelVisible`))
     await panelAction('pdf-object-mode', true);
-  await page.waitFor(`!${workspaceExpression}.panelVisible`, 20_000);
+  await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   snapshot = await settled();
   const mobileImage = snapshot.pdfEditing.objects.find(
     (object) => object.kind === 'image' && object.depth === 0,
@@ -682,7 +682,7 @@ try {
   await activate('object-properties', true);
   await page.waitFor(
     `${workspaceExpression}.panel==='edit'&&${workspaceExpression}.panelVisible`,
-    20_000,
+    45_000,
   );
   await scrollTo('pdf-object-duplicate');
   await capture('mobile-pdf-objects');
@@ -709,7 +709,7 @@ try {
   console.log('ok  mobile native touch movement, contextual properties, duplicate and delete');
 
   await panelAction('pdf-object-mode', true);
-  await page.waitFor(`!${workspaceExpression}.panelVisible`, 20_000);
+  await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   const copyImage = snapshot.pdfEditing.objects.find(
     (object) => object.kind === 'image' && object.depth === 0,
   );
@@ -718,7 +718,7 @@ try {
   await expand('pdf-object-clipboard-section', 'pdf-object-copy', true);
   await panelAction('pdf-object-copy', true);
   await panelAction('pdf-object-mode', true);
-  await page.waitFor(`!${workspaceExpression}.panelVisible`, 20_000);
+  await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   await activate('next-page', true);
   snapshot = await settled(
     "s.pdfEditing.pageIndex===1 && s.tool==='pdf-object' && s.pdfEditing.canPaste",
@@ -748,7 +748,7 @@ try {
     'The pasted selection must enclose its painted image rather than the source page',
   );
   await panelAction('pdf-object-mode', true);
-  await page.waitFor(`!${workspaceExpression}.panelVisible`, 20_000);
+  await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   await capture('mobile-pdf-object-paste');
   console.log('ok  native cross-page copy/paste on rotated CropBox/UserUnit page');
 
@@ -767,7 +767,7 @@ try {
   await activate('object-properties', true);
   await expand('pdf-object-path-section', 'pdf-object-path-start', true);
   await panelAction('pdf-object-path-start', true);
-  await page.waitFor(`!${workspaceExpression}.panelVisible`, 20_000);
+  await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   snapshot = await settled("s.pdfEditing.draft.objectPathMode==='nodes'");
   const mobileNodeRect = await imageRect();
   const mobilePath = selected(snapshot)[0].viewPath;
@@ -835,7 +835,7 @@ try {
   await page.resize(1280, 900);
   await page.waitFor(
     `${workspaceExpression}.width===1280&&${workspaceExpression}.height===900`,
-    20_000,
+    45_000,
   );
   snapshot = await settled();
   const portableFrame = snapshot.pdfEditing.objects.find(

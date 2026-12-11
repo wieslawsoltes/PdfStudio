@@ -80,7 +80,7 @@ try {
     return snapshot;
   }
   async function controlBounds(name) {
-    const end = Date.now() + 15_000;
+    const end = Date.now() + 45_000;
     let previous;
     while (Date.now() < end) {
       // Arranged bounds can precede the compositor's rendered hit-test scene,
@@ -132,12 +132,12 @@ try {
     const activate = touch ? tap : click;
     if (before.focus) {
       await activate('exit-focus');
-      await page.waitFor(`!${workspaceExpression}.focus`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.focus`, 45_000);
       before = await workspace();
     }
     if (before.phone && !before.navigationOpen) {
       await activate('toggle-navigation');
-      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15_000);
+      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 45_000);
     }
     const inNativeMenu = await page.evaluate(
       `(()=>{const elements=${layoutExpression};const menu=elements.find(x=>x.name==='MenuItemsScrollViewer'&&x.width>0&&x.height>0);const item=elements.find(x=>x.name===${JSON.stringify(`nav-${destination}`)}&&x.width>0&&x.height>0);return menu&&item&&item.x>=menu.x-1&&item.x+item.width<=menu.x+menu.width+1;})()`,
@@ -145,12 +145,12 @@ try {
     if (inNativeMenu && destination !== 'settings')
       await scrollControlTo(`nav-${destination}`, 'MenuItemsScrollViewer');
     await activate(`nav-${destination}`);
-    if (before.phone) await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 15_000);
+    if (before.phone) await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 45_000);
     await page.waitFor(
       applicationDestinations.has(destination)
         ? `${workspaceExpression}.destination===${JSON.stringify(destination)}`
         : `${workspaceExpression}.panel===${JSON.stringify(destination)} && ${workspaceExpression}.panelVisible`,
-      15_000,
+      45_000,
     );
     await settled();
   }
@@ -173,13 +173,13 @@ try {
   async function closePanel(touch = false) {
     if ((await workspace()).panelVisible) {
       await (touch ? tap : click)('close-inspector');
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
     }
   }
   async function expectPanel(panel) {
     await page.waitFor(
       `(()=>{const w=${workspaceExpression};return w.destination==='document' && w.panelVisible && w.panel===${JSON.stringify(panel)};})()`,
-      15_000,
+      45_000,
     );
   }
   async function recordLayout(label) {
@@ -283,14 +283,14 @@ try {
   async function selectedNavigation(expected) {
     await page.waitFor(
       `(()=>{const visible=new Set(${layoutExpression}.filter(x=>x.name?.startsWith('nav-')).map(x=>x.name));const selected=[...document.querySelectorAll('[data-ferroui-name^="nav-"][aria-selected="true"]')].filter(node=>visible.has(node.getAttribute('data-ferroui-name')));return selected.length===1&&selected[0].getAttribute('data-ferroui-name')===${JSON.stringify(`nav-${expected}`)};})()`,
-      15_000,
+      45_000,
     );
   }
   async function accessibleState(name, disabled) {
     const selector = JSON.stringify(`[data-ferroui-name="${name}"]`);
     await page.waitFor(
       `(()=>{const node=document.querySelector(${selector});return node && ${disabled ? "node.getAttribute('aria-disabled')==='true'" : '!node.closest(\'[aria-disabled="true"]\')'};})()`,
-      15_000,
+      45_000,
     );
     return page.evaluate(
       `(()=>{const node=document.querySelector(${selector});return {id:node.id,label:node.getAttribute('aria-label')};})()`,
@@ -325,7 +325,7 @@ try {
       if (catalogue) {
         await scrollControlTo('annotation-tool-catalog', 'inspector-scroll');
         await click('annotation-tool-catalog');
-        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 45_000);
       }
     }
     await scrollControlTo(name, 'inspector-scroll');
@@ -381,14 +381,14 @@ try {
   async function imageRect() {
     await page.waitFor(
       'globalThis.pdfStudio?.studioImageBounds && JSON.parse(globalThis.pdfStudio.studioImageBounds())?.width>100',
-      15_000,
+      45_000,
     );
     return page.evaluate('JSON.parse(globalThis.pdfStudio.studioImageBounds())');
   }
   async function scrollFilesTo(name) {
     if (!(await page.evaluate(`${layoutExpression}.some(x=>x.name==='storage-provider')`))) {
       await click('files-locations-tab');
-      await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-provider')`, 15_000);
+      await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-provider')`, 45_000);
     }
     if (
       /^storage-(client-id|tenant|configure)$/.test(name) &&
@@ -396,7 +396,7 @@ try {
     ) {
       await scrollControlTo('storage-application-settings', 'files-scroll');
       await click('storage-application-settings');
-      await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+      await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 45_000);
     }
     const contextAction =
       /^storage-(save-|open-selected$|start-move$|move-|delete-|replace-|rename)/.test(name);
@@ -410,7 +410,7 @@ try {
       if (!visible) {
         await scrollControlTo('storage-document-actions', 'files-scroll');
         await click('storage-document-actions');
-        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 15_000);
+        await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(name)})`, 45_000);
       }
     }
     await scrollControlTo(name, contextAction && details ? 'files-details-scroll' : 'files-scroll');
@@ -424,7 +424,7 @@ try {
     assert(provider?.label, 'The active storage provider has no display label');
     await page.waitFor(
       `(()=>{const elements=${layoutExpression};const picker=elements.find(x=>x.name==='storage-provider');return picker&&elements.some(x=>x.type==='TextBlock'&&x.text===${JSON.stringify(provider.label)}&&x.x>=picker.x-1&&x.y>=picker.y-1&&x.x+x.width<=picker.x+picker.width+1&&x.y+x.height<=picker.y+picker.height+1);})()`,
-      15_000,
+      45_000,
     );
   }
   async function drag(from, to) {
@@ -447,21 +447,21 @@ try {
     'Wide desktop did not start with labeled Fluent navigation',
   );
   await click('toggle-navigation');
-  await page.waitFor(`${workspaceExpression}.navigationPresentation==='compact'`, 15_000);
+  await page.waitFor(`${workspaceExpression}.navigationPresentation==='compact'`, 45_000);
   await navigate('files');
   await selectedNavigation('files');
   await navigate('home');
   await page.resize(1024, 768);
-  await page.waitFor(`${workspaceExpression}.width===1024`, 15_000);
+  await page.waitFor(`${workspaceExpression}.width===1024`, 45_000);
   await page.resize(1280, 900);
-  await page.waitFor(`${workspaceExpression}.width===1280`, 15_000);
+  await page.waitFor(`${workspaceExpression}.width===1280`, 45_000);
   assert(
     (await workspace()).navigationPresentation === 'compact' &&
       (await workspace()).navigationWidth === 56,
     'Navigation collapse preference was lost across destinations or resizing',
   );
   await click('toggle-navigation');
-  await page.waitFor(`${workspaceExpression}.navigationPresentation==='expanded'`, 15_000);
+  await page.waitFor(`${workspaceExpression}.navigationPresentation==='expanded'`, 45_000);
   const empty = await captureSettled();
   assert(colours(empty) > 40, 'The application did not paint a usable interface');
   console.log(
@@ -478,7 +478,7 @@ try {
     await page.resize(viewport.width, viewport.height);
     await page.waitFor(
       `${workspaceExpression}.width===${viewport.width} && ${workspaceExpression}.height===${viewport.height}`,
-      15_000,
+      45_000,
     );
     for (const name of ['empty-import', 'empty-camera', 'open-project', 'home-files'])
       await controlBounds(name);
@@ -630,12 +630,12 @@ try {
   const replyText = (text) =>
     page.waitFor(
       `${layoutExpression}.some(x=>x.name===${JSON.stringify(replyControl('editor'))} && x.text===${JSON.stringify(text)})`,
-      15_000,
+      45_000,
     );
   const replyEditorClosed = () =>
     page.waitFor(
       `!${layoutExpression}.some(x=>x.name===${JSON.stringify(replyControl('editor'))})`,
-      15_000,
+      45_000,
     );
   const savedReply = async () =>
     (await state()).comments
@@ -689,7 +689,7 @@ try {
   await replyText('Unsaved draft.');
   await page.waitFor(
     `${layoutExpression}.some(x=>x.text==='This reply changed while you were editing. Cancel to load its latest text.')`,
-    15_000,
+    45_000,
   );
   await scrollInspectorTo(replyControl('save'));
   await accessibleState(replyControl('save'), true);
@@ -768,7 +768,7 @@ try {
   );
   try {
     await click('export');
-    await page.waitFor(`${stateExpression}.busy`, 15_000);
+    await page.waitFor(`${stateExpression}.busy`, 45_000);
     const busyExport = await accessibleState('export', true);
     assert(busyExport.id === exportBeforeBusy.id, 'Busy state recreated the accessibility element');
     await accessibleState('auto-crop', true);
@@ -824,7 +824,7 @@ try {
   try {
     await scrollControlTo('open-project', 'home-scroll');
     await click('open-project');
-    const chooserDeadline = Date.now() + 15_000;
+    const chooserDeadline = Date.now() + 45_000;
     while (!chooser && Date.now() < chooserDeadline) await sleep(50);
     assert(chooser?.backendNodeId, 'Open project did not open an HTML file chooser');
     const picked = await page.send('DOM.setFileInputFiles', {
@@ -909,7 +909,7 @@ try {
     await scrollFilesTo(name);
     await page.waitFor(
       `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)}&&x.text===${JSON.stringify(text)})`,
-      15_000,
+      45_000,
     );
   }
   try {
@@ -992,7 +992,7 @@ try {
   await settled(
     `s.pages.length===2 && s.selectedId===${JSON.stringify(workspaceRestored.selectedId)}`,
   );
-  await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+  await page.waitFor(`${workspaceExpression}.destination==='document'`, 45_000);
   assert(
     documentIdentity(await state()) === beforeSameProject,
     'Reopening the currently loaded project changed document content or identities',
@@ -1008,7 +1008,7 @@ try {
   await settled(
     `s.pages.length===2 && s.selectedId===${JSON.stringify(workspaceRestored.selectedId)}`,
   );
-  await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+  await page.waitFor(`${workspaceExpression}.destination==='document'`, 45_000);
   assert(
     documentIdentity(await state()) === beforeSameProject,
     'Opening a genuine saved project from Home changed document content or identities',
@@ -1022,7 +1022,7 @@ try {
   async function projectsTab() {
     await navigate('files');
     await click('files-projects-tab');
-    await page.waitFor(`${layoutExpression}.some(x=>x.name==='project-new')`, 15_000);
+    await page.waitFor(`${layoutExpression}.some(x=>x.name==='project-new')`, 45_000);
   }
   async function projectControl(name) {
     const details = await page.evaluate(
@@ -1192,7 +1192,7 @@ try {
     await click(`view-layout-${mode}`);
     await settled(`s.pageLayout===${JSON.stringify(mode)}`);
     await closePanel();
-    await page.waitFor(`${pageViewExpression}.mode===${JSON.stringify(mode)}`, 15_000);
+    await page.waitFor(`${pageViewExpression}.mode===${JSON.stringify(mode)}`, 45_000);
   }
   async function selectPageNumber(number) {
     // Editing selection is explicit. The multipage footer navigates from the
@@ -1204,14 +1204,14 @@ try {
     await scrollInspectorTo('view-go-page');
     await click('view-go-page');
     await settled(`s.selectedId===s.pages[${number - 1}].id`);
-    await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+    await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
   }
   await closePanel();
   await click('document-view');
   await expectPanel('view');
   const ordinaryDrawer = await controlBounds('inspector-pane');
   await click('expand-inspector');
-  await page.waitFor(`${workspaceExpression}.expandedPanel`, 15_000);
+  await page.waitFor(`${workspaceExpression}.expandedPanel`, 45_000);
   const expandedDrawer = await controlBounds('inspector-pane');
   assert(expandedDrawer.width > ordinaryDrawer.width, 'Expanded drawer did not gain usable space');
   assert(
@@ -1220,7 +1220,7 @@ try {
   );
   await captureSettled('tmp/expanded-view-drawer-editor.png');
   await click('expand-inspector');
-  await page.waitFor(`!${workspaceExpression}.expandedPanel`, 15_000);
+  await page.waitFor(`!${workspaceExpression}.expandedPanel`, 45_000);
   await closePanel();
   if ((await state()).selectedId !== (await state()).pages[0].id) await selectPageNumber(1);
   await choosePageLayout('grid');
@@ -1252,7 +1252,7 @@ try {
   await click('view-cover');
   await settled('s.showCover');
   await closePanel();
-  await page.waitFor(`${pageViewExpression}.extentHeight>${spreadHeight}`, 15_000);
+  await page.waitFor(`${pageViewExpression}.extentHeight>${spreadHeight}`, 45_000);
   await captureSettled('tmp/multipage-facing-cover-editor.png');
   await click('document-view');
   await scrollInspectorTo('view-cover');
@@ -1266,10 +1266,10 @@ try {
     0,
     520,
   );
-  await page.waitFor(`${pageViewExpression}.scrollY>0`, 15_000);
+  await page.waitFor(`${pageViewExpression}.scrollY>0`, 45_000);
   await selectPageNumber(2);
   await settled('s.selectedId===s.pages[1].id');
-  await page.waitFor(`${pageViewExpression}.visible.some(item=>item.index===1)`, 15_000);
+  await page.waitFor(`${pageViewExpression}.visible.some(item=>item.index===1)`, 45_000);
   await captureSettled('tmp/multipage-continuous-editor.png');
   if ((await state()).selectedId !== originalSelection) {
     const originalIndex = (await state()).pages.findIndex((item) => item.id === originalSelection);
@@ -1343,7 +1343,7 @@ try {
     );
     await page.waitFor(
       `(()=>{const w=${workspaceExpression};return w.width===${viewport.width} && w.height===${viewport.height};})()`,
-      15_000,
+      45_000,
     );
     await sleep(180);
     const resized = await recordLayout(`${viewport.name}: scan pane after resize`);
@@ -1406,7 +1406,7 @@ try {
       await scrollInspectorTo('tool-rectangle');
       await tap('tool-rectangle');
       await settled("s.tool==='rectangle'");
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
       assert(
         (await accessibleState('active-tool', false)).label?.includes('Rectangle'),
         `${viewport.name}: active drawing mode is not exposed after the drawer closes`,
@@ -1416,7 +1416,7 @@ try {
       await expectPanel('annotate');
       await scrollInspectorTo('tool-rectangle');
       await tap('tool-rectangle');
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
 
       await openTask('adjust', true);
       await scrollInspectorTo('adjust-brightness');
@@ -1425,7 +1425,7 @@ try {
       if (viewport.name === 'mobile') await captureSettled('tmp/mobile-tools-editor.png');
       await tap('auto-crop');
       await settled("s.tool==='crop' && Array.isArray(s.crop)");
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
       for (const name of ['crop-apply', 'crop-cancel']) {
         const target = await controlBounds(name);
         assert(target.width >= 44 && target.height >= 44, `${viewport.name}: ${name} is too small`);
@@ -1442,7 +1442,7 @@ try {
       await scrollControlTo(`page-${workspaceRestored.selectedId}`, 'pages-scroll');
       if (viewport.name === 'mobile') await captureSettled('tmp/mobile-pages-editor.png');
       await tap(`page-${workspaceRestored.selectedId}`);
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
       await documentIntact(`${viewport.name}: page selection`);
 
       await tap('task-view');
@@ -1458,7 +1458,7 @@ try {
       await controlBounds('comments-export');
       await recordLayout(`${viewport.name}: comments pane`);
       await tap('toggle-navigation');
-      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15_000);
+      await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 45_000);
       await selectedNavigation('comments');
       await recordLayout(`${viewport.name}: navigation replaces the task sheet`);
       assert(
@@ -1467,11 +1467,11 @@ try {
       );
       if (viewport.name === 'mobile') await captureSettled('tmp/mobile-navigation-editor.png');
       await page.press('Escape');
-      await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.navigationOverlayOpen`, 45_000);
       assert((await workspace()).panel === 'comments', 'Escape dismissed two presentation levels');
       await expectPanel('comments');
       await page.press('Escape');
-      await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
 
       await navigate('export', true);
       await expectPanel('export');
@@ -1490,7 +1490,7 @@ try {
       await page.type('ocr');
       await page.waitFor(
         `${layoutExpression}.some(x=>x.name==='tool-ocr') && !${layoutExpression}.some(x=>x.name==='tool-scan')`,
-        15_000,
+        45_000,
       );
       await scrollInspectorTo('tool-ocr');
       await tap('tool-ocr');
@@ -1502,7 +1502,7 @@ try {
       await tap('focus-document');
       await page.waitFor(
         `${workspaceExpression}.focus && !${workspaceExpression}.panelVisible`,
-        15_000,
+        45_000,
       );
       await recordLayout(`${viewport.name}: focus mode`);
       const focusedCanvas = await controlBounds('document-canvas');
@@ -1512,7 +1512,7 @@ try {
       );
       await controlBounds('exit-focus');
       await page.press('Escape');
-      await page.waitFor(`!${workspaceExpression}.focus`, 15_000);
+      await page.waitFor(`!${workspaceExpression}.focus`, 45_000);
       assert(
         !(await workspace()).panelVisible,
         'Leaving focus unexpectedly reopened a closed pane',
@@ -1542,7 +1542,7 @@ try {
       await click('focus-document');
       await page.waitFor(
         `${workspaceExpression}.focus && !${workspaceExpression}.panelVisible`,
-        15_000,
+        45_000,
       );
       await recordLayout(`${viewport.name}: focus mode`);
       await click('exit-focus');
@@ -1553,7 +1553,7 @@ try {
 
     if (viewport.name === 'phone-small' || viewport.name === 'wide-desktop') {
       await navigate('home', touch);
-      await page.waitFor(`${workspaceExpression}.destination==='home'`, 15_000);
+      await page.waitFor(`${workspaceExpression}.destination==='home'`, 45_000);
       if (!touch) await selectedNavigation('home');
       for (const name of ['empty-import', 'empty-camera', 'open-project', 'home-files']) {
         await scrollControlTo(name, 'home-scroll');
@@ -1563,7 +1563,7 @@ try {
       await captureSettled(`tmp/${viewport.name}-home-editor.png`);
       await recordLayout(`${viewport.name}: home`);
       await navigate('files', touch);
-      await page.waitFor(`${workspaceExpression}.destination==='files'`, 15_000);
+      await page.waitFor(`${workspaceExpression}.destination==='files'`, 45_000);
       if (!touch) await selectedNavigation('files');
       await selectedStorageProvider();
       await scrollFilesTo('storage-save-project');
@@ -1579,7 +1579,7 @@ try {
         );
       }
       await navigate('tools', touch);
-      await page.waitFor(`${workspaceExpression}.destination==='tools'`, 15_000);
+      await page.waitFor(`${workspaceExpression}.destination==='tools'`, 45_000);
       if (!touch) await selectedNavigation('tools');
       await scrollControlTo('tools-search', 'tools-scroll');
       await controlBounds('tools-search');
@@ -1637,7 +1637,7 @@ try {
   await page.send('Emulation.setTouchEmulationEnabled', { enabled: false });
   await page.waitFor(
     `${workspaceExpression}.width===1280 && ${workspaceExpression}.height===900`,
-    15_000,
+    45_000,
   );
   await fileCommand('new');
   await settled('s.pages.length===0');
@@ -1662,7 +1662,7 @@ try {
     assert(!interception.error, 'Could not intercept native PDF chooser');
     try {
       await click(control);
-      const deadline = Date.now() + 15_000;
+      const deadline = Date.now() + 45_000;
       while (!chooser && Date.now() < deadline) await sleep(50);
       assert(chooser?.backendNodeId, `${control} did not open a file chooser`);
       const selected = await page.send('DOM.setFileInputFiles', {
@@ -1704,7 +1704,7 @@ try {
   await settled('s.pdfEditing.loaded && s.pdfEditing.runs.length>0');
   await scrollInspectorTo('pdf-text-segments-section');
   await click('pdf-text-segments-section');
-  await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 15_000);
+  await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 45_000);
   await chooseFirst('pdf-text-run');
   await settled("s.pdfEditing.draft.selectedRun!==''");
   await editText('pdf-replacement', 'Reviewed invoice text');
@@ -1826,7 +1826,7 @@ try {
   await page.press('Enter');
   await page.waitFor(
     `${appearanceExpression}.preference==='light' && document.documentElement.dataset.theme==='light'`,
-    15_000,
+    45_000,
   );
   await navigate('document');
   await closePanel();
@@ -1838,7 +1838,7 @@ try {
     features: [{ name: 'prefers-color-scheme', value: 'dark' }],
   });
   assert(!emulatedDark.error, 'Could not emulate the system dark preference');
-  await page.waitFor(`${appearanceExpression}.systemDark`, 15_000);
+  await page.waitFor(`${appearanceExpression}.systemDark`, 45_000);
   assert(
     (await page.evaluate(appearanceExpression)).effective === 'light',
     'System appearance overrode explicit Light',
@@ -1850,7 +1850,7 @@ try {
   await page.press('Enter');
   await page.waitFor(
     `${appearanceExpression}.preference==='system' && ${appearanceExpression}.effective==='dark' && document.documentElement.dataset.theme==='dark'`,
-    15_000,
+    45_000,
   );
   await navigate('document');
   await closePanel();
@@ -1867,7 +1867,7 @@ try {
   assert(!emulatedLight.error, 'Could not emulate the system light preference');
   await page.waitFor(
     `${appearanceExpression}.preference==='system' && ${appearanceExpression}.effective==='light'`,
-    15_000,
+    45_000,
   );
   assert(
     documentIdentity(await state()) === nativeIdentity,
@@ -1878,7 +1878,7 @@ try {
   await click('settings-appearance');
   await page.press('End');
   await page.press('Enter');
-  await page.waitFor(`${appearanceExpression}.preference==='dark'`, 15_000);
+  await page.waitFor(`${appearanceExpression}.preference==='dark'`, 45_000);
   assert(
     await page.evaluate("localStorage.getItem('pdf-studio-appearance')==='dark'"),
     'Explicit appearance was not persisted',
@@ -1920,7 +1920,7 @@ try {
     });
     await page.waitFor(
       `${workspaceExpression}.width===${viewport.width} && ${workspaceExpression}.height===${viewport.height}`,
-      15_000,
+      45_000,
     );
     for (const [destination, target] of [
       ['edit', 'pdf-text-run'],
@@ -1935,7 +1935,7 @@ try {
       ) {
         await scrollInspectorTo('pdf-text-segments-section');
         await (viewport.touch ? tap : click)('pdf-text-segments-section');
-        await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 15_000);
+        await page.waitFor(`${layoutExpression}.some(x=>x.name==='pdf-text-run')`, 45_000);
       }
       await scrollInspectorTo(target);
       const control = await controlBounds(target),

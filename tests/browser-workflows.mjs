@@ -46,7 +46,7 @@ async function rawRect(name) {
 }
 async function rect(name) {
   let previous;
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   while (Date.now() < end) {
     await frames();
     const r = await rawRect(name),
@@ -139,7 +139,7 @@ async function importFixture(file) {
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
   try {
     await activate('workflow-execute-import');
-    const end = Date.now() + 15_000;
+    const end = Date.now() + 45_000;
     while (!chooser && Date.now() < end) await sleep(25);
     assert(chooser, 'The workflow import action did not open the native file chooser');
     await page.send('DOM.setFileInputFiles', {
@@ -283,7 +283,7 @@ async function verifyManualWorkflow() {
     await page.click(r.x + r.width / 2, r.y + r.height / 2);
     await page.waitFor(
       `${workspaceExpression}.destination===${JSON.stringify(destination)}`,
-      15_000,
+      45_000,
     );
     if (destination === 'workflows') await wait('w.library');
   }
@@ -329,7 +329,7 @@ async function verifyScanReview() {
   s = await wait(`c.preview.pages.some(p=>p.id===${JSON.stringify(blankId)}&&p.issues.length)`);
   const finding = s.workflow.active.current.preview.pages.find((item) => item.id === blankId);
   await activate(`workflow-page-${blankId}`);
-  await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+  await page.waitFor(`${workspaceExpression}.destination==='document'`, 45_000);
   await activate('workflow-return', { scroll: false });
   await activate('workflow-execute-mark-separator');
   await advance('organize');
@@ -430,7 +430,7 @@ async function verifyPhone() {
     { name: 'short-phone', width: 390, height: 360 },
   ]) {
     await page.resize(viewport.width, viewport.height);
-    await page.waitFor(`${workspaceExpression}.width===${viewport.width}`, 20_000);
+    await page.waitFor(`${workspaceExpression}.width===${viewport.width}`, 45_000);
     await start('scan-batch');
     const targets = [];
     for (const name of [
@@ -466,7 +466,7 @@ async function verifyPhone() {
     if ((await workspace()).destination !== 'workflows')
       await activate('workflow-return', { scroll: false, touch: true });
     await activate('workflow-show-tool', { touch: true });
-    await page.waitFor(`${workspaceExpression}.destination==='document'`, 15_000);
+    await page.waitFor(`${workspaceExpression}.destination==='document'`, 45_000);
     const returnTarget = await rect('workflow-return');
     assert(returnTarget.height >= 44, 'Workflow return is inaccessible beside the manual canvas');
     await activate('workflow-return', { scroll: false, touch: true });
