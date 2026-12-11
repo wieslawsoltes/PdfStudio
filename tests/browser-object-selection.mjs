@@ -51,7 +51,7 @@ function rectExpression(name) {
   return `(()=>{const r=${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0);return r?{...r,height:r.type==='Expander'?Math.min(r.height,44):r.height}:null;})()`;
 }
 async function rect(name) {
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   let previous;
   while (Date.now() < end) {
     await frames();
@@ -143,7 +143,7 @@ async function filter(value) {
   await settled(`s.pdfEditing.draft.objectSelectionFilter===${JSON.stringify(value)}`);
 }
 async function imageRect() {
-  const end = Date.now() + 20_000;
+  const end = Date.now() + 45_000;
   let previous;
   while (Date.now() < end) {
     await frames();

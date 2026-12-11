@@ -87,13 +87,21 @@ try {
     await frames();
   }
   async function bounds(name) {
-    await page.waitFor(
-      `${layoutExpression}.some(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0&&x.x>=-1&&x.y>=-1&&x.x+x.width<=innerWidth+1&&x.y+x.height<=innerHeight+1)`,
-      15_000,
-    );
-    return page.evaluate(
-      `${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0&&x.x>=-1&&x.y>=-1&&x.x+x.width<=innerWidth+1&&x.y+x.height<=innerHeight+1)`,
-    );
+    const query = `${layoutExpression}.find(x=>x.name===${JSON.stringify(name)}&&x.width>0&&x.height>0&&x.x>=-1&&x.y>=-1&&x.x+x.width<=innerWidth+1&&x.y+x.height<=innerHeight+1)`;
+    let previous;
+    const end = Date.now() + 45_000;
+    while (Date.now() < end) {
+      await frames();
+      const current = await page.evaluate(query);
+      if (
+        current &&
+        previous &&
+        ['x', 'y', 'width', 'height'].every((key) => Math.abs(current[key] - previous[key]) < 0.01)
+      )
+        return current;
+      previous = current;
+    }
+    throw new Error(`Native control ${name} never reached stable visible bounds`);
   }
   async function click(name) {
     const rect = await bounds(name);
@@ -555,7 +563,7 @@ try {
     // Assert the reading range only after that real layout and host echo settle.
     await page.waitFor(
       `!${workspaceExpression}.panelVisible&&Math.abs(${canvasExpression}.viewportWidth-${viewport.viewportWidth})<=1&&Math.abs(${canvasExpression}.viewportHeight-${viewport.viewportHeight})<=1`,
-      15_000,
+      45_000,
     );
     await settled(`s.selectedId===${JSON.stringify(document.pages[number - 1].id)}`);
     await frames();

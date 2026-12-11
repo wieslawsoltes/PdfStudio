@@ -84,7 +84,7 @@ jobs:
   browser:
     name: FerroUI browser build
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

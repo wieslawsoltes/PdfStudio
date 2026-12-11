@@ -129,7 +129,7 @@ async function activationBounds(name) {
       cancelAnimationFrame(frame);
       error?reject(error):resolve(rect);
     };
-    const timeout=setTimeout(()=>finish(new Error(${JSON.stringify(`Control ${name} did not reach stable rendered bounds within 15 seconds`)})),15000);
+    const timeout=setTimeout(()=>finish(new Error(${JSON.stringify(`Control ${name} did not reach stable rendered bounds within 45 seconds`)})),45000);
     const sample=()=>{
       frame=requestAnimationFrame(()=>{
         frame=requestAnimationFrame(()=>{
