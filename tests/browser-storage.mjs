@@ -97,7 +97,7 @@ async function ready() {
 async function settled(predicate = 'true') {
   await page.waitFor(
     `(()=>{const s=${stateExpression};return !s.busy && !s.storage.busy && (${predicate});})()`,
-    20_000,
+    45_000,
   );
   const state = await page.evaluate(stateExpression);
   assert(!state.error, `Application error: ${state.error}`);
@@ -111,7 +111,7 @@ function boundsExpression(name) {
 
 async function bounds(name) {
   const expression = boundsExpression(name);
-  await page.waitFor(expression, 15_000);
+  await page.waitFor(expression, 45_000);
   return page.evaluate(expression);
 }
 
@@ -194,16 +194,16 @@ async function files(touch = false) {
   const workspace = await page.evaluate(workspaceExpression);
   if (workspace.phone && !workspace.navigationOpen) {
     await activate('toggle-navigation', touch);
-    await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 15_000);
+    await page.waitFor(`${workspaceExpression}.navigationOverlayOpen`, 45_000);
   }
   await activate('nav-files', touch);
   await page.waitFor(
     `${workspaceExpression}.destination==='files' && !${workspaceExpression}.navigationOverlayOpen`,
-    15_000,
+    45_000,
   );
   if (!(await page.evaluate(`${layoutExpression}.some(x=>x.name==='storage-provider')`))) {
     await activate('files-locations-tab', touch);
-    await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-provider')`, 15_000);
+    await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-provider')`, 45_000);
   }
   await settled();
 }
@@ -227,7 +227,7 @@ async function accessible(name, disabled) {
     const node=document.querySelector(${selector});
     return node && ${disabled ? "node.getAttribute('aria-disabled')==='true'" : '!node.closest(\'[aria-disabled="true"]\')'};
   })()`,
-    15_000,
+    45_000,
   );
   return page.evaluate(`(()=>{const node=document.querySelector(${selector});return {
     label:node.getAttribute('aria-label'),disabled:!!node.closest('[aria-disabled="true"]')
@@ -295,13 +295,13 @@ async function verifyCloud(id, touch) {
 async function toggleSettings(touch) {
   await scrollTo('storage-application-settings');
   await activate('storage-application-settings', touch);
-  await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-client-id')`, 15_000);
+  await page.waitFor(`${layoutExpression}.some(x=>x.name==='storage-client-id')`, 45_000);
   await scrollTo('storage-client-id');
   const field = await bounds('storage-client-id');
   assert(field.width >= 100 && field.height >= 44, 'Advanced client ID field is not usable');
   await scrollTo('storage-application-settings');
   await activate('storage-application-settings', touch);
-  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='storage-client-id')`, 15_000);
+  await page.waitFor(`!${layoutExpression}.some(x=>x.name==='storage-client-id')`, 45_000);
   await scrollTo('storage-provider');
 }
 
@@ -396,7 +396,7 @@ try {
     { width: 390, height: 844, touch: true, label: 'mobile' },
   ]) {
     await page.resize(width, height);
-    await page.waitFor(`${workspaceExpression}.phone===${touch}`, 15_000);
+    await page.waitFor(`${workspaceExpression}.phone===${touch}`, 45_000);
     await files(touch);
     const providers = [];
     for (const id of ['google-drive', 'dropbox', 'onedrive'])

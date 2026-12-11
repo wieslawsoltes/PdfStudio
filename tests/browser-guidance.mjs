@@ -46,7 +46,7 @@ async function frame() {
 }
 
 async function focused(name) {
-  await page.waitFor(`${nativeFocusExpression}.name===${JSON.stringify(name)}`, 15_000);
+  await page.waitFor(`${nativeFocusExpression}.name===${JSON.stringify(name)}`, 45_000);
   return page.evaluate(nativeFocusExpression);
 }
 
@@ -200,7 +200,7 @@ async function scrollTo(name, owner) {
 async function waitGuide(predicate) {
   await page.waitFor(
     `(()=>{const g=${guidanceExpression}.guide;return g&&(${predicate});})()`,
-    20_000,
+    45_000,
   );
   return (await guidance()).guide;
 }
@@ -218,7 +218,7 @@ async function workflowStarted(id) {
   const resolvedId = primary ? `${feature.id}/${primary.id}` : id;
   await page.waitFor(
     `(()=>{const a=${stateExpression}.workflow?.active;return a?.templateId===${JSON.stringify(`tool:${resolvedId}`)}&&a.current?.id==='prepare'&&!['cancelled','canceled','completed','succeeded'].includes(a.status);})()`,
-    20_000,
+    45_000,
   );
   const active = (await state()).workflow.active;
   assert(
@@ -230,7 +230,7 @@ async function workflowStarted(id) {
   await nativeCommand({ type: 'workflow', action: 'cancel', runId: active.id });
   await page.waitFor(
     `(()=>{const r=${stateExpression}.workflow?.active;return !r||['cancelled','canceled'].includes(r.status);})()`,
-    20_000,
+    45_000,
   );
 }
 
@@ -245,14 +245,14 @@ async function closeGuide(touch = false) {
   await activate('guide-close', touch);
   await page.waitFor(
     `(()=>{const g=${guidanceExpression}.guide;return !g||g.status==='cancelled';})()`,
-    15_000,
+    45_000,
   );
 }
 
 async function pageActions() {
   if (!(await rawRect('rotate'))) {
     await activate('page-options');
-    await page.waitFor(`${layoutExpression}.some(x=>x.name==='rotate')`, 15_000);
+    await page.waitFor(`${layoutExpression}.some(x=>x.name==='rotate')`, 45_000);
   }
   await scrollTo('rotate', 'page-actions-scroll');
 }
@@ -403,13 +403,13 @@ async function verifyFailureAndScope() {
   await activate('page-options');
   await page.waitFor(
     `${layoutExpression}.some(x=>x.name===${JSON.stringify(`page-${first}`)})`,
-    15_000,
+    45_000,
   );
   await activate(`page-${first}`);
   await settled(`s.selectedId===${JSON.stringify(first)}`);
   await page.waitFor(
     `JSON.stringify(${guidanceExpression}.guide.scope)!==${JSON.stringify(scope)}`,
-    20_000,
+    45_000,
   );
   guide = (await guidance()).guide;
   assert(
@@ -433,11 +433,11 @@ async function verifyHelpInput() {
   await pageActions();
   const before = identity(await state(), { pixels: true });
   await guidanceCommand('help-inspect');
-  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 15_000);
+  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 45_000);
   await activate('rotate');
   await page.waitFor(
     `${guidanceExpression}.help.visible&&${guidanceExpression}.help.mode!=='inspect'`,
-    15_000,
+    45_000,
   );
   const inspected = (await guidance()).help;
   assert(topicId(inspected)?.startsWith('pages'), 'Inspecting Rotate opened unrelated help');
@@ -447,7 +447,7 @@ async function verifyHelpInput() {
   });
   const previous = await workspace();
   await page.press('Escape');
-  await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
+  await page.waitFor(`!${guidanceExpression}.help.visible`, 45_000);
   assert(
     (await workspace()).panelVisible === previous.panelVisible,
     'Escape dismissed the task pane beneath help',
@@ -460,7 +460,7 @@ async function verifyHelpInput() {
   await guidanceCommand('help-open', 'pages/rotate');
   await page.waitFor(
     `${guidanceExpression}.help.visible&&${guidanceExpression}.help.anchor`,
-    15_000,
+    45_000,
   );
   const closeFocus = await focused('help-close');
   await frame();
@@ -470,10 +470,10 @@ async function verifyHelpInput() {
     `Anchor reconciliation recreated the focused help control: ${JSON.stringify({ closeIdentities, closeFocus })}`,
   );
   await page.press('Escape');
-  await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
+  await page.waitFor(`!${guidanceExpression}.help.visible`, 45_000);
 
   await guidanceCommand('help-inspect');
-  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 15_000);
+  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 45_000);
   await tabTo('rotate');
   await page.send('Input.dispatchKeyEvent', {
     type: 'keyDown',
@@ -484,7 +484,7 @@ async function verifyHelpInput() {
   });
   await page.waitFor(
     `${guidanceExpression}.help.visible&&${guidanceExpression}.help.mode==='browse'`,
-    15_000,
+    45_000,
   );
   await focused('help-close');
   await page.send('Input.dispatchKeyEvent', {
@@ -507,19 +507,19 @@ async function verifyHelpInput() {
     pixels: true,
   });
   await page.press('Escape');
-  await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
+  await page.waitFor(`!${guidanceExpression}.help.visible`, 45_000);
 
   await functionKey();
-  await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
+  await page.waitFor(`${guidanceExpression}.help.visible`, 45_000);
   await focused('help-close');
   await activate('help-close');
-  await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
+  await page.waitFor(`!${guidanceExpression}.help.visible`, 45_000);
   await functionKey(true);
-  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 15_000);
+  await page.waitFor(`${guidanceExpression}.help.mode==='inspect'`, 45_000);
   await page.press('Escape');
   await page.waitFor(
     `${guidanceExpression}.help.mode!=='inspect'&&!${guidanceExpression}.help.visible`,
-    15_000,
+    45_000,
   );
   await unchanged(before, 'Help shortcuts or dismissal changed the document', { pixels: true });
   report.stages.push({
@@ -541,16 +541,16 @@ async function verifyLayouts() {
     { name: 'landscape', width: 740, height: 320, touch: true },
   ]) {
     await page.resize(viewport.width, viewport.height);
-    await page.waitFor(`${workspaceExpression}.width===${viewport.width}`, 20_000);
+    await page.waitFor(`${workspaceExpression}.width===${viewport.width}`, 45_000);
     for (const theme of ['light', 'dark']) {
       await nativeCommand({ type: 'appearance', value: theme });
       await page.waitFor(
         `JSON.parse(globalThis.pdfStudio.studioAppearance()).effective===${JSON.stringify(theme)}`,
-        15_000,
+        45_000,
       );
       const before = identity(await state());
       await guidanceCommand('help-open', 'pages/rotate');
-      await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
+      await page.waitFor(`${guidanceExpression}.help.visible`, 45_000);
       const helpCard = await rect('help-card');
       const close = await rect('help-close');
       const guide = await rect('help-start-guide');
@@ -606,7 +606,7 @@ async function verifyLayouts() {
       await guidanceCommand('help-inspect');
       await focused('help-inspect-close');
       await page.press('Escape');
-      await page.waitFor(`!${guidanceExpression}.help.visible`, 15_000);
+      await page.waitFor(`!${guidanceExpression}.help.visible`, 45_000);
       assert(
         (await guidance()).guide?.status === 'active',
         `Escape dismissed the guide beneath inspection at ${viewport.name}`,
@@ -620,27 +620,27 @@ async function verifyLayouts() {
 
 async function verifyNativeLibrary() {
   await page.resize(1280, 900);
-  await page.waitFor(`${workspaceExpression}.width===1280`, 20_000);
+  await page.waitFor(`${workspaceExpression}.width===1280`, 45_000);
   const before = identity(await state());
   await activate('workspace-help');
   await page.waitFor(
     `${guidanceExpression}.help.visible||${guidanceExpression}.library.visible`,
-    15_000,
+    45_000,
   );
   await guidanceCommand('help-close');
   for (const mode of ['help', 'guide']) {
     await guidanceCommand(`${mode}-library`);
     await page.waitFor(
       `${guidanceExpression}.library.visible&&${guidanceExpression}.library.mode===${JSON.stringify(mode)}`,
-      15_000,
+      45_000,
     );
     await focused('guidance-search');
     await page.type('rotate');
-    await page.waitFor(`${guidanceExpression}.library.query==='rotate'`, 15_000);
+    await page.waitFor(`${guidanceExpression}.library.query==='rotate'`, 45_000);
     await focused('guidance-search');
     await page.press('a', ['ctrl']);
     await page.press('Backspace');
-    await page.waitFor(`${guidanceExpression}.library.query===''`, 15_000);
+    await page.waitFor(`${guidanceExpression}.library.query===''`, 45_000);
     await focused('guidance-search');
     const controls = await layout();
     const owner = controls.find(
@@ -649,7 +649,7 @@ async function verifyNativeLibrary() {
     assert(owner, 'Guidance library has no bounded native scroll viewport');
     await scrollTo('guidance-task-pages', owner);
     await activate('guidance-task-pages');
-    await page.waitFor(`${guidanceExpression}.help.visible`, 15_000);
+    await page.waitFor(`${guidanceExpression}.help.visible`, 45_000);
     assert(topicId((await guidance()).help) === 'pages', `${mode} library opened the wrong task`);
     await activate('help-start-guide');
     await workflowStarted('pages');

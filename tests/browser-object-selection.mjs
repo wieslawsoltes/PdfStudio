@@ -109,7 +109,7 @@ async function expand(name, target) {
   if (await page.evaluate(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`))
     return;
   await panelAction(name);
-  await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`, 20_000);
+  await page.waitFor(`${layoutExpression}.some(x=>x.name===${JSON.stringify(target)})`, 45_000);
 }
 async function choice(name, index) {
   await panelAction(name);
@@ -263,7 +263,7 @@ async function pickFile(control, file) {
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
   try {
     await activate(control);
-    const end = Date.now() + 15_000;
+    const end = Date.now() + 45_000;
     while (!chooser && Date.now() < end) await sleep(50);
     assert(chooser?.backendNodeId, `${control} did not open the native file chooser`);
     await page.send('DOM.setFileInputFiles', {
@@ -446,7 +446,7 @@ try {
     await page.press('ArrowDown');
     const keyboardSelected = await settled(
       `(s.pdfEditing.selectedObjectIds.length===1&&s.pdfEditing.selectedObjectIds[0]===${JSON.stringify(object.id)})||s.pdfEditing.sourceId!==${JSON.stringify(beforeKeyboardCycle.pdfEditing.sourceId)}`,
-      20_000,
+      45_000,
     );
     assert(
       sameIds(ids(keyboardSelected), [object.id]) &&

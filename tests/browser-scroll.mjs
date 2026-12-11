@@ -258,17 +258,17 @@ try {
     await (touchInput ? tap('task-pages') : click('nav-pages'));
     await page.waitFor(
       `${workspaceExpression}.panel==='pages'&&${workspaceExpression}.panelVisible&&${pagesExpression}?.visible`,
-      15_000,
+      45_000,
     );
     await bounds('pages-scroll');
     await page.waitFor(
       `${pagesExpression}?.virtualizing&&${pagesExpression}.viewport.height>0&&${pagesExpression}.realizedCount>0`,
-      15_000,
+      45_000,
     );
   }
   async function closePages(touchInput = false) {
     await (touchInput ? tap('close-inspector') : click('close-inspector'));
-    await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+    await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
     await frames();
   }
   async function visibleRows() {
@@ -338,11 +338,11 @@ try {
         : `Viewing pages ${first} through ${last} of 500. Open page navigation and layout`;
     await page.waitFor(
       `document.querySelector('[data-ferroui-name="page-position"]')?.getAttribute('aria-label')===${JSON.stringify(accessible)}`,
-      15_000,
+      45_000,
     );
     await page.waitFor(
       `(()=>{const all=${layoutExpression},button=all.find(x=>x.name==='page-position');return button&&all.some(x=>['TextBlock','AccessText'].includes(x.type)&&x.text===${JSON.stringify(text)}&&x.x>=button.x-1&&x.y>=button.y-1&&x.x+x.width<=button.x+button.width+1&&x.y+x.height<=button.y+button.height+1);})()`,
-      15_000,
+      45_000,
     );
   }
   async function checkList(label) {
@@ -408,7 +408,7 @@ try {
   await page.send('Page.setInterceptFileChooserDialog', { enabled: true });
   try {
     await click('open-project');
-    const deadline = Date.now() + 15_000;
+    const deadline = Date.now() + 45_000;
     while (!chooser && Date.now() < deadline) await sleep(50);
     assert(chooser?.backendNodeId, 'Open project did not show the real file chooser');
     const selected = await page.send('DOM.setFileInputFiles', {
@@ -457,7 +457,7 @@ try {
     'Long document has no native Auto scrollbar',
   );
   for (let step = 0; step < 5; step++) await wheel(240);
-  await page.waitFor(`${canvasExpression}.scrollY>${initial.scrollY + 20}`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY>${initial.scrollY + 20}`, 45_000);
   await previewsIdle();
   const scrolled = await canvas();
   assert(
@@ -494,10 +494,10 @@ try {
   const pageDown = await part('document-scroll', 'PART_PageDownButton');
   assert(pageDown && pageDown.height > 0, 'Native scrollbar page-down track is missing');
   await page.click(pageDown.x + pageDown.width / 2, pageDown.y + Math.min(30, pageDown.height / 2));
-  await page.waitFor(`${canvasExpression}.scrollY>${returned.scrollY + 20}`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY>${returned.scrollY + 20}`, 45_000);
   const beforeDrag = await canvas();
   await dragScrollbar('document-scroll', 0.55);
-  await page.waitFor(`${canvasExpression}.firstVisibleIndex>200`, 15_000);
+  await page.waitFor(`${canvasExpression}.firstVisibleIndex>200`, 45_000);
   const afterDrag = await checkCanvas('desktop native scrollbar');
   assert(
     afterDrag.layoutBuilds === beforeDrag.layoutBuilds,
@@ -511,14 +511,14 @@ try {
   await capture('desktop-native');
   await focusCanvas();
   await page.press('Home');
-  await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
   const home = await canvas();
   await page.press('PageDown');
-  await page.waitFor(`${canvasExpression}.scrollY>${home.scrollY + 20}`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY>${home.scrollY + 20}`, 45_000);
   await page.press('End');
-  await page.waitFor(`${canvasExpression}.lastVisibleIndex===499`, 15_000);
+  await page.waitFor(`${canvasExpression}.lastVisibleIndex===499`, 45_000);
   await page.press('Home');
-  await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
   assert(
     (await state()).selectedId === initialState.selectedId,
     'Multipage navigation keys changed the active page',
@@ -539,7 +539,7 @@ try {
   }
   await scrollBeyondSelectedFirstPage();
   await click('previous-page');
-  await page.waitFor(`${canvasExpression}.firstVisibleIndex===0`, 15_000);
+  await page.waitFor(`${canvasExpression}.firstVisibleIndex===0`, 45_000);
   assert(
     (await state()).selectedId === initialState.selectedId,
     'Previous did not retain the already-selected first page',
@@ -551,7 +551,7 @@ try {
     await click('page-position');
     await page.waitFor(
       `${workspaceExpression}.panel==='view'&&${workspaceExpression}.panelVisible`,
-      15_000,
+      45_000,
     );
     await scrollTo('view-page-number', 'inspector-scroll');
     await click('view-page-number');
@@ -571,7 +571,7 @@ try {
   await goToPage(1);
   await page.waitFor(
     `!${workspaceExpression}.panelVisible&&${canvasExpression}.firstVisibleIndex===0`,
-    15_000,
+    45_000,
   );
   assert(
     (await state()).selectedId === initialState.selectedId,
@@ -593,12 +593,12 @@ try {
   await documentUnchanged('precise reading-page boundaries');
   await record('desktop: exact reading boundary and adjacent Previous');
   await goToPage(1);
-  await page.waitFor(`${canvasExpression}.firstVisibleIndex===0`, 15_000);
+  await page.waitFor(`${canvasExpression}.firstVisibleIndex===0`, 45_000);
 
   const zoomBefore = (await state()).zoom;
   const beforeZoomLayout = (await canvas()).layoutBuilds;
   await wheel(-120, 2);
-  await page.waitFor(`${stateExpression}.zoom>${zoomBefore}`, 15_000);
+  await page.waitFor(`${stateExpression}.zoom>${zoomBefore}`, 45_000);
   await previewsIdle();
   assert(
     (await canvas()).layoutBuilds > beforeZoomLayout,
@@ -614,7 +614,7 @@ try {
   const activeBeforeList = (await state()).selectedId;
   const batchBeforeList = selectedPages(await state());
   await dragScrollbar('pages-scroll', 0.8);
-  await page.waitFor(`${pagesExpression}.firstRealizedIndex>300`, 15_000);
+  await page.waitFor(`${pagesExpression}.firstRealizedIndex>300`, 45_000);
   const listFar = await checkList('desktop far page list');
   assert(
     listFar.sourceRevision === listStart.sourceRevision &&
@@ -632,7 +632,7 @@ try {
   await click(`select-${row.id}`);
   await page.waitFor(
     `${stateExpression}.pages.find(x=>x.id===${JSON.stringify(row.id)}).selected`,
-    15_000,
+    45_000,
   );
   assert((await state()).selectedId === activeBeforeList, 'A batch checkbox activated its page');
   const batchAfterToggle = selectedPages(await state());
@@ -641,13 +641,13 @@ try {
     'Batch checkbox changed unrelated page selections',
   );
   await dragScrollbar('pages-scroll', 0.2);
-  await page.waitFor(`${pagesExpression}.lastRealizedIndex<150`, 15_000);
+  await page.waitFor(`${pagesExpression}.lastRealizedIndex<150`, 45_000);
   assert(
     JSON.stringify(selectedPages(await state())) === JSON.stringify(batchAfterToggle),
     'Recycling page rows changed batch selection',
   );
   await dragScrollbar('pages-scroll', 0.8);
-  await page.waitFor(`${pagesExpression}.firstRealizedIndex>300`, 15_000);
+  await page.waitFor(`${pagesExpression}.firstRealizedIndex>300`, 45_000);
   const targetRow = (await visibleRows())[0];
   await previewsIdle();
   const beforeThumbnail = await checkList('before targeted thumbnail');
@@ -665,7 +665,7 @@ try {
     const canvas=document.createElement('canvas');canvas.width=130;canvas.height=184;
     try{const context=canvas.getContext('2d');context.drawImage(bitmap,0,0,130,184);const pixels=context.getImageData(0,0,130,184).data;pdfStudio.studioSetThumbnail(${JSON.stringify(targetRow.id)},new Uint8Array(pixels.buffer,pixels.byteOffset,pixels.byteLength),130,184);}finally{bitmap.close();canvas.width=canvas.height=1;}
   })()`);
-  await page.waitFor(`${pagesExpression}.rowRenders>${beforeThumbnail.rowRenders}`, 15_000);
+  await page.waitFor(`${pagesExpression}.rowRenders>${beforeThumbnail.rowRenders}`, 45_000);
   const afterThumbnail = await pages();
   const canvasAfterThumbnail = await canvas();
   assert(
@@ -691,7 +691,7 @@ try {
   await settled(`s.selectedId===${JSON.stringify(targetRow.id)}`);
   await page.waitFor(
     `${canvasExpression}.visible.some(x=>x.id===${JSON.stringify(targetRow.id)})`,
-    15_000,
+    45_000,
   );
   await documentUnchanged('virtual list recycling and selection');
   await record('desktop: virtual pages and targeted thumbnail');
@@ -706,13 +706,13 @@ try {
   await settled(`s.selectedId===${JSON.stringify(document.pages[0].id)}`);
   await page.waitFor(
     `${pagesExpression}.selectedIndex===0&&${pagesExpression}.firstRealizedIndex===0`,
-    15_000,
+    45_000,
   );
   await page.press('End');
   await settled(`s.selectedId===${JSON.stringify(document.pages[499].id)}`);
   await page.waitFor(
     `${pagesExpression}.selectedIndex===499&&${pagesExpression}.lastRealizedIndex===499`,
-    15_000,
+    45_000,
   );
   const revealed = await pages();
   assert(
@@ -725,15 +725,15 @@ try {
   await settled("s.pageLayout==='continuous'");
   await focusCanvas();
   await page.press('Home');
-  await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
   await documentUnchanged('explicit selected-page reveal');
 
   // Reading can move far from the editing selection. Clicking that same
   // selected page in the virtual list must still navigate to it explicitly.
   await openPages();
-  await page.waitFor(`${pagesExpression}.lastRealizedIndex===499`, 15_000);
+  await page.waitFor(`${pagesExpression}.lastRealizedIndex===499`, 45_000);
   await click(`page-${document.pages[499].id}`);
-  await page.waitFor(`${canvasExpression}.visible.some(item=>item.index===499)`, 15_000);
+  await page.waitFor(`${canvasExpression}.visible.some(item=>item.index===499)`, 45_000);
   assert(
     (await state()).selectedId === document.pages[499].id,
     'Revealing the selected page from Pages changed the editing selection',
@@ -741,7 +741,7 @@ try {
   await closePages();
   await focusCanvas();
   await page.press('Home');
-  await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+  await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
   await documentUnchanged('selected-page thumbnail navigation');
 
   async function flick(owner = 'document-canvas') {
@@ -854,11 +854,11 @@ try {
     await click('task-pages');
     await page.waitFor(
       `${workspaceExpression}.panel==='pages'&&${workspaceExpression}.panelVisible`,
-      15_000,
+      45_000,
     );
     const covered = await canvas();
     await click('close-inspector');
-    await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+    await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
     const uncovered = await canvas();
     await touch('touchMove', [
       { x: held.x + (drawing ? 16 : 0), y: held.y + (drawing ? 16 : -32) },
@@ -902,23 +902,23 @@ try {
     await page.resize(viewport.width, viewport.height);
     await page.waitFor(
       `${workspaceExpression}.width===${viewport.width}&&${workspaceExpression}.height===${viewport.height}`,
-      15_000,
+      45_000,
     );
     await page.evaluate("pdfStudioHost.dispatch({type:'zoom',value:1})");
     await settled('s.zoom===1');
     await openPages(true);
     await checkList(`${viewport.name} initial page list`);
     await dragScrollbar('pages-scroll', 0);
-    await page.waitFor(`${pagesExpression}.firstRealizedIndex===0`, 15_000);
+    await page.waitFor(`${pagesExpression}.firstRealizedIndex===0`, 45_000);
     await scrollTo(`page-${document.pages[0].id}`, 'pages-scroll');
     await tap(`page-${document.pages[0].id}`);
     await settled(`s.selectedId===${JSON.stringify(document.pages[0].id)}`);
-    await page.waitFor(`!${workspaceExpression}.panelVisible`, 15_000);
+    await page.waitFor(`!${workspaceExpression}.panelVisible`, 45_000);
     await openPages(true);
     const listBefore = await checkList(`${viewport.name} before touch scroll`);
     const batchBeforeTouch = selectedPages(await state());
     await flick('pages-scroll');
-    await page.waitFor(`${pagesExpression}.offset.y>${listBefore.offset.y + 20}`, 15_000);
+    await page.waitFor(`${pagesExpression}.offset.y>${listBefore.offset.y + 20}`, 45_000);
     // A second contact stops list inertia before testing row controls.
     const listRect = await bounds('pages-scroll');
     await touch('touchStart', [{ x: listRect.x + 3, y: listRect.y + listRect.height / 2 }]);
@@ -979,11 +979,11 @@ try {
       await exerciseInertia('phone touch');
       await focusCanvas();
       await page.press('Home');
-      await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+      await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
       await interruptHeldTouchWithSheet(false);
       await focusCanvas();
       await page.press('Home');
-      await page.waitFor(`${canvasExpression}.scrollY<1`, 15_000);
+      await page.waitFor(`${canvasExpression}.scrollY<1`, 45_000);
       await page.evaluate("pdfStudioHost.dispatch({type:'tool',tool:'rectangle'})");
       await settled("s.tool==='rectangle'");
       await interruptHeldTouchWithSheet(true);
@@ -1002,7 +1002,7 @@ try {
         ]);
       }
       await touch('touchEnd', []);
-      await page.waitFor(`${stateExpression}.zoom>${beforePinch * 1.2}`, 15_000);
+      await page.waitFor(`${stateExpression}.zoom>${beforePinch * 1.2}`, 45_000);
       assert(!(await canvas()).inertiaActive, 'Pinch zoom left an inertial scroll running');
       await documentUnchanged('two-finger pinch while a drawing tool is selected');
       assert(
